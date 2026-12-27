@@ -1,0 +1,32 @@
+DeepSee R1-伊优 Public Release — Third-Party & Modification Notice
+================================================================
+
+1. Disclaimer
+   "DeepSee R1-伊优" is an independent fan/research Seer battle AI project.
+   It is NOT affiliated with, endorsed by, or related to DeepSeek (深度求索)
+   or Shanghai Taomee Network Technology Co., Ltd. (上海淘米网络科技有限公司).
+
+2. Simulation Battle System (Apache License 2.0)
+   The C++20 battle simulation engine under `step-*/engine/` and the compiled
+   shared libraries under `step-*/build/` are derived from Simulation Battle
+   System, licensed under the Apache License, Version 2.0 (see `LICENSE`).
+   Modifications made for this release (hud139next):
+   - Added read-only live-battle observation bridge (`bridge.cpp`, `switch85.cpp`)
+     and Arena batch interface for inference.
+   - Applied community battle mechanics alignment fixes for accurate turn
+     simulation (preserved in full source form under `step-*/engine/`).
+
+3. nlohmann/json (MIT License)
+   Included under `step-*/engine/third_party/nlohmann/json.hpp`.
+   Copyright (c) 2013-2023 Niels Lohmann. Licensed under the MIT License.
+
+4. SQLite3 (Public Domain)
+   Used via system library `libsqlite3` for read-only local config lookup.
+
+5. Original Components
+   - Distilled policy/value neural network weights (`DeepSee R1-伊优`):
+     trained exclusively via self-play reinforcement learning and online
+     teacher-student distillation from our own teacher model. Contains ZERO
+     third-party model weights, ZERO external AI data, and ZERO real user logs.
+   - Windows HUD & read-only PktMonApi recorder (`app/SeerAssistant.exe`,
+     `net/Recorder.exe`, `engine/*.py`).
