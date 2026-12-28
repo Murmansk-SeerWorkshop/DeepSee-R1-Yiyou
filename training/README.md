@@ -1,4 +1,4 @@
-# DeepSee R 训练底座 · 第 17235 步
+# DeepSeer 训练底座 · 第 17235 步
 
 用赛尔号 6 对 6 模拟对战训练一个会禁选、换人、出招和用药的策略。你可以从第 **17235 步**接着练，也可以从零开始，再让两个存档换边对打。完整档累计 **35,297,280 局**，约 **2,070 万参数**，覆盖 236 只精灵。**第 17235 步没有单独考过。**
 
@@ -8,7 +8,7 @@
 
 ## 三步跑通
 
-仓库只放源码和配置。从 [Releases](https://github.com/twangrbag/DeepSee-R/releases) 下载 **DeepSee-R-Training-17235.tar.gz** 和 **SHA256SUMS.txt**，放进同一个空目录。压缩包已经包含代码、数据库、完整档和推理档。在这个目录打开终端，以下命令在同一个 Bash 窗口依次执行。
+仓库只放源码和配置。从 [Releases](https://github.com/twangrbag/DeepSeer/releases) 下载 **DeepSee-R-Training-17235.tar.gz** 和 **SHA256SUMS.txt**，放进同一个空目录。压缩包已经包含代码、数据库、完整档和推理档。在这个目录打开终端，以下命令在同一个 Bash 窗口依次执行。
 
 ### 1. 核验并安装 CPU 环境
 

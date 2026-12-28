@@ -1,6 +1,6 @@
 # 贡献指南
 
-> DeepSee R-Sim 由 twangrbag 修改并维护在 [DeepSee-R](https://github.com/twangrbag/DeepSee-R) 的 `sim/` 子目录。请按[本目录 README](README.md) 的步骤克隆并进入 `DeepSee-R/sim` 后建库、构建和测试。提交问题或补丁时请注明 `sim/` 下的路径。以下保留上游指南，文中的自动分类、自动合并和标签规则仅描述上游流程。
+> DeepSeer-Sim 由 twangrbag 修改并维护在 [DeepSeer](https://github.com/twangrbag/DeepSeer) 的 `sim/` 子目录。请按[本目录 README](README.md) 的步骤克隆并进入 `DeepSeer/sim` 后建库、构建和测试。提交问题或补丁时请注明 `sim/` 下的路径。以下保留上游指南，文中的自动分类、自动合并和标签规则仅描述上游流程。
 
 ## 当前阶段（2026-11）：效果层开放贡献
 

@@ -1,6 +1,8 @@
-# DeepSee R1-伊优 v1.5.0
+# DeepSeer V1.5-伊优-3304
 
-[下载 Windows x64 包](https://github.com/twangrbag/DeepSee-R/releases/tag/yiyou-v1.5.0)，选择 `DeepSee-R1-Yiyou-v1.5.0-windows-x64.zip`。完整解压到新文件夹后双击「启动助手.bat」，不要覆盖旧版。[使用和隐私说明](../../README.md)
+3304 是它的教师模型练过的局数，单位万局。发布标签是 yiyou-v1.5.0，下文写作伊优 v1.5.0。
+
+[下载 Windows x64 包](https://github.com/twangrbag/DeepSeer/releases/tag/yiyou-v1.5.0)，选择 `DeepSeer-V1.5-Yiyou-3304-windows-x64.zip`。完整解压到新文件夹后双击「启动助手.bat」，不要覆盖旧版。[使用和隐私说明](../../README.md)
 
 实战监听需要管理员授权。Windows 11 可直接使用。Windows 10 22H2 和未更新的 Windows 11 缺少新版监听接口时，录制器会自动改用系统自带的备用方式。备用方式从 v1.1.1 起就有，这一版没有改动，已在 Windows 10 22H2（19045.3803）和 Windows 11 24H2（26100.1）的虚拟机上测过，还没有在这两种系统上打过真实对局。第一次打开较慢，可能要等一分钟左右。
 

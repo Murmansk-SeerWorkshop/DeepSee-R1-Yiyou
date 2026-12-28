@@ -1,17 +1,19 @@
-# DeepSee R
+# DeepSeer
 
-![DeepSee R](docs/banner.jpg)
+![DeepSeer](docs/banner.jpg)
 
-DeepSee R 看起来像 DeepSeek，连起来读是 Deep Seer，Seer 正是赛尔号的英文名。这里有两款给玩家提供禁选和出招建议的本地助手，以及给开发者的对战模拟器。
+DeepSeer 就是 Deep Seer，Seer 正是赛尔号的英文名。它原来叫 DeepSee R，已经发布的安装包打开后和部分源码里还是这个名字。这里有两款给玩家提供禁选和出招建议的本地助手，以及给开发者的对战模拟器。
 
 ## 选一个模型
 
+名字最后的数字是训练了多少万局。伊优是跟着巴鲁斯学出来的，写的是它老师练的局数。
+
 | 模型 | 参数 | FP16 权重 | 训练 | 对 R6 得分率 | 选人 / 对战中位耗时 | 适合谁 | Windows x64 |
 |---|---:|---:|---|---:|---:|---|---|
-| [R1-伊优 v1.5](models/yiyou/README.md) | 425.5 万 | 8.18 MiB | 教师蒸馏 | 74.35% | 44.27 / 14.42 ms | 更小更快，建议先试这个 | [下载](https://github.com/twangrbag/DeepSee-R/releases/tag/yiyou-v1.5.0) |
-| [R1-巴鲁斯 v1.5](models/balusi/README.md) | 2,070.0 万 | 39.55 MiB | 直接训练 | 75.00% | 205.22 / 49.17 ms | 想用最大的模型，电脑较好 | [下载](https://github.com/twangrbag/DeepSee-R/releases/tag/balusi-v1.5.0) |
+| [V1.5-伊优-3304](models/yiyou/README.md) | 425.5 万 | 8.18 MiB | 教师蒸馏 | 74.35% | 44.27 / 14.42 ms | 更小更快，建议先试这个 | [下载](https://github.com/twangrbag/DeepSeer/releases/tag/yiyou-v1.5.0) |
+| [V1.5-巴鲁斯-3304](models/balusi/README.md) | 2,070.0 万 | 39.55 MiB | 直接训练 | 75.00% | 205.22 / 49.17 ms | 想用最大的模型，电脑较好 | [下载](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.5.0) |
 
-两款都认识 236 只精灵，用同一套对战引擎。耗时在同一台 Windows 11、Ryzen 9 9950X3D 电脑上回放一局测得，从发出请求到收到建议，测的时候机器上还有别的任务。伊优的教师就是巴鲁斯 v1.5，它在训练后期用 Fight Lab V7 R6 竞技档陪练，约占一成对局，陪练动作不进参数更新。表中各测 1,000 局，平局计半分，不能当作对陌生对手的胜率。
+两款都认识 236 只精灵，用同一套对战引擎。耗时在同一台 Windows 11、Ryzen 9 9950X3D 电脑上回放一局测得，从发出请求到收到建议，测的时候机器上还有别的任务。伊优的教师就是表里这一版巴鲁斯，它在训练后期用 Fight Lab V7 R6 竞技档陪练，约占一成对局，陪练动作不进参数更新。表中各测 1,000 局，平局计半分，不能当作对陌生对手的胜率。
 
 两款直接对打 1,000 局，巴鲁斯得分率 51.95%，95% 区间 49.04%–54.86%，实力接近。胜平负见模型页。
 
@@ -30,16 +32,16 @@ DeepSee R 看起来像 DeepSeek，连起来读是 Deep Seer，Seer 正是赛尔�
 - **去掉的**：米米号、昵称、Windows 用户名、电脑名、本机路径和 IP。局号换成 1、2、3，时间换成从该局开始算的秒数。
 - **留下的**：双方的精灵、技能、套装、称号、每回合操作和小窗给过的建议，还有胜负、包版本和 Windows 版本号。
 
-小窗不会自动上传。愿意帮我们改进模型，就把 zip 拖进 [GitHub 新议题](https://github.com/twangrbag/DeepSee-R/issues/new)的输入框再提交，里面的「请先看.txt」写了步骤。提交后所有人都能下载，发来即表示同意我们用它改进模型和规则。不想发，直接删掉即可。
+小窗不会自动上传。愿意帮我们改进模型，就把 zip 拖进 [GitHub 新议题](https://github.com/twangrbag/DeepSeer/issues/new)的输入框再提交，里面的「请先看.txt」写了步骤。提交后所有人都能下载，发来即表示同意我们用它改进模型和规则。不想发，直接删掉即可。
 
 ## 自己训练
 
-[训练底座](training/README.md)提供 6 对 6 自博弈和禁选训练代码。想从第 17235 步继续，或从零开始，请从 [Releases](https://github.com/twangrbag/DeepSee-R/releases) 下载训练包。里面有配套的引擎、数据库和完整存档，Linux 上用 CPU 就能试跑。
+[训练底座](training/README.md)提供 6 对 6 自博弈和禁选训练代码。想从第 17235 步继续，或从零开始，请从 [Releases](https://github.com/twangrbag/DeepSeer/releases) 下载训练包。里面有配套的引擎、数据库和完整存档，Linux 上用 CPU 就能试跑。
 
-## R-Sim
+## DeepSeer-Sim
 
-[R-Sim](sim/README.md) 是给开发者的 C++ 对战模拟器，能在命令行按固定种子自动对战，照说明建好数据库就能跑。它基于 zhr 的 simulation-battle-system 改写，保留了上游提交历史。
+[DeepSeer-Sim](sim/README.md) 是给开发者的 C++ 对战模拟器，能在命令行按固定种子自动对战，照说明建好数据库就能跑。它基于 zhr 的 simulation-battle-system 改写，保留了上游提交历史。
 
-[小窗与模型专用源码](assistant/README.md)供查阅，仓库不能直接启动助手。模型只认打包时的引擎，不能直接替换成 R-Sim 的版本。
+[小窗与模型专用源码](assistant/README.md)供查阅，仓库不能直接启动助手。模型只认打包时的引擎，不能直接替换成 DeepSeer-Sim 的版本。
 
 感谢 [simulation-battle-system](https://github.com/deepdiver-997/simulation-battle-system) 的贡献者。助手引擎在该项目上大幅改写，沿用 [Apache-2.0](LICENSE)，模型权重也按 Apache-2.0 提供。详见 [NOTICE](NOTICE) 和[数据范围](ASSET_AUDIT.md)。本项目与 DeepSeek（深度求索）、淘米公司无关。

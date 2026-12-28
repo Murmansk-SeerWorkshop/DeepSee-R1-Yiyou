@@ -1,6 +1,8 @@
-# DeepSee R1-巴鲁斯 v1.5.0
+# DeepSeer V1.5-巴鲁斯-3304
 
-[下载 Windows x64 包](https://github.com/twangrbag/DeepSee-R/releases/tag/balusi-v1.5.0)，选择 `DeepSee-R1-Balusi-v1.5.0-windows-x64.zip`。完整解压到新文件夹后双击「启动助手.bat」，不要覆盖旧版。[使用和隐私说明](../../README.md)
+3304 是训练局数，单位万局。发布标签是 balusi-v1.5.0，下文写作巴鲁斯 v1.5.0。
+
+[下载 Windows x64 包](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.5.0)，选择 `DeepSeer-V1.5-Balusi-3304-windows-x64.zip`。完整解压到新文件夹后双击「启动助手.bat」，不要覆盖旧版。[使用和隐私说明](../../README.md)
 
 实战监听需要管理员授权。Windows 11 可直接使用。Windows 10 22H2 和未更新的 Windows 11 缺少新版监听接口时，录制器会自动改用系统自带的备用方式。备用方式从巴鲁斯 v1.0.1 起就有，这一版没有改动，已在 Windows 10 22H2（19045.3803）和 Windows 11 24H2（26100.1）的虚拟机上测过，还没有在这两种系统上打过真实对局。第一次打开较慢，可能要等一分钟左右。
 
@@ -40,4 +42,4 @@ v1.5.0 整包在一台 Windows 11 专业版（10.0.26300）电脑上双击启动
 
 Windows 11、Ryzen 9 9950X3D，包内 NumPy，只用 CPU。回放一局，计发出请求到收回建议，不计启动。3 次选人中位 205.22 ms、最慢 269.15 ms，11 次对战中位 49.17 ms、最慢 507.21 ms。双击到可用约 11 秒，内存约 410 MiB。测的时候机器上还有别的任务，不同局面和电脑的耗时会有差异。
 
-旧版 [v1.0.1](https://github.com/twangrbag/DeepSee-R/releases/tag/balusi-v1.0.1) 仍可下载，它的说明见[当时的模型页](https://github.com/twangrbag/DeepSee-R/blob/balusi-v1.0.1/models/balusi/README.md)。
+旧版 [v1.0.1](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.0.1) 仍可下载，它的说明见[当时的模型页](https://github.com/twangrbag/DeepSeer/blob/balusi-v1.0.1/models/balusi/README.md)。

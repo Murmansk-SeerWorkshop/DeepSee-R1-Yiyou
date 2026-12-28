@@ -1,6 +1,6 @@
-# DeepSee R-Sim
+# DeepSeer-Sim
 
-DeepSee R-Sim is a C++20 simulator for turn-based Seer battles. It extends [simulation-battle-system](https://github.com/deepdiver-997/simulation-battle-system) by zhr with additional rules, regression scenarios and a seeded command-line player. Game data is downloaded and processed locally.
+DeepSeer-Sim (formerly DeepSee R-Sim) is a C++20 simulator for turn-based Seer battles. It extends [simulation-battle-system](https://github.com/deepdiver-997/simulation-battle-system) by zhr with additional rules, regression scenarios and a seeded command-line player. Game data is downloaded and processed locally.
 
 本项目在本地模拟赛尔号精灵对战。命令行程序让双方从合法行动中随机选择，输出胜负、回合数和存活数。开发者也可以编译服务端，接入自己的客户端。本目录不含训练程序、模型权重或实战客户端。这里的引擎版本与仓库中 R1 模型配套的引擎不同，R1 模型不能直接装到这一版上。
 
@@ -11,8 +11,8 @@ DeepSee R-Sim is a C++20 simulator for turn-based Seer battles. It extends [simu
 需要 Linux 或 macOS、Git、支持 C++20 的编译器、CMake 3.18 以上、Ninja、SQLite 3 命令行和开发头文件、Bash、带 venv 和 pip 的 Python 3.12。Ubuntu 对应的软件包有 git、g++、cmake、ninja-build、sqlite3、libsqlite3-dev 和 python3.12-venv。macOS 需要 Xcode Command Line Tools 及上述工具。请在能访问 GitHub、PyPI 和 SeerAPI 的环境操作。
 
 ```bash
-git clone https://github.com/twangrbag/DeepSee-R.git
-cd DeepSee-R/sim
+git clone https://github.com/twangrbag/DeepSeer.git
+cd DeepSeer/sim
 python3 -m venv .venv
 .venv/bin/python -m pip install -r tools/ci/public-db-requirements.txt
 .venv/bin/python scripts/setup_data.py
