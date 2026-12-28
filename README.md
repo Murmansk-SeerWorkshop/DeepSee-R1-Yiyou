@@ -32,6 +32,10 @@ DeepSee R 看起来像 DeepSeek，连起来读是 Deep Seer，Seer 正是赛尔�
 
 小窗不会自动上传。愿意帮我们改进模型，就把 zip 拖进 [GitHub 新议题](https://github.com/twangrbag/DeepSee-R/issues/new)的输入框再提交，里面的「请先看.txt」写了步骤。提交后所有人都能下载，发来即表示同意我们用它改进模型和规则。不想发，直接删掉即可。
 
+## 自己训练
+
+[训练底座](training/README.md)提供 6 对 6 自博弈和禁选训练代码。想从第 17235 步继续，或从零开始，请从 [Releases](https://github.com/twangrbag/DeepSee-R/releases) 下载训练包。里面有配套的引擎、数据库和完整存档，Linux 上用 CPU 就能试跑。
+
 ## R-Sim
 
 [R-Sim](sim/README.md) 是给开发者的 C++ 对战模拟器，能在命令行按固定种子自动对战，照说明建好数据库就能跑。它基于 zhr 的 simulation-battle-system 改写，保留了上游提交历史。

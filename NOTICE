@@ -8,3 +8,5 @@ nlohmann/json 采用 MIT 许可，署名见 assistant/model/engine/third_party/n
 sim/ 是同一上游项目的另一改写版本，组件与修改说明见 sim/NOTICE。
 
 两个 Windows 发行包另附解释器、NumPy、OpenBLAS 和原生运行库，具体授权见各自的 NOTICE、runtime 和 licenses 目录。R1-伊优和 R1-巴鲁斯的模型权重按 Apache License 2.0 提供。
+
+training/ 的对战引擎源自 zhr 等人的 simulation-battle-system，包含对战规则、插件、数据和构建改动。引擎的 Apache License 2.0 及第三方组件说明见 training/NOTICE。训练发行包的数据范围见 training/ASSET_AUDIT.md。

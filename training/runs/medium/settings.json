@@ -1,0 +1,36 @@
+{
+  "bp": true,
+  "entropy": {
+    "anchor": "last_batch",
+    "games": 50000000,
+    "end": 0.008,
+    "floor_games": 10000000,
+    "floor": 0.03
+  },
+  "opponents": {
+    "self": 0.45,
+    "history": 0.2,
+    "switch": 0.25,
+    "random": 0.1
+  },
+  "change_at": 5000000,
+  "late_opponents": {
+    "self": 0.65,
+    "history": 0.3,
+    "switch": 0.05,
+    "random": 0.0
+  },
+  "method": "C",
+  "value_baseline": [
+    0.2563893539529243,
+    0.24931691767638073,
+    -0.18150202728216114,
+    0.1679525866265625,
+    -0.20624168168254078
+  ],
+  "minibatch": 2048,
+  "scale_lr": false,
+  "lr": 6e-05,
+  "recent_history_prob": 0.8,
+  "recent_history_window": 20
+}

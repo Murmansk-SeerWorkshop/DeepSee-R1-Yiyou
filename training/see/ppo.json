@@ -1,0 +1,9 @@
+{
+  "sizes": {"debug":[128,4,4],"small":[256,6,8],"medium":[512,6,8],"large":[640,12,10]},
+  "batch":1024,"lanes":2,"threads":8,"seed":20261226,"epochs":1,"minibatch":256,
+  "clip":0.2,"lr":0.00012,"value":0.5,"gradNorm":0.6,"saveEvery":20,
+  "entropy":{"start":0.036,"end":0.005,"games":3000000,"seconds":7200},
+  "opponents":{"self":0.45,"history":0.2,"switch":0.25,"random":0.10},
+  "trainer":{"low_hp":0.28,"heal":300749},
+  "precision":"float16","compile":false
+}
