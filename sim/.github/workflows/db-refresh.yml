@@ -1,0 +1,25 @@
+name: db-refresh
+
+# 每日从社区公开镜像现建并验证数据库；不缓存、不上传数据库或原始数据。
+# ⚠️ runner 钉住 ubuntu-24.04（不追 latest）：构建可复现性依赖钉住的系统依赖世界，
+# latest 被 GitHub 滚动升级时会无预警破坏构建。升级 runner = 显式改动 + 跑全量门。
+on:
+  schedule:
+    - cron: '0 20 * * *'   # 04:00 +08:00，在镜像 30 分钟同步节奏之后
+  workflow_dispatch:
+
+concurrency:
+  group: db-refresh
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y sqlite3
+      - uses: ./.github/actions/build-public-db
+        with:
+          test-fixtures: 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}

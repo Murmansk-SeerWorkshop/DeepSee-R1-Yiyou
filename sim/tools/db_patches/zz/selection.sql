@@ -1,0 +1,56 @@
+-- Additional plugin routes, applied after the base z9 snapshot.
+BEGIN;
+INSERT INTO custom_skill_selection_routes(effect_id,phase,state,arg_adapter,schema_version,evidence) VALUES
+(668, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 668 对手能力提升时加先制'),
+(696, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 696 / e_power_crit_ramp.cpp'),
+(1002, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 1002 对手异常时先制+1；与28925自身异常先制2020并存'),
+(1070, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 1070 / moves 36790 / mortarion_skills.cpp'),
+(1313, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '不灭亡魂，命中与未命中分支在命中判定前监听'),
+(1412, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '32672 低血必先 add08_demon.cpp'),
+(1431, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 1431 辛死亡先制'),
+(1502, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '26921 黑暗之种条件先制'),
+(1634, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 1634 HP < 250'),
+(1640, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '满血出手必暴'),
+(1782, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 1782 护盾先制'),
+(1807, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '37302 弱化抢先 add08_ghost.cpp'),
+(1887, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '解构：奇点额外先制'),
+(1889, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '人律再书：区分无效与命中'),
+(1894, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '根源重释：保留原先制，替换执行技能'),
+(1899, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '君命 每玺先制 +1'),
+(1904, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '对手强化时先制 +3'),
+(1964, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 1964 / moves 36558 / add15_frigg.cpp'),
+(2020, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 2020 原文“若自身处于异常状态则先制+3”，args_num=0，7 个载体；插件 oracle_skills.cpp effect_2020_priority'),
+(2028, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 2028 天敌必中，同 2000'),
+(2043, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '28390 诡符先制'),
+(2058, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '天道宁论，天敌先制'),
+(2072, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 2072 异常时先制和必中，swarm66G.cpp'),
+(2083, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 2083 / moves 37398 / add14_mirror.cpp'),
+(2142, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effectInfo#2142'),
+(2143, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '37810 无视负先制 add08_ice.cpp'),
+(2203, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '37641 首次无效也响应'),
+(2242, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 2242 判定技能扣费前剩余 PP'),
+(2247, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '4706 独存先制'),
+(2280, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effectInfo#2280'),
+(2304, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '37929 本招无效补偿'),
+(2331, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effectInfo#2331'),
+(2339, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '潮涌核共鸣：非第五先制减三'),
+(2359, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '金龙阵亡穿盔'),
+(2365, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '仅本招无效获得两次变龙'),
+(2370, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 2370 / add03_star.cpp'),
+(2382, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '曝先制及必中'),
+(2394, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '29246 在封属判定之前挂无效监听 add08_demon.cpp'),
+(2476, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '艳罗剑典，第五技能PP差'),
+(2484, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '对手每项异常增加一级先制'),
+(2488, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '上回合任一方受真伤'),
+(2489, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '双方任一方异常'),
+(2491, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '上回合被清PP'),
+(2504, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effectInfo#2504'),
+(2603, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_info 2603 神灵转系、无视先制'),
+(2610, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, 'effect_des 597 神灵转系、2468 第四层诛魔杀阵先制'),
+(2626, 'selection', 'FIRST_MOVE_RIGHT', 'plain', 1, '墨录涕零心 2626，挂当次使用前的改系节点');
+INSERT OR REPLACE INTO custom_skill_selection_routes
+(effect_id,phase,state,arg_adapter,schema_version,evidence)
+VALUES(2638,'selection','FIRST_MOVE_RIGHT','plain',1,'effect_info 2638 比较自身上限与对手余血，选招生效');
+COMMIT;
+-- Local correction for effect 1307. Keep the original mirror payload.
+UPDATE side_effect SET arg_count=1 WHERE id=1307;

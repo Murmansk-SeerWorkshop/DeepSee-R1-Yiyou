@@ -1,0 +1,188 @@
+9394c49636171c9f Game Start.
+88e18408d28c640d Operation: Enter/Exit Stage.
+45006d9caa29219d Operation: Enter Stage.
+2235569d6d80e24c Battle round start.
+ed7ebaaf8c93c279 Battle: Determine First Move Right.
+e39c8fa403836c7f Preemptive right determined by speed: player0 wins.
+e62daff23f99b95a Battle: First Action Start.
+0a71d5e144901199 Battle: First Before Skill Hit.
+6d6ce12a82ce186f Battle: First On Skill Hit.
+11c0f2c9724cc856 Battle: First Skill Effect.
+cfe1f3b45ee9b782 Battle: First Attack Damage.
+e4dd26f13cb2c8f8 Battle: First After Action.
+2ae941099291e4c3 Battle: First Action End.
+27666c2dcb8025a2 Battle: First After Action End.
+8e8943ea0a6889c5 Battle: First Extra Action.
+e5dd499083ee4e3c Battle: First Mover Death.
+412abba98f836957 Battle: Second Action Start.
+412abba98f836957 Battle: Second mover skips main action flow and jumps to extra-action/death timing.
+ed3163c19fa59fb0 Battle: Second Extra Action.
+e6f482936c5d8a79 Battle: Round End.
+856ba4805cbcd6ba Battle: Second Mover Death.
+2c7cb6eb8a5a419b Battle: Old Round End 1.
+78b0d017f84fe24c Battle: Round Reduction All Round Minus.
+48738c6c9673db15 Battle: Round Reduction New Round End.
+d9a3b15c6e22882b Battle: Old Round End 2.
+6723724161a827ca Battle: Death Timing.
+31812a8d8e031fc9 Battle: Defeat Status.
+7fa4ff7146be7980 Battle: Opponent Defeat Status.
+d27b966e1cc6c63f Battle: New Defeat Mechanism.
+ed2e696eac4906be Operation: Protection Mechanism 2.
+000326a003e2c6ed Battle: After Defeated.
+877c36af5efbed63 Battle: After Defeating Opponent.
+f3e856029b823a42 Battle: Round Completion.
+df08baf80c67a6ec Operation: Enter Stage.
+e309bbd0f7ad6543 Battle round start.
+afb09b6310036a83 Battle: Determine First Move Right.
+63e80c418c90b7e9 Preemptive right determined by speed: player0 wins.
+b09c202f34730768 Battle: First Action Start.
+b878820f6e06fa97 Battle: First Before Skill Hit.
+63c26f523231341d Battle: First On Skill Hit.
+fc5349ebd00c3a7b Battle: First Skill Effect.
+e05f8ad75caec8ab Battle: First Attack Damage.
+668948e9641e0526 Battle: First After Action.
+054fc57799e512e7 Battle: First Action End.
+e5e6e024195e1312 Battle: First After Action End.
+08c7d1a0e0acd259 Battle: First Extra Action.
+10ab97c223285ebc Battle: First Mover Death.
+6aeb2e2cc1e9c1bb Battle: Second Action Start.
+6aeb2e2cc1e9c1bb Battle: Second mover skips main action flow and jumps to extra-action/death timing.
+37e8b489c1ae6f14 Battle: Second Extra Action.
+06d4ccd828e88771 Battle: Round End.
+411b532affa94b2e Battle: Second Mover Death.
+3563839c9c1666f3 Battle: Old Round End 1.
+044995b2fa90ac68 Battle: Round Reduction All Round Minus.
+4cdbc52d0158d865 Battle: Round Reduction New Round End.
+4d9b76b6e7f1f863 Battle: Old Round End 2.
+20e2c52262de149e Battle: Death Timing.
+ec8a872a68e92b61 Battle: Defeat Status.
+aee86b210f167144 Battle: Opponent Defeat Status.
+ea2de8a7805ea9af Battle: New Defeat Mechanism.
+0e6f6100c8356eda Operation: Protection Mechanism 2.
+5883018ede0a7fad Battle: After Defeated.
+add9da91e37bc60b Battle: After Defeating Opponent.
+9883b99975f60e86 Battle: Round Completion.
+9b981188c3553c1c Operation: Enter Stage.
+adad8df4f87d88b7 Battle round start.
+80bef8340a1d2074 Battle: Determine First Move Right.
+65e3c286f3505382 Preemptive right determined by speed: player0 wins.
+6d373ac9357bbc0f Battle: First Action Start.
+a075efb9c404b490 Battle: First Before Skill Hit.
+34471c5d3f245afe Battle: First On Skill Hit.
+0a57f4783ae51845 Battle: First Skill Effect.
+79cf7236cabb7d71 Battle: First Attack Damage.
+fdad5525f4b6b7da Battle: First After Action.
+db843c3795fb26f0 Battle: First Action End.
+b58e41b9c409be71 Battle: First After Action End.
+2c77ee3d959214b6 Battle: First Extra Action.
+14380c4dae55f717 Battle: First Mover Death.
+da10b87c1d2a3d1c Battle: Second Action Start.
+da10b87c1d2a3d1c Battle: Second mover skips main action flow and jumps to extra-action/death timing.
+18f68d897967d4ab Battle: Second Extra Action.
+d5fc29527b101dba Battle: Round End.
+bb9a48262bf2a1a1 Battle: Second Mover Death.
+a322b76243f86de0 Battle: Old Round End 1.
+3b7c186f718a2b2f Battle: Round Reduction All Round Minus.
+ebfaf068d215420e Battle: Round Reduction New Round End.
+84e6887524376e18 Battle: Old Round End 2.
+ab81d784e3834759 Battle: Death Timing.
+4ad4560221ec23f2 Battle: Defeat Status.
+fc7c76fc81f16ae3 Battle: Opponent Defeat Status.
+885ce1614eec1184 Battle: New Defeat Mechanism.
+2015c6224a766c65 Operation: Protection Mechanism 2.
+b21bc6b8eff8b93e Battle: After Defeated.
+b35aa67797a3c290 Battle: After Defeating Opponent.
+a455d5adc6971d91 Battle: Round Completion.
+19712502bb299323 Operation: Enter Stage.
+6cff0804db856dc4 Battle round start.
+e7163b8d311fdd9a Battle: Determine First Move Right.
+93fef19ad5baf004 Preemptive right determined by speed: player0 wins.
+a686ae288a1a8225 Battle: First Action Start.
+beef6e6b688e84ae Battle: First Before Skill Hit.
+b53d33ac35206ce4 Battle: First On Skill Hit.
+d86dd5fbf3f52255 Battle: First Skill Effect.
+5edd194b1bcaa8a1 Battle: First Attack Damage.
+833b7232e15a2f3d Battle: First After Action.
+6fd816cc7d76308a Battle: First Action End.
+b7ef46b4f7e5d767 Battle: First After Action End.
+92093f8751c290f4 Battle: First Extra Action.
+e3ddf3d32ad40269 Battle: First Mover Death.
+564c126d4042410e Battle: Second Action Start.
+564c126d4042410e Battle: Second mover skips main action flow and jumps to extra-action/death timing.
+996c94e193726201 Battle: Second Extra Action.
+088f5ae0dcc712cc Battle: Round End.
+6d4f97d18d59d2e3 Battle: Second Mover Death.
+7d5f0245ea02c866 Battle: Old Round End 1.
+205138ca6ae09815 Battle: Round Reduction All Round Minus.
+5792734f02d7f2f0 Battle: Round Reduction New Round End.
+0403e66a4ff39256 Battle: Old Round End 2.
+a43214dfcd31d853 Battle: Death Timing.
+40aba7f63f248fbc Battle: Defeat Status.
+b4664d069222a631 Battle: Opponent Defeat Status.
+0e607c947409cef2 Battle: New Defeat Mechanism.
+d84e31d2026223ef Operation: Protection Mechanism 2.
+e9abc70ff15900b8 Battle: After Defeated.
+4fed2f6a1ccc84de Battle: After Defeating Opponent.
+533b3961ae2d6bfb Battle: Round Completion.
+9efdefa2d1ea3ad5 Operation: Enter Stage.
+a11c189b1d729f0e Battle round start.
+77c3d6c3d2014def Battle: Determine First Move Right.
+c8f525114c2b9e25 Preemptive right determined by speed: player0 wins.
+d9e11ce651b6c918 Battle: First Action Start.
+237d45b6076a622b Battle: First Before Skill Hit.
+9438809b66ba61c9 Battle: First On Skill Hit.
+813a60cdc6859a76 Battle: First Skill Effect.
+6b259a67b8188d06 Battle: First Attack Damage.
+edb0dc0d046c5ad1 Battle: First After Action.
+937e762c862b1636 Battle: First Action End.
+25c7a6a5099f6da3 Battle: First After Action End.
+1c05207643395c64 Battle: First Extra Action.
+11c219fd9c524239 Battle: First Mover Death.
+b7d60eb3a5cd27d2 Battle: Second Action Start.
+b7d60eb3a5cd27d2 Battle: Second mover skips main action flow and jumps to extra-action/death timing.
+8f8615ef330bd1c1 Battle: Second Extra Action.
+8f1fa0148926b00c Battle: Round End.
+15cc46eec9e82d57 Battle: Second Mover Death.
+d185f75ecc777d7a Battle: Old Round End 1.
+252b75406a8deb4d Battle: Round Reduction All Round Minus.
+c9c04a229ea83788 Battle: Round Reduction New Round End.
+251e33416916212e Battle: Old Round End 2.
+206154787cc8675b Battle: Death Timing.
+f50db92f3ec82310 Battle: Defeat Status.
+0d69396520301395 Battle: Opponent Defeat Status.
+a36e0af2aaaa552a Battle: New Defeat Mechanism.
+0b1b51c291957dc7 Operation: Protection Mechanism 2.
+35a0d54ed91af97c Battle: After Defeated.
+6a8d21d05c1d4996 Battle: After Defeating Opponent.
+b2242d2b98a67603 Battle: Round Completion.
+65db49766de68f41 Operation: Enter Stage.
+e2ab3590da24070e Battle round start.
+6ed77a871405afa2 Battle: Determine First Move Right.
+b4713b39c4b4cff4 Preemptive right determined by speed: player0 wins.
+e7e4d806889b29c1 Battle: First Action Start.
+9cf7e311da592516 Battle: First Before Skill Hit.
+8f48b8e153951304 Battle: First On Skill Hit.
+07c653efcd62e534 Battle: First Skill Effect.
+e78759fd15a6eeb4 Battle: First Attack Damage.
+1282af47e40b2467 Battle: First After Action.
+4333ad03e30df7f2 Battle: First Action End.
+7880506538f1102b Battle: First After Action End.
+98ff1202bfbc7370 Battle: First Extra Action.
+cd88fd400408da39 Battle: First Mover Death.
+7a084e0173373d86 Battle: Second Action Start.
+7a084e0173373d86 Battle: Second mover skips main action flow and jumps to extra-action/death timing.
+2e6e2de58acd7d11 Battle: Second Extra Action.
+c62e9cbfeb5cb1a8 Battle: Round End.
+edbcb829a49a37e7 Battle: Second Mover Death.
+028eeded56f6811e Battle: Old Round End 1.
+c6fe399f7dfb3335 Battle: Round Reduction All Round Minus.
+8b052d64e55aba9c Battle: Round Reduction New Round End.
+afa780c4cc85901a Battle: Old Round End 2.
+fdbe50de9810aa53 Battle: Death Timing.
+21f6ff5582322ee4 Battle: Defeat Status.
+880268c5c242171d Battle: Opponent Defeat Status.
+87a182751873efce Battle: New Defeat Mechanism.
+2a5ff01faa56f217 Operation: Protection Mechanism 2.
+a201b4e9cbe6ba98 Battle: After Defeated.
+a17eab27c126ad02 Battle: After Defeating Opponent.
+a81ca30ebb91377b Battle: Round Completion.

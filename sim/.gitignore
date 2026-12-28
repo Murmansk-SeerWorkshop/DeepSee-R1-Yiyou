@@ -1,0 +1,43 @@
+# Modified by twangrbag for DeepSee R-Sim (2026).
+# ── 构建产物 / 本地环境 ──
+.vscode/
+.github/skills/
+.claude/
+build*/
+.DS_Store
+.git/
+!README.md
+# scripts/ 收窄（2026-10-01）：管线 .py 脚本入库，仅数据大件 data/ 不入库
+scripts/data/
+
+node_modules/
+.venv/
+__pycache__/
+*.dylib
+.cache/
+
+# ── 数据库与本地脚本（机器相关，不入库）──
+# 管线 .py 已入库（2026-10-01 收窄）；data/ 大件仍忽略（见上 scripts/data/）
+
+# 前端构建产物（web/frontend/dist 由 vite 生成）
+web/frontend/dist/
+
+# ⚠️ 历史教训（2026-09-27）：
+# 本文件曾 ignore test/、resources/、docs_local/、*.json*，而这些目录**实际上全量入库**——
+# 结果新增场景/工单文档被 git add 静默跳过，两次事故（场景 137、批产工单漏提交）。
+# 规约：想忽略某目录前先 `git ls-files <dir> | wc -l` 确认它不在跟踪集里；
+# .gitignore 不再自忽略（本文件自身的改动要在 git status 里可见）。
+deploy/out/
+web/.stats.json
+web/stats.py
+
+# agent-workspace-kit 项目级个人参数（母本 .example 入库，本地副本不入库）
+tools/agents/agents.env
+tools/agents/harnesses.conf.local
+
+# agent-workspace-kit 身份文件（new-worktree 播种，永不入库）
+.agent-env
+
+# Local-only private checkout storage.
+/private
+/resources/*_lib/*.so
