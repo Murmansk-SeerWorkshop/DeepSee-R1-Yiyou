@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K382 类型记录+害怕对账+命中吸取族 —— effect 2501（1 宏 / 2 行）
 //（安瑟伦（黄金圣徒）4894 row2081 本体 + row2104 伙伴行；号段 7290-7299，
 

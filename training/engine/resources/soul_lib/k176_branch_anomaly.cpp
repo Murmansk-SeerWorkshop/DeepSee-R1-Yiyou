@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K176 攻/属分支概率异常族 —— effect 718（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 718，2026-10-07）：

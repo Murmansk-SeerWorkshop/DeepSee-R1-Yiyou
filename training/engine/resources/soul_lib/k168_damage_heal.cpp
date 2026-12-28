@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K168 伤害回血族 —— effect 363（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 363，2026-10-06）：

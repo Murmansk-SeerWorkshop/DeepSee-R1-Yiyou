@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <effects/hardness_bypass.h>
 #include <effects/common_trait_effects.h>
 

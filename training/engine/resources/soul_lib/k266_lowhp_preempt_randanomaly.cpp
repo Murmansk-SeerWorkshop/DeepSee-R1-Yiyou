@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K266 低体先制+2+随机异常族 —— effect 366（1 宏 / 1 行）
 
 //

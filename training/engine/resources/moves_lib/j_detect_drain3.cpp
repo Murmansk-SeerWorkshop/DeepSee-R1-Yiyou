@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 模板即权威；切片脚本核算 2026-10-04）：

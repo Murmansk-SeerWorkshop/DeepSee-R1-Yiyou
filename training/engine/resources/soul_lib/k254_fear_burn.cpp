@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K254 对手害怕→烧伤族 —— effect 299（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 299，2026-10-20）：

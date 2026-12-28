@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J182 提升态概率异常族 —— effect 1227（1 宏 / 10 技）
 
 //

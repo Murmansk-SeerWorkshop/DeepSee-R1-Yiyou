@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 
 // 含 K455/K456/K458 先例；场景 test/scenario/scenario_8440_k457.cpp，号段 8440-8449）

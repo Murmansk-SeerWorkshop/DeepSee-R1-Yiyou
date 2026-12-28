@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K279 致命一击回血族 —— effect 601（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 601，2026-10-21）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K14 超级形态重程序对 —— effect 2441/2442（2 宏 4 行；行≠宏：基础+超级同 id，
 // 按 monster_id 分流——4825/4829 卡布达、4826/4830 鲨鱼辣椒）
 //

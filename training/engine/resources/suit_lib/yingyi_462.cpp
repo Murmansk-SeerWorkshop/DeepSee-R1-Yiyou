@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 影翼裁决（套装 id 462，部件 1301099-1301102 裁决之盔/之刃/腰带/战靴）
 //
 // 官方全文（equip.bytes desc + suit.bytes id=462；与 B站《机制解析—影翼裁决》互证）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K272 攻技概率害怕族 —— effect 395（1 宏 / 1 行）
 
 //  2026-10-21）

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 涂蝶 4861 —— 魂印「幕」系统（2026-09-22，登场先后批次任务 C）
 //
 // 官方文本（4399 图鉴 1009543 = DB effect_icon 2046 / effect 2468，两源一致）：

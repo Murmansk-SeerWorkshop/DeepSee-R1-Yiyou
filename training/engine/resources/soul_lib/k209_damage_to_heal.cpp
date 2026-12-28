@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K209 受伤转化体力族 —— effect 326（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 326，2026-10-07）：

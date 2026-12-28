@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K11 免疫/重生/死亡反击族 —— effect 221/304/324/392（4 宏 7 行）
 //
 // 行清单（tools/soul_effects_dump.py 221 304 324 392，2026-10-04）：

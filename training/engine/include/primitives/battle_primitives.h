@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 #ifndef BATTLE_PRIMITIVES_H
 #define BATTLE_PRIMITIVES_H

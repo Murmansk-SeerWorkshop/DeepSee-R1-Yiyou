@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 模板即权威）：全部"先手/后手门"——按本回合行动序分支。

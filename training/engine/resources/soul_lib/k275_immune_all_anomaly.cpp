@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K275 免疫所有异常族 —— effect 644（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 644，2026-10-21）：

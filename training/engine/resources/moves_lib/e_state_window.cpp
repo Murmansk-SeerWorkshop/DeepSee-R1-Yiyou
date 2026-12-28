@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义："N回合内若<条件>则<后果>"——窗口期内**实时监听条件事件**。

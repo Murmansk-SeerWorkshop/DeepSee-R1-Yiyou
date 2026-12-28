@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // ⚠️ 本单 3 宏中 964/920 与 **feat/j12（J12 未击败门族二）重复立项**——j12 已实现

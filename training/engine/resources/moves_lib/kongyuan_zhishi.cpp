@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 空元之诗（空元行者 4586）—— 5 条子效果：2086 渍 / 2087 镀 / 2088 柱 / 2089 烙 / 2090 均
 //
 // 官方 effect_icon 1791（pet 4586）原文：

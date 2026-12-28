@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K231 · 登场免麻痹+失神+属技无效/反击窗族 —— effect 1396（1 宏 2 行）
 
 //

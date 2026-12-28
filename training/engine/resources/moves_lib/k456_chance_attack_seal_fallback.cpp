@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 
 // a9e761a4 含 K454；场景 test/scenario/scenario_8430_k456.cpp，号段 8430-8439）

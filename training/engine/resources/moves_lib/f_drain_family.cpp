@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族门槛（1123 直系同款，batch_a_skills.cpp）：**吸取成功 = transfer_stat_boosts(ctx, opp,

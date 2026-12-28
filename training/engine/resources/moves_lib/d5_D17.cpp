@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D17 · 极战·阿尔斯兰 4327 第五技「王·天决神威 35653」缺失效果 1734、840
 //（夜跑 night-2，2026-09-28）
 //

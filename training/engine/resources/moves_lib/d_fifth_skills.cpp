@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D 组 · 第五技批产（2026-09-28，工单：docs_local/docs/05-任务清单/D组启动看板.md D 组表）
 //
 // 本文件实现 D 组精灵第五技（hide_moves/sp_hide_moves 族）的缺失效果。

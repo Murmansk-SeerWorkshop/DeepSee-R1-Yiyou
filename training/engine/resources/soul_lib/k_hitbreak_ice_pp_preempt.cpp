@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K378 消回合类+冰封/PP归零/先制解降族 —— effect 1355（1 宏 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 1355，2026-10-24）：

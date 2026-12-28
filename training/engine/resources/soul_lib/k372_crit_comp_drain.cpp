@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K372 暴击概率+未触发补偿+吸血族 —— effect 1227（1 宏 / 2 行）
 //（异星装甲·赛伯斯特 3652 row937 + row1475 伙伴行；号段 7170-7179，
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K358 自身半血门攻击附伤族 —— effect 1421（1 宏 / 1 行）
 
 //

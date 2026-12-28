@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef SBS_LOCAL_BATTLE_CONTROL_H
 #define SBS_LOCAL_BATTLE_CONTROL_H
 

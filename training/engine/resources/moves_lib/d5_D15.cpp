@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D15 · 洪荒·列奥尼达 4125 双第五技「王·遂古之初 34593 / 荒墟辟易 38247」缺失效果
 // 795、1327（夜跑 night-2，2026-09-28）
 //

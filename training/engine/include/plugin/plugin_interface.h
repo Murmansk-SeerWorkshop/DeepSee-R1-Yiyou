@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef PLUGIN_INTERFACE_H
 #define PLUGIN_INTERFACE_H
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 空元行者 4586 —— 技能组效果（含它引用的通用模板族）
 //
 // 建档 2026-09-20（feat/kongyuan 线）。4586 的可学技能 = 16 把 + 1 把隐藏（37005 遗典·妄世律裁），

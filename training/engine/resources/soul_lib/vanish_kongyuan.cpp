@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 消逝族（空元行者 2175：空元之录 / 空元之渎 / 空元卪）
 //
 // 官方全文（effect_icon 1791，pet 4586；4399 图鉴 hunyin.jsonl pet_id=4586 同文）：

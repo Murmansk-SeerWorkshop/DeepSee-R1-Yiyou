@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 效果与载体（DB 双表切片 + 4399 原文双源核；链上伙伴 arg_count/args_num 全一致）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K215 登场窗受击消强族 —— effect 276（1 宏 1 行，零参）
 //
 // 行清单（tools/soul_effects_dump.py 276，2026-10-07）：

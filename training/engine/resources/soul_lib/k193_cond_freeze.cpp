@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K193 条件冰封族 —— effect 827（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 827，2026-10-07）：

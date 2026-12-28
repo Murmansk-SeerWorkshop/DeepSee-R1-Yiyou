@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // J 组 J138 · 累积/条件附粉族 —— 1366×12 / 903×12 / 1132×12（2026-10-04，
 

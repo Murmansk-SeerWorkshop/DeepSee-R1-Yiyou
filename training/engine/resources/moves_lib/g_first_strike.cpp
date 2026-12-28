@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 792/1284 共同判据 = **先手门槛**：SKILL_EFFECT 桶被镜像 FIRST/SECOND 双侧（skills.cpp

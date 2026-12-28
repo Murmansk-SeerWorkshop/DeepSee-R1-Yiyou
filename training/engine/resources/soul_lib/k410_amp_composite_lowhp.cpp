@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K410 增伤复合/低体追加族 —— effect 1035/1764（2 宏 / 4 行，双行档位差，
 
 // 通道=1035 通用增伤 damage_add_pct（无「额外」字样→AMP 加法通道；「额外提高25%」带

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 免死 · 锁血族（不灭·艾恩斯 1067；真 2 命复活后续同族）
 //
 // 火王专条见《时点一览》157～161，技效之后、扣红之前。

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K487 · 回合窗回血+血量先制 / 对手提升门伤害封顶 两族 —— 953×5 + 798×5
 
 

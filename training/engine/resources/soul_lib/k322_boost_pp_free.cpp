@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K322 强化态免耗 PP 族 —— effect 353（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 353，2026-10-21）：

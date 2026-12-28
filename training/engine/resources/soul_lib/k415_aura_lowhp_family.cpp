@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 增补 1950 伙伴段见 yulimit_1950.h。下文跳过说明为旧版记录。
 // K415 光环/低体翻倍双宠族 —— effect 1950/1960/2346（3 宏 / 6 行，双宠行 args 驱动，
 

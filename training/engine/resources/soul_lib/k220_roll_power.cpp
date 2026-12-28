@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K220 概率威力翻倍族 —— effect 292（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 292，2026-10-07）：

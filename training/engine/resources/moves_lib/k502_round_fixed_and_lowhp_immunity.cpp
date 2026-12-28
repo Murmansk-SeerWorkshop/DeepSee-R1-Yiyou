@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K502 · 1583 后手轮次固伤 / 1554 低体力自异常且次数免伤（2026-11-23）。
 // 工单 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:107〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets ，本区只读库现查：

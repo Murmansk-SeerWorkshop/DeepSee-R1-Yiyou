@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K448 · 雷辰点亮机 moves 侧两宏 —— 2289「自身每点亮1颗雷辰威力提升{0}点，
 // 若自身未点亮雷辰则己方每存活1只精灵造成的攻击伤害不低于{1}」（args_num=2）+
 // 2290「自身每点亮1颗雷辰全属性+1」（args_num=0）

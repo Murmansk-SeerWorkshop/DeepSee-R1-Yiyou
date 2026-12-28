@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对），三条都是"自身状态条件 → 附加固伤"：

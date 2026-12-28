@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 #include "add09_carrier.h"
 // J 组 J113 · 申报制未触发必暴/随机固伤吸取族 —— 1033×13 / 1144×13

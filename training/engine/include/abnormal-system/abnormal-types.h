@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef ABNORMAL_TYPES_H
 #define ABNORMAL_TYPES_H
 

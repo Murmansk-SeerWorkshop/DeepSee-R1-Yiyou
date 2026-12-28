@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K377 体力对照双分支暴击/闪避族 —— effect 1354（1 宏 / 2 行，暗裔战狂·尤尼卡3777）
 //
 // 行清单（tools/soul_effects_dump.py 1354，2026-10-24）：

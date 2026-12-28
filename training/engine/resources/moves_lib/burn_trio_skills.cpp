@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 #include "add09_carrier.h"
 // 烧伤三精灵技能组（2026-09-20）：希拓 4622 / 绮影罗心·织焰 4696 / 永烬劫炎·上古炎兽 4875

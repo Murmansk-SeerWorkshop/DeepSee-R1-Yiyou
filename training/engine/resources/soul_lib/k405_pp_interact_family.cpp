@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K405 PP 交互族二刀 —— effect 2475/2477/2510（3 宏 / 6 行，双行档位差，2026-11-02
 
 // 号段 7630-7639。通道=PP 总和查询=roster/skills 遍历（K398 848 pp_reduce 对手全技

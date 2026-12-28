@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K247 · 对手烧伤门先制+威力翻倍族 —— effect 739（1 宏 1 行）
 
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // E 组批产 · E4 减伤/免疫窗口族（2026-09-29；工单：docs_local/docs/05-任务清单/E组批量效果工单.md）
 //
 //   5 效果一个家族模板、各一个 SKILL_EFFECT：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K387 先后手吸取回复+承伤转护盾族 —— effect 1618（1 宏 / 2 行）
 
 //

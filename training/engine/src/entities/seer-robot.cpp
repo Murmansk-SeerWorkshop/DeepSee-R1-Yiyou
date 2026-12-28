@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // seer-robot.cpp — 药剂(嗑药)系统实现。
 //
 // 结算口径（2026-09-22 用户拍板）：

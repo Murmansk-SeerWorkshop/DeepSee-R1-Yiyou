@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 模板即权威）：全部"伤害阈值门"——伤害量跨过门槛才触发后缀。

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // 帝皇之御 3512 技能组（2026-09-30；场景回归 test/scenario/scenario_781_diwang_3512.cpp）
 //

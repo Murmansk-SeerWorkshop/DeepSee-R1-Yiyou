@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J 组 J315 · 条件威力改写族 —— effect 179（1 宏 18 载体；1470 内核缺口停手记档）
 
 //

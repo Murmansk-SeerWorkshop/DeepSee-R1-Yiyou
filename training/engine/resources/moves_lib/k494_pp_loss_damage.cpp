@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K494 · 2024 双方当前 PP 缺额固伤（2026-11-23）；1564 天赋门缺口不注册。
 // 工单 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:99〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets ，当前只读库现查：

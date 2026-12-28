@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K6 攻击技命中率压制+条件结算族 —— effect 1314/1576/1843（3 宏 / 3 行）
 //
 // 行清单（tools/soul_effects_dump.py 1314 1576 1843，2026-10-04）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J 组 J205 · 受物理攻击概率冻伤窗族 —— 1 宏/9 载体（2026-10-22）
 //
 // 家族语义（effect_info 模板即权威）：

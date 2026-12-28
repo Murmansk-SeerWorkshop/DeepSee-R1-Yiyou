@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K301 挨打双防+挨打回血族 —— effect 1052（1 宏 / 1 行）
 
 //

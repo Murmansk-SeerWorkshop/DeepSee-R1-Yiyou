@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K200 暴击吸血族 —— effect 321（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 321，2026-10-07）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 阿尔忒弥斯 4745 技能组（2026-09-20）
 //
 // 官方技能全文 = reference/scrape_4399/out/pets_full.jsonl（阿尔忒弥斯节）；模板 = DB effect_info。

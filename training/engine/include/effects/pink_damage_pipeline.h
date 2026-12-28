@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef PINK_DAMAGE_PIPELINE_H
 #define PINK_DAMAGE_PIPELINE_H
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K434 · 必杀双宏 —— 1325「对手不处于能力下降状态则必定打出致命一击」×7 +
 // 1748「本回合若未打出致命一击则下{0}回合自身攻击必定致命一击」×6
 //（场景 test/scenario/scenario_8210_bisha_pool.cpp；号段 8210-8219，

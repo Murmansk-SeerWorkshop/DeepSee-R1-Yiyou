@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K190 出场低血免疫弹控窗+受击叠防族 —— effect 870（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 870，2026-10-07）：

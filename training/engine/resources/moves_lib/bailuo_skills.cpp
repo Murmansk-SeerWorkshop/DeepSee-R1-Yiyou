@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 百罗鬼帝 4444 技能组（DB 可学表 monster_id=4444；4399 图鉴 1012193 对照）
 //
 // 本文件落的是**全局缺号**的专属效果（已存在的直接复用，注册表只增不改）：

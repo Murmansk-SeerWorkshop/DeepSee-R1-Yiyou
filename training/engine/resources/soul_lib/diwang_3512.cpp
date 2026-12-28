@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 帝皇之御 3512 魂印 —— 御（effect_icon 1106，2026-09-30；场景回归 scenario_781_diwang_3512）
 //
 // 官方 tips 全文（effect_icon.pet_id=[3512]，args={2,2,2,1,2,50,1}）：

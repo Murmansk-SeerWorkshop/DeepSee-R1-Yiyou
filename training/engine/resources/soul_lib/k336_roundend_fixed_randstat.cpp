@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K336 回合末固伤+随机三项族 —— effect 690（1 宏 / 1 行）
 
 //  2026-10-21）

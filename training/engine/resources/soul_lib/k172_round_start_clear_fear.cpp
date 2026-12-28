@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K172 回合开始消强+害怕/固伤分支族 —— effect 808（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 808，2026-10-07）：

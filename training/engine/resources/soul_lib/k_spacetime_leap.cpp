@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K7 · 时空跃迁/叠层减伤复杂族 —— 1639/1903（时空界神 4050 双宏同模板）+ 1673（迦曼吉 4080）
 
 //

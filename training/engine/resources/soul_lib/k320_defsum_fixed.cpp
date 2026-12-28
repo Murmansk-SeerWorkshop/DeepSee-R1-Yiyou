@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K320 双防和比例固伤族 —— effect 694（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 694，2026-10-21）：

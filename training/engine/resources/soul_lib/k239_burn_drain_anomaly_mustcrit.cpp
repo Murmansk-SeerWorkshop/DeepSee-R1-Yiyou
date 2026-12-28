@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K239 · 必发烧伤+吸伤回血+异常门必暴族 —— effect 1899（1 宏 1 行）
 
 //

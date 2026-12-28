@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef BATTLE_WORKSPACE_H
 #define BATTLE_WORKSPACE_H
 

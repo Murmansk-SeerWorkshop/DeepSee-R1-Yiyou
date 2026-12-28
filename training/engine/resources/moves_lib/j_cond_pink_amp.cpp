@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 模板即权威）：单刀条件 rider——伤害/粉伤按条件直附。

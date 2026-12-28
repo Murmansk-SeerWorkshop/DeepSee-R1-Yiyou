@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K181 先/后手双分支族·免异常/回血版 —— effect 617（1 宏 / 2 行）
 
 //

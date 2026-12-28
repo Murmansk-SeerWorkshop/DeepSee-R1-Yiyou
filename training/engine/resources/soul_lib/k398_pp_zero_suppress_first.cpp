@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K398 PP 归零/压制族首批 —— effect 848/759/918/1430（4 宏 / 4 行，
 // 池 122 行/118 宏首刀·仅「减量/归零/恢复」侧，消耗翻倍/上限侧在内核缺口箱不入；
 

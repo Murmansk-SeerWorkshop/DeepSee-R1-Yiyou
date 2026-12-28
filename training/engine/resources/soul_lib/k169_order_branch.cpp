@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K169 先/后手双分支族 —— effect 393（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 393，2026-10-06）：

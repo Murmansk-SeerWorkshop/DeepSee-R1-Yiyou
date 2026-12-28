@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K5 闪避/命中率常驻数值族 —— effect 7/725/1502（3 宏 3 行）
 //（260/280 的闪避子句补全在 k_guard_family.cpp——SOUL_PROGRAM 注册体在那边，只增不改）
 //

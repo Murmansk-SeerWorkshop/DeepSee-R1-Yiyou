@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // H 组 H10 · misc 散族 —— 491×29 / 446×20 / 516×21 / 472×21 / 154×21 / 555×21
 

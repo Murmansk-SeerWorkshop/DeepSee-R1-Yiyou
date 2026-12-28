@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K490 · 吸血差分+降级吸取翻倍两族 —— effect 178（1 宏 / 5 载体）+ effect 2171（1 宏 / 4 载体）
 
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K411 受击免疫/登场封属族 —— effect 1480/1528（2 宏 / 4 行）
 
 //  号段 7710-7719）

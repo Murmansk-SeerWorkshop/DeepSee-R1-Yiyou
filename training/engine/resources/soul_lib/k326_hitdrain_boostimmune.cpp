@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K326 受击转 HP+提升态免异常族 —— effect 670（1 宏 / 1 行）
 
 //  2026-10-21）

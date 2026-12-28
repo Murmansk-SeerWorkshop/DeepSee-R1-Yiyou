@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K361 降转升+阈值反弹族 —— effect 819（1 宏 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 819，2026-10-24）：

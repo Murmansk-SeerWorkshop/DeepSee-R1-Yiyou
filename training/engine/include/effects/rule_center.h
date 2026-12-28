@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef RULE_CENTER_H
 #define RULE_CENTER_H
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 圣光格劳瑞（神谕 4004）技能组（精灵王线，2026-09-24）
 //
 //   760  两代第五共有：攻击时造成的伤害不会出现微弱（ws.no_weakness 现成通道）

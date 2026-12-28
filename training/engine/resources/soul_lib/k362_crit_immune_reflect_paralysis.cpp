@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K362 暴击免疫反弹+瘫痪分支族 —— effect 786（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 786，2026-10-24）：

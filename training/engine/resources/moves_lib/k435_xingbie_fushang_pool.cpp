@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K435 · 性别条件附加固伤单宏 —— 130「对方为{0}则附加{1}点伤害」×7
 //（场景 test/scenario/scenario_8200_xingbie_fushang.cpp；号段 8200-8209，
 //  2026-11-08，基线 main-local 6bef39e1，registry moves=1480 / soul=411）

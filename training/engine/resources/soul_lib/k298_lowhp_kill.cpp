@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K298 低体瞬杀攻击门族 —— effect 350（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 350，2026-10-21）：

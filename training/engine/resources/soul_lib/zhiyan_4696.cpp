@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 绮影罗心·织焰 4696 魂印 —— 烧伤换血
 //
 // 官方魂印（effect_icon 2300）：

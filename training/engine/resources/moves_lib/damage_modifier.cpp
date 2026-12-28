@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 经典伤害杂项（反弹 34 / 惩罚占位 35）/ 概率固伤(93) / 不微弱(760) / 威力视图族
 // （先手40 / 后手30 / 连用递增9 / 连击占位31——31 的本体动作在 loadSkills 的 combo 表）。
 //

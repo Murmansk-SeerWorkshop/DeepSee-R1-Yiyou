@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 狩猎女神·阿尔忒弥斯 4745 —— 击败类效果获取 + 狩杀之的（完整版）
 //
 // 官方魂印（4399 图鉴问答页 pet_id 4745；机制解析 = 语料 idx=246）：

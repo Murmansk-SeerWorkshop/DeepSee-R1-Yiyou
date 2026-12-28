@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // 龙神哈莫 3809 —— 召唤龙神双 BUFF：战之龙魂（effect 1452）/ 御之龙魂（effect 1453）
 //（2026-09-28；工单外直派任务，场景回归 test/scenario/scenario_171_hamo3809_longhun_1452_1453.cpp）

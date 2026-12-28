@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K404 高伤转化/受击恢复族 —— effect 1409/1638/2494（3 宏 / 6 行，双行档位差）
 //（看板 K404「高伤转化/受击恢复族 2026-11-02 编排挖掘」，a01-knight8，
 

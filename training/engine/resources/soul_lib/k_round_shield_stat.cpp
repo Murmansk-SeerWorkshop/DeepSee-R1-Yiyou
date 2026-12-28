@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K349 回合条件护盾/属性族 —— effect 941/951（2 宏 / 2 行）
 //（941 奥斯里安 3331 args[250,1,1]、951 天玄界皇 3346 args[1,200,1]；
 

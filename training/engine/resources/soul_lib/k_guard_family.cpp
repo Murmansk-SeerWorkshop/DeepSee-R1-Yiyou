@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K1 挡伤/减伤/免致命族 —— effect 3/150/254/260/280/317/329/337/766（9 宏 / 21 宠 19 行）
 //
 // 行清单（tools/soul_effects_dump.py 3 150 254 260 280 317 329 337 766，2026-10-01）：

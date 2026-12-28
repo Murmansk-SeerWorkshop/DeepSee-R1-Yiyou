@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 载体与切片（unity 库 json_each 精确匹配，2026-11-10 复核）：

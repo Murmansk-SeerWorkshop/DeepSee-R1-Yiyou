@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // core_api() — 填充 Core→插件 的函数指针集合（真实原语实现地址）。
 //
 // ⚠️ 填充纪律（2026-09-19 治理，替代旧的位置初始化列表）：

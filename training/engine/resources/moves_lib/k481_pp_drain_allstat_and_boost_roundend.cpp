@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 
 // （实含 K461-K480 主线实现：K474 官方渲染序/K470 heal-drain 双族/K458 PP 原语/

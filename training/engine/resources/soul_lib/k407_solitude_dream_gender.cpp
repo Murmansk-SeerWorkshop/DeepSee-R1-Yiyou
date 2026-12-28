@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K407 孤梦噬魂/雄性门族 —— effect 1646/1565（2 宏 / 4 行，双行档位差）
 //（看板 K407「通道=HEAL_BLOCK=K394 ④ 条件票直系；直接死亡=K402 1475 死亡双桶/
 //  归因臂戳族 + 秒杀通道（瞬杀 force_hp_to_zero 先例）；概率翻倍=睡眠态判定×2

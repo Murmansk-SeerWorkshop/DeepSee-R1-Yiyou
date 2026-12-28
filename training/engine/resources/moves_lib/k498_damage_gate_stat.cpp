@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K498 · 518 伤害门自身能力变化（2026-11-23）；2084 定向 PP 原语缺口，不注册。
 // 工单 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:103〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets ，本区只读库现查：

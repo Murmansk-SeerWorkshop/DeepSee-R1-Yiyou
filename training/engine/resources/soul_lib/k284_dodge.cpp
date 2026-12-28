@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // K284 概率闪避族 —— effect 651（1 宏 / 1 行）
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K222 对手等级变化回血族 —— effect 338（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 338，2026-10-07）：

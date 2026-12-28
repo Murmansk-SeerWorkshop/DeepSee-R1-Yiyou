@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K303 攻技烧伤+未烧伤反增伤族 —— effect 616（1 宏 / 1 行）
 
 //  2026-10-21）

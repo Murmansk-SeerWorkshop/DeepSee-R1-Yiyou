@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K395 冰封/焚烬条件触发族首批 —— 6 行主批 + 1676 同机制并做（7 宏）
 
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 腐蚀者套装（套装 id 387，部件 1300768-1300772 头盔/面具/机甲/束带/胫甲，5 件）
 //
 // 官方全文（equip.bytes desc；suit.bytes id=387，五件逐件同文）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K340 双概率异常+异常门威力族 —— effect 709（1 宏 / 1 行）
 
 //  2026-10-21）

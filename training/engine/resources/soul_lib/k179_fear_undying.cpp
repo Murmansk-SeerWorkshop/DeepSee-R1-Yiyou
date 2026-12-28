@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K179 攻击害怕+免死锁血族 —— effect 400（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 400，2026-10-07）：

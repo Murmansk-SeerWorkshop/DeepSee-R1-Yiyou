@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 模板同构 + 4399 双源）："附加自身最大体力{0}%的百分比伤害(+变体)"。

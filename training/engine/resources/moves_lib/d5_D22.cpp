@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D 组批产 · D22（2026-09-28，night-3；工单：docs_local/docs/05-任务清单/技能组批产工单.md）
 //
 //   斯布林蒂 4600 第五技 彼空·蔚莱唤歌 37094 缺失效果三支：

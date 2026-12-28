@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K422 · 效果 917「命中后{0}%使对手{1}，未触发则附加自身最大体力值1/{2}的百分比伤害」
 // ——概率参数化施加 + 未触发粉伤兜底（场景 test/scenario/scenario_8050_prob_anomaly_pink.cpp；
 //  号段 8050-8059，2026-11-07，基线 main-local cc5f6ab1）

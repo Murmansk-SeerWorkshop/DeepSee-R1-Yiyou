@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 模板即权威，主干全部"概率施加异常"+ 条件/兜底变体）：

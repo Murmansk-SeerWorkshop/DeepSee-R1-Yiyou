@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 模板即权威）：全部"将自身的能力下降状态（双倍）反馈给对手"。

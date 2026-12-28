@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D 组 · 第五技批产 —— D20 武心婵 4500 第五技 婵·命定星缘 28328（effect 1995）
 //（工单：docs_local/docs/05-任务清单/D组启动看板.md D20；场景：scenario_360）
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K185 对手强化态双分支族 —— effect 1148（1 宏 / 2 行）
 
 //

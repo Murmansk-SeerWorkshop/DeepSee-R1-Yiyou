@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J183 封攻击技窗族 —— effect 1923（1 宏 / 10 技）
 
 //

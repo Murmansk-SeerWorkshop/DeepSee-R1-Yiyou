@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // Unity effectInfo 1937「自身主动切换下场后令己方下只精灵出战时…」。
 // 以登场事件的换人成因为准，重施刷新。场景 8936。
 #include "common.h"

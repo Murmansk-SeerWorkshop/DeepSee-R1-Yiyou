@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 
 // 含 K437-K486 全部实现 + 显示 gate G1；场景 test/scenario/scenario_8750_k488.cpp，

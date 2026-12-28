@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K325 后手 PP-2+回已损失族 —— effect 643（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 643，2026-10-21）：

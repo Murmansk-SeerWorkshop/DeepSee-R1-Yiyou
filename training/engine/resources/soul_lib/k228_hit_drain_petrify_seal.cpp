@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K228 受击吸强/石化/封属复合族 —— effect 1456（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 1456，2026-10-08）：

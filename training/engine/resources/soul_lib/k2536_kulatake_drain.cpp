@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K2536 库拉塔克·吸取能力族 —— effect 2152（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 2152，2026-10-21）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K496 · 1934（args_num=1）：己方场下每死亡一只，攻击伤害提升{0}%。
 // 工单 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:101〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets （2026-11-23 本区只读 SQLite）。

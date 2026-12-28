@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 技能组批产 · A 组（2026-09-27，工单：docs_local/docs/05-任务清单/技能组批产工单.md）
 //
 // 本文件实现 7 只"魂印已注册"精灵的缺口效果共 19 条（effect id 归属 A 组独占）：

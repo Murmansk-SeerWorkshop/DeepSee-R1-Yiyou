@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J184 PP 自由窗族 —— effect 2232（1 宏 10 载体）
 //
 // 行清单（DB moves.side_effect 含 2232 的全载体，2026-10-07）：

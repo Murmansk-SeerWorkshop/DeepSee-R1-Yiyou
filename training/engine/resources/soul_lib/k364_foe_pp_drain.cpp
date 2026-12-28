@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K364 对手PP消耗+免弱族 —— effect 639（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 639，2026-10-24）：

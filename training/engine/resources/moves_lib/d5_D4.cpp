@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D4 · 瀚宇星皇 3291 第五技「万皇宗魄决 30381」缺失效果 1098（夜跑 night-2，2026-09-28）
 //
 // 1098 官方模板（effect_info，args_num=0，全部数字写死在文本里）：

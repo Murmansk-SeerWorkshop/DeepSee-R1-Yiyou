@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K213 强化攻击麻痹族 —— effect 316（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 316，2026-10-07）：

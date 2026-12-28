@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 百罗鬼帝 4444（effect_icon 2085 / effect 2507）—— 登场转化诅咒 + 鬼祰 + 诅咒包
 //
 // 官方 tips 全文（effect_icon.pet_id=[4444]；4399 图鉴 1012193 同文）：

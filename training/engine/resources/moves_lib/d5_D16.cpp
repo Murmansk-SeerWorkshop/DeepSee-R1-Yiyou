@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D 组批产 · D16（2026-09-28，night-3；工单：docs_local/docs/05-任务清单/技能组批产工单.md）
 //
 //   镇世·乔特鲁德 4186 五技缺口四效果（760 两技共用已有；1187 已由 burn_trio 实现）：

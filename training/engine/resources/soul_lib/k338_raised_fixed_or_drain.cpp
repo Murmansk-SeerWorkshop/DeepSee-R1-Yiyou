@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K338 提升态固伤/未触发吸取族 —— effect 701（1 宏 / 1 行）
 
 //  2026-10-21）

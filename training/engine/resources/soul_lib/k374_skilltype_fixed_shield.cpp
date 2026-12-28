@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K374 用技类型分概率固伤/护盾+未触发烧伤族 —— effect 752（1 宏 / 2 行，圣武天尊·关羽3087）
 //
 // 行清单（tools/soul_effects_dump.py 752，2026-10-24）：

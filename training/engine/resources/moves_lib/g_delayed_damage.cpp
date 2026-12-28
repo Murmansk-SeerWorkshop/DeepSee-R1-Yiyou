@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义："伤害**晚一步到账**"——571 是"N 回合后定时引爆"、611 是"未来 N 回合内

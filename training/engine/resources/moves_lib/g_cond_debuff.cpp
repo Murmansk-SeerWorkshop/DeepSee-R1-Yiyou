@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义：两条都是"条件判据 + 常规通道落地"——降级走 stat_drop 正规通道

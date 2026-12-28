@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 
 // 场景 test/scenario/scenario_8470_k460.cpp，号段 8470-8479）

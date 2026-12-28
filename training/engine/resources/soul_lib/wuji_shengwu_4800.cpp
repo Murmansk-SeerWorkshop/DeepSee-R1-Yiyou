@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 无极圣武 4800（effect_icon 2009 / effect_id 2436）—— 英雄之耀 / 砥砺登场触发器 / 亮节 / 威怯
 //
 // 口径（数据库 effect_icon 2009 tips 全文 + 《机制解析—无极圣武》opus 1116823593031827494

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K318 受击双防增益族 —— effect 780（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 780，2026-10-21）：

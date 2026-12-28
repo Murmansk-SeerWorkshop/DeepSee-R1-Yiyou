@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef CORE_API_H
 #define CORE_API_H
 

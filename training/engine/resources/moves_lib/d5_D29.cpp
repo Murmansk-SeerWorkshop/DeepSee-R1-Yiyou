@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D29 · 圣灵谱尼 5000 第五技「神灵救世光 31143」缺失效果 1240、1241
 
 //

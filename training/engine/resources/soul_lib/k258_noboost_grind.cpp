@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K258 对手无提升→战阶磨血族 —— effect 359（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 359，2026-10-21）：

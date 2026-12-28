@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // E9 · 天敌/条件增伤族批产（2026-09-29，工单：docs_local/docs/05-任务清单/E组批量效果工单.md E9）
 //
 // 家族成员（effect_info 模板 × args_num）：

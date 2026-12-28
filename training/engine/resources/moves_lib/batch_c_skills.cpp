@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 技能组批产 · C 组（2026-09-27，工单：docs_local/docs/05-任务清单/技能组批产工单.md）
 //
 // 本文件实现 3 只"专属效果大户"精灵的缺口效果（effect id 归属 C 组独占，引用数全部 < 100）：

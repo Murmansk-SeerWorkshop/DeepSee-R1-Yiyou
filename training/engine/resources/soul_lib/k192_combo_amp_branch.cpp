@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K192 连用增伤+战阶条件分支族 —— effect 1310（1 宏 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 1310，2026-10-07）：

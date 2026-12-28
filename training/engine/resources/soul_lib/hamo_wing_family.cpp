@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 王之哈莫 3022（魂印 effect_icon 715）+ 重生之翼 2987（魂印 effect_icon 866）
 // —— 锚点窗口式魂免族（2026-09-23，调研文档：
 //    docs_local/docs/06-交接/重生之翼与王之哈莫-魂免窗口与下场保留-调研.md）

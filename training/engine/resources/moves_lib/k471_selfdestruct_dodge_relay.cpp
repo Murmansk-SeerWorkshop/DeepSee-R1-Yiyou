@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 
 // 场景 test/scenario/scenario_8580_k471.cpp，号段 8580-8589；姊妹文件

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K368 每回合恢复+攻击概率威力翻倍族 —— effect 372（1 宏 / 2 行，战神·盖亚2780 魂印「骁」）
 //
 // 行清单（tools/soul_effects_dump.py 372，2026-10-24）：

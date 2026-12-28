@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // 神谕古王（洪荒·列奥尼达神谕 4125）技能组
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 天启帝君 3550（effect_icon 1128，2018 年费）—— 登场场下调剂 + 老魂免 + 阵亡数族
 //
 // 官方 tips 全文（effect_icon.pet_id=[3550]；图鉴 816252 同文）：

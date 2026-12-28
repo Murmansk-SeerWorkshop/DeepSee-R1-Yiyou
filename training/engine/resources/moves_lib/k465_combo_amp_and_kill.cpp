@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 
 // 场景 test/scenario/scenario_8520_k465.cpp，号段 8520-8529，基点 e5c341b1）

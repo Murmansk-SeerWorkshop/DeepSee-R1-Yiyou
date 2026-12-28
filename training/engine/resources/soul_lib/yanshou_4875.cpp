@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 永烬劫炎·上古炎兽 4875 魂印 —— 神惧劫炎 / 虚拟烧伤源头 / 自身异常转化
 //
 // 官方魂印（effect_icon 2481，4399 问答 1010874）：

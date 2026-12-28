@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K402 先制累计/未击败响应族 —— effect 1475/1561/1630（3 宏 / 6 行，双行档位差）
 //（看板 K402「先制累计/未击败响应族 2026-11-02 编排挖掘」，a01-knight6，
 

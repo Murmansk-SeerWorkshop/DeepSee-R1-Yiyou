@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J 组 J317 · 概率异常+未触发次数增伤补偿 / 自损增益族 —— 2161×9 / 79×7
 
 //

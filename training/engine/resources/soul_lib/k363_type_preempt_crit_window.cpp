@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K363 用技类型先制/暴击窗族 —— effect 754（1 宏 / 2 行）
 
 //

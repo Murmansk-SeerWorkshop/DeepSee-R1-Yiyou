@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include "use_window.h"
 #include <utils/sbs_rand.h>
 // 混沌地王莱茵哈特（神谕 3516）技能组（精灵王线批 A，2026-09-24）

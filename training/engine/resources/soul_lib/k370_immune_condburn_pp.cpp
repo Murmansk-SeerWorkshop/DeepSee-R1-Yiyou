@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K370 免疫降属+条件烧伤+PP分档族 —— effect 1231（1 宏 / 2 行，圣羽天翔·英普瑞斯3657）
 //
 // 行清单（tools/soul_effects_dump.py 1231，2026-10-24）：

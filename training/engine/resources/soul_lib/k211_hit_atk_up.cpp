@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K211 受击概率攻升族 —— effect 315（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 315，2026-10-07）：

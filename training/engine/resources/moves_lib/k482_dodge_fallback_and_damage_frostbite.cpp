@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K482 · 逐回合闪避掷点回退 + 伤害掷点冻伤两族 —— 1442×5 + 109×5（2026-11-19，
 
 // 36c5f3a6 ⊃ 4e026fb8；场景 test/scenario/scenario_8690_k482.cpp，号段 8690-8699）

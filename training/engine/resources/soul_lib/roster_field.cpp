@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 场域 · 常驻 roster 族（薇尔诗 2513 场下源抑制、瀚宇星皇 903 之赐之佑）
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；代码零改动，行为由全量场景回归守护。）

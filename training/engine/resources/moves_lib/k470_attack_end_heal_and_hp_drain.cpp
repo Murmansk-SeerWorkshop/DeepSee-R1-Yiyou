@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K470 · 攻击回血+血量吸血两族 —— effect 674（1 宏 / 6 载体）+ effect 634（1 宏 / 6 载体）
 
 

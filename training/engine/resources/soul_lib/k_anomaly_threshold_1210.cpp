@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K366 概率异常+低伤免疫阈值族 —— effect 1210（1 宏 3 行）
 //
 // 行清单（tools/soul_effects_dump.py 1210，2026-10-24）：

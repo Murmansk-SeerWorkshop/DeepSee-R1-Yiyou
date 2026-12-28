@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K212 对手中毒威力翻倍族 —— effect 308（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 308，2026-10-07）：

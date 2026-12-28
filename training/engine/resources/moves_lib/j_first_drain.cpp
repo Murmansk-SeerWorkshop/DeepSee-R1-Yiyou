@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J181 先手吸取族 —— effect 1362（1 宏 / 10 技）
 
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K188 死亡消回合+下只减伤族 —— effect 983（1 宏 / 2 行）
 
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K166 命中降/先制减伤/暴击伤族 —— effect 284/282/283（3 宏 6 行）
 //
 // 行清单（tools/soul_effects_dump.py 284 282 283，2026-10-05）：

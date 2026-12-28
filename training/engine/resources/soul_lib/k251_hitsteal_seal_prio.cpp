@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K251 受击吸取提升/级联封属先制族 —— effect 882（1 宏 / 1 行）
 
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 #include "add09_carrier.h"
 // 回血 / 固伤 / 吸血 / 伤害修正（保底 447 / 递增 906 / 低伤条件 1256 / 吸取减伤 1287）。

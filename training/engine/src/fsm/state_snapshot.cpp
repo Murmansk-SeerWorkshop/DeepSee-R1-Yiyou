@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 时点状态快照实现（见 include/fsm/state_snapshot.h，决策 D16）。
 //
 // 规范化铁律：键序固定（按字段声明序显式枚举）、浮点 %.6g/%.9g 定格式、只含可变状态

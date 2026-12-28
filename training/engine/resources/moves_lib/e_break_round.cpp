@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族形状（批 6 的姊妹批，selection_seal.cpp 797/889 同门槛）：消除类效果按结果分支——

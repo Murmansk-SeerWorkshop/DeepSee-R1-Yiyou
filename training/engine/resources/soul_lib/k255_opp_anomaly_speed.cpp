@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K255 对手异常→速度+1族 —— effect 320（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 320，2026-10-20）：

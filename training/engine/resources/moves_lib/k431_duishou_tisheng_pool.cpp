@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K431 · 对手能力提升条件族两宏 —— 184「若对手处于能力提升状态，则{1}%自身{0}等级+{2}」×6
 // + 418「若对手处于能力提升状态则对方{0}等级{1}」×6
 //（场景 test/scenario/scenario_8160_opp_boost_cond_stat.cpp；号段 8160-8169，

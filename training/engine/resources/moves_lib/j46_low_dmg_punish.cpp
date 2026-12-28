@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 742（arg_count=3）"{0}回合内若对手造成的伤害低于{1}，则对手{2}"：

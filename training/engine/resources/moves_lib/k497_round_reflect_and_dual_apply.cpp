@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K497 · 回合制免疫反弹 + 双向施加未触发链两族 —— effect 2104（1 宏 / 4 载体）
 // + effect 2200（1 宏 / 4 载体），2026-11-23 夜跑 a01-k497。
 // 权威口径 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:102〕

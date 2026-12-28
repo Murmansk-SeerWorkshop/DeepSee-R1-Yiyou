@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // J 组 J135 · 变威力族二 —— 61×11 / 70×13（+100×12 记档缓办）（2026-10-04，
 

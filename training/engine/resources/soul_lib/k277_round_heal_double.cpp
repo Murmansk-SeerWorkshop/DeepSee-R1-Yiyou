@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K277 回合回血低体翻倍族 —— effect 610（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 610，2026-10-21）：

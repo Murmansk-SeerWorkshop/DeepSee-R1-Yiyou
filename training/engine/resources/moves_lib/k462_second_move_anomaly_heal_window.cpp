@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K462 · 后手条件异常+回窗回血附加伤两族 —— 1575×7 + 1855×7（2026-11-12，
 
 // 基点 31fe17d7；场景 test/scenario/scenario_8490_k462.cpp，号段 8490-8499）

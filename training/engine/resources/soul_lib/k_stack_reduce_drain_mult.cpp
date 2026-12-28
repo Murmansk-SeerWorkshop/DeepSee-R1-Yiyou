@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K351 叠减伤/吸血与概率倍增族 —— effect 1059/1060（2 宏 / 2 行）
 //（1059 幻境界皇 3460 args[35,15,65,50,100]、1060 恩菲 3459 args[15,5,4,50,50,1]；
 

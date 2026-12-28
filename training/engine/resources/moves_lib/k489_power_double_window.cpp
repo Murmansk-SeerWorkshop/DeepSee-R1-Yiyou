@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K489 · effect 480：{0}回合内自身所有攻击威力为两倍（args_num=1）。
 // 权威口径 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:94〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets （本区 SQLite 只读现查 2026-11-23）。

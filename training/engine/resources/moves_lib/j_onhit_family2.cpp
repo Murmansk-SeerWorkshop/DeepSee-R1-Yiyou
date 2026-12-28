@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 官方模板，四条同构）："{0}回合内受到攻击则{1}%X，未触发则Y"——

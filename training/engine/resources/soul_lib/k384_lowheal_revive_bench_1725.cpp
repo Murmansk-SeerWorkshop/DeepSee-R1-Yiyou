@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K384 低血回血+承伤减半窗+重生兜底族 —— effect 1725（1 宏 / 2 行）
 //（愈灵·克丽娅 row1362 args[3,2,50,50,3,50,300,1] 本体 + row1787 args[2,2,50,50,3,50,5000,1]
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K335 战阶磨血（无下降门）族 —— effect 655（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 655，2026-10-21）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K390 对手提升门受击焚烬/必爆+伤害值固伤族 —— effect 1523（1 宏 / 2 行，极炎魔兽 3927）
 
 //

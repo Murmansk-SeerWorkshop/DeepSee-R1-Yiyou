@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef __battleContext_H
 #define __battleContext_H
 

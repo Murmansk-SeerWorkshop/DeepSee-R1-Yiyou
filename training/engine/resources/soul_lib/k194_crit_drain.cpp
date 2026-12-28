@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K194 暴击+吸血族 —— effect 619（1 宏 / 3 行）
 
 //

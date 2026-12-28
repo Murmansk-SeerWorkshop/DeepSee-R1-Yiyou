@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 压制窗口族（混沌魔君索伦森 3414，魂印 effect 1011）
 //
 // 家族同名三只：2000 索伦森（9901001 挡红伤，在 legacy_guards.cpp，私有号段）/ 3312 魔君索伦森（920，

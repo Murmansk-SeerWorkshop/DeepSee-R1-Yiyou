@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef EFFECTS_DISPLAY_REGISTRY_H
 #define EFFECTS_DISPLAY_REGISTRY_H
 

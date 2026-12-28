@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K408 六异常全家桶/提升转嫁族 —— effect 1805/1668（2 宏 / 4 行，双行档位差）
 //（看板 K408「六异常全家桶/提升转嫁族 2026-11-02 编排挖掘」，a01-knight12，
 

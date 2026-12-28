@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K286 低体门威力增伤族 —— effect 654（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 654，2026-10-21）：

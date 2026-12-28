@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 1252 写的是“造成的伤害为…倍”，按伤害倍率处理，避免用威力重算引入差额。
 #include "common.h"
 

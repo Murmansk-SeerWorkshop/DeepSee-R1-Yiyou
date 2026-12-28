@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K276 攻技回血/属技固伤双 rider 族 —— effect 606（1 宏 / 1 行）
 
 //  2026-10-21）

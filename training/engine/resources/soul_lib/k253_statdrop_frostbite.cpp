@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K253 对手能力下降→冻伤族 —— effect 336（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 336，2026-10-20）：

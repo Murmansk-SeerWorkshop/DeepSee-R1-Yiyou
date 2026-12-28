@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K218 首回合先制族 —— effect 277（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 277，2026-10-07）：

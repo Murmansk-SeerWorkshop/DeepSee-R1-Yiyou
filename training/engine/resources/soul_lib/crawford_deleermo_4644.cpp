@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 克雷弗德 4644 魂印 —— 德莱赫默伴生构造系统
 //
 // 官方魂印（4399 图鉴 993768，2026-09-20 查）：

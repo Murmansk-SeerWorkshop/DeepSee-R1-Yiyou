@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K333 累积威力提升族 —— effect 667（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 667，2026-10-21）：

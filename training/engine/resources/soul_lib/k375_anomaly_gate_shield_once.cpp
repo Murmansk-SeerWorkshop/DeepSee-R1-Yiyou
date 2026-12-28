@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K375 异常门随机降属+护盾仅1次族 —— effect 385（1 宏 / 2 行）
 //（战神·盖亚 2780 魂印「袭」row160 本体 + row458 伙伴行；号段 7220-7229，
 

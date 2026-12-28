@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef SBS_BATTLE_CLONE_H
 #define SBS_BATTLE_CLONE_H
 

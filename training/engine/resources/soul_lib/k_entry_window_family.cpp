@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K401 登场/首次 N 次窗口族 —— effect 720/888/2087（3 宏 / 6 行，2026-11-02 编排挖掘）
 
 //  号段 7570-7579；通道=K394 ⑤ shield_bank_ add + K8 203 roster/epoch arm 先例 +

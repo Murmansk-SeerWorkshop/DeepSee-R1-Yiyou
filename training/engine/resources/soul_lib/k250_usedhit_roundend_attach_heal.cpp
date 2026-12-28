@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K250 · 攻击/命中门回合末固定伤+回复族 —— effect 1536（1 宏 1 行）
 
 //

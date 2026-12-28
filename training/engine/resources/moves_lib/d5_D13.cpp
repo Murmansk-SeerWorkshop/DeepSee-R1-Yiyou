@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D 组批产 · D13（2026-09-28，night-3；工单：docs_local/docs/05-任务清单/技能组批产工单.md）
 //
 //   薇尔诗 4000 第五技 向未来的祈愿 38423 缺失效果：

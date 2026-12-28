@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K389 满体免疫+未满回血等量固伤族 —— effect 1522（1 宏 / 2 行）
 //（极寒魔兽 3926 row1191 args[3,50,1] 本体 + row1268 args[3,70,1] 伙伴行——吸血率
 

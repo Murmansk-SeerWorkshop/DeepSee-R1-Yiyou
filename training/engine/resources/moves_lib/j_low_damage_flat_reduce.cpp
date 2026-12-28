@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J 组 J197 · 低伤→下N次点减伤族 —— 1 宏/10 载体（2026-10-22）
 //
 // 家族语义（effect_info 模板即权威）：

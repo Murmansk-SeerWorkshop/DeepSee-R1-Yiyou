@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 镇世·乔特鲁德：双龙随队，登场效果按每次换入重建。
 #include "common.h"
 #include "add09_dragons.h"

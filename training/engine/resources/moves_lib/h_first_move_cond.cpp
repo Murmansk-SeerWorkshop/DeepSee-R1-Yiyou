@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // H 组 H2 · 先/后手条件族二批 —— 173×26 / 147×21 / 471×23 / 170×23 / 158×22
 
 //

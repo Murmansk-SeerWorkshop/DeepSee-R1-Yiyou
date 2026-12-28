@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J333 · 效果 1296「{0}回合内受到攻击{1}%进入自然庇佑」——受击窗三档回血
 //（设计权威：docs_local/docs/05-任务清单/1296自然庇佑建模调研-2026-11-05.md，S25；
 //  场景：test/scenario/scenario_8020..8022；号段 8020-8029）

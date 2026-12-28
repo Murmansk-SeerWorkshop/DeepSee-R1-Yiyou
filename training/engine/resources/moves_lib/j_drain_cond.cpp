@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 官方模板 + 4399 无相谛全文核对），三条全是"条件 → 吸取/恢复"：

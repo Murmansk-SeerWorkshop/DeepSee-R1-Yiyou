@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K400 异常攻防复合族 —— effect 1474/1151/1237（3 宏 / 6 行，双行档位差）
 
 //  号段 7540-7549；通道=K193 827 条件焚烬直系 + J2 538 clear_stat_boosts 消强先例 + K662 审计槽 +

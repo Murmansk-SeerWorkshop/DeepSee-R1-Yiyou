@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef ORACLE_RUNTIME_H
 #define ORACLE_RUNTIME_H
 

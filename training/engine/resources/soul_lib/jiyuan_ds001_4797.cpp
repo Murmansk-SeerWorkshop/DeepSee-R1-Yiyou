@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 极渊DS-001 4797（effect_icon 1987 / effect_id 2414）—— 算力 / 算力乱流 / 算力共振
 //
 // 口径（数据库 effect_icon 1987 tips 全文 + 《机制解析—极渊DS-001》opus 1096017478617661460，

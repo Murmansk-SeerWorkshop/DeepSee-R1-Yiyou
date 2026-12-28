@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K342 双防递增+提升段数附加族 —— effect 707（1 宏 / 1 行）
 
 //

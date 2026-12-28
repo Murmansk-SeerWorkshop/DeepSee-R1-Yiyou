@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K383 条件先制+承伤分流族 —— effect 1864（1 宏 / 2 行）
 //（阿特洛波斯 4278 row1502 args[1,30,300,50,300,3,1] 本体 + row1705 args[2,50,300,50,300,3,1]
 

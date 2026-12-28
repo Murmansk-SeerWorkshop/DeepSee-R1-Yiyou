@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K240 连击同型增伤/消除回合类族 —— effect 776（1 宏 / 1 行）
 
 //

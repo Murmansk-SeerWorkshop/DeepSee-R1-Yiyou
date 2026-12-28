@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K280 技能类型门自增益族 —— effect 884（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 884，2026-10-21）：

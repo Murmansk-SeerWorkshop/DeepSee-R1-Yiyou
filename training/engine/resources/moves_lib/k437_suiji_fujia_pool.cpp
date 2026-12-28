@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K437 · 随机异常附加族两宏 —— 846「{0}%随机附加{1}控制类异常状态」×6 +
 // 851「随机附加害怕、失明、烧伤、冻伤、中毒中的{0}种异常状态」×6
 //（场景 test/scenario/scenario_8250_suiji_fujia.cpp；号段 8250-8259，

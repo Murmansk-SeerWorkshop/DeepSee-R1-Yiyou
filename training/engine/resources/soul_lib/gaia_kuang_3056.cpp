@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 圣甲·盖亚 3056 魂印 —— 狂（独一份的无条件弹伤）
 //
 // 官方魂印（4399 图鉴 606894）：

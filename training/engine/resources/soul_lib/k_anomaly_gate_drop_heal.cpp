@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K373 异常门降属+已损恢复+动态概率威力翻倍族 —— effect 856（1 宏 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 856，2026-10-24）：

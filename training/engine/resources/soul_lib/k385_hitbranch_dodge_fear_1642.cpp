@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K385 受击分叉随机强化+条件闪避害怕族 —— effect 1642（1 宏 / 2 行）
 //（环·木心 row1302 args[3,1,3,1,70,70,1] 本体 + row2136 args[6,1,6,1,100,100,1]
 

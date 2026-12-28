@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K493 · 2137（args_num=2）：自身每有1回合异常状态造成伤害提升{0}%，最高{1}%。
 // 工单 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:98〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets （2026-11-23 本区 SQLite 只读现查）。

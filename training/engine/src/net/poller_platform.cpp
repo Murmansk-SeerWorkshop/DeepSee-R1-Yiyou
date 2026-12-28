@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 平台 poller 实现：macOS/BSD 走 kqueue，Linux 走 epoll，Windows 走 WSAPoll。
 //
 // 三者都是 readiness 语义。kqueue/epoll 有内核侧常驻注册表，共用一套

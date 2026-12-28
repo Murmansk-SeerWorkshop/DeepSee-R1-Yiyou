@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 现状盘点结论（2026-09-29）：挡伤体系内核已完整——DamagePipeline BLOCK 阶段 +

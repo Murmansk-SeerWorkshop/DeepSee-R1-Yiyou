@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K173 先/后手双分支族·护盾版 —— effect 809（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 809，2026-10-07）：

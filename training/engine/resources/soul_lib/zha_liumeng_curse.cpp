@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 秒杀 · 咒怨族（咤克斯 2378、琉梦 2386）——共享 curse_stack.h 咒怨体系
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；代码零改动，行为由全量场景回归守护。）

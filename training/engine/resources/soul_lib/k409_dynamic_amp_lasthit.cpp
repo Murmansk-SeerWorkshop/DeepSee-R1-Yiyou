@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K409 动态增幅/上回合伤害附加族 —— effect 1398/1006（2 宏 / 4 行，双行档位差，
 
 // 通道=1398 动态 damage_add_pct（K399 1264 采样账本同构：RS 快照已损百分比→梯度写入）

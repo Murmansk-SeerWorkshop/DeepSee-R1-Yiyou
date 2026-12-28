@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // E2（e_break_round.cpp）/ F1（f_break_round2.cpp）的直系后续批：同一家族形状——

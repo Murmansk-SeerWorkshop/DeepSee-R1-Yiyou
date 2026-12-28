@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J335 · 当回合条件先制 —— 1774「若对手当回合使用的技能为攻击技能则自身额外
 // 先制+1」（1 宏落地，K425 续单）
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J 组 J312 · 条件先制族三（异常门 / 体力比较门）—— 1956×7 + 1292×7
 
 //

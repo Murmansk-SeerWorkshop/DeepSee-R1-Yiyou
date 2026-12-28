@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef CURSE_STACK_H
 #define CURSE_STACK_H
 

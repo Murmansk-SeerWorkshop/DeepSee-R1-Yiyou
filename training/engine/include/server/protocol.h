@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef SERVER_PROTOCOL_H
 #define SERVER_PROTOCOL_H
 

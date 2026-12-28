@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // E2（e_break_round.cpp）的姊妹批：同一家族形状——break_round_effects 返回

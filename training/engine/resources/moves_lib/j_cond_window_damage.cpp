@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J 组 J313 · 降态/异常回合末固伤窗族 + 受击降攻族 —— 2 宏/14 载体（2026-10-23）
 //
 // 家族语义（effect_info 模板即权威）：

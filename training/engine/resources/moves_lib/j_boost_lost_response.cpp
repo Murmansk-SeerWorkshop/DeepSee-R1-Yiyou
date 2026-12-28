@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 官方模板即权威），两条都是"窗口内自强被消/被吸 → 反击"：

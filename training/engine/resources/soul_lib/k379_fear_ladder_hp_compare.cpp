@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K379 概率爬坡害怕+体力对照增伤/回血族 —— effect 1381（1 宏 / 2 行）
 //（天石灵皇·阿洛比斯 3803 row1078 本体 + row1648 伙伴行；号段 7260-7269，
 

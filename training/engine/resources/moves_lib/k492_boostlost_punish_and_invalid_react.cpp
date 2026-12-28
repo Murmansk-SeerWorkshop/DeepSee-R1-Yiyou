@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K492 · 消强观测回退免疫 + 技能无效反制下限两族 —— 2039×4 + 2306×4（2026-11-23，
 
 // test/scenario/scenario_8800_k492.cpp（2039）/ scenario_8801_k492.cpp（2306），

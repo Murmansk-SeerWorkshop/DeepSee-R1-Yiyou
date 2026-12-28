@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K495 · 双重门随机控制 + 护盾读面倍乘两族 —— effect 1851（1 宏 / 4 载体）+ effect 2010（1 宏 / 4 载体）
 
 //  号段 8830-8839；场景 test/scenario/scenario_8830_k495_1851.cpp /

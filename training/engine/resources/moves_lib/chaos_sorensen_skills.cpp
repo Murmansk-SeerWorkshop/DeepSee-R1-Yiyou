@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 #include "add09_carrier.h"
 // 3414 混沌魔君索伦森的专属技能组（配套魂印 1011，见 soul_lib/chaos_sorensen.cpp）。

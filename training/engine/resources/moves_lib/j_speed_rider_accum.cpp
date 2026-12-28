@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 869 按 effect_info：附加速度比例的百分比伤害，逐次增长。只挂本次攻击。
 #include "common.h"
 

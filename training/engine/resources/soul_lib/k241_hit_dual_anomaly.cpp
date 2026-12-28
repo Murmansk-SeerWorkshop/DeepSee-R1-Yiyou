@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K241 · 受击双概率异常族 —— effect 804（1 宏 1 行）
 
 //

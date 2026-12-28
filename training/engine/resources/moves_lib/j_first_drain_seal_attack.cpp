@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J 组 J208 · 先手吸取+当回合封攻族 —— 1 宏/10 载体（2026-10-22）
 //
 // 家族语义（effect_info 模板即权威）：

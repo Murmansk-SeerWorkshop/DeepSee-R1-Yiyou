@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K230 · 异常护盾/PP归零+受击门恢复族 —— effect 1562（1 宏 2 行）
 
 //

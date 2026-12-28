@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K396 概率X+未触发补偿Y 双节点族首批 —— effect 810/996/1040/1015（4 宏 / 4 行，行≠宏）
 
 //  号段 7500-7506；S5 调研二期 §八 族 B 首批，主矿脉 248 行/241 宏首刀）

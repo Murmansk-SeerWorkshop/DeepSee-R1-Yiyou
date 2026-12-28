@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K10 回合恢复/反弹/双节点族 —— effect 637/693/227/217（4 宏 6 行）
 //
 // 行清单（tools/soul_effects_dump.py 637 693 227 217，2026-10-04）：

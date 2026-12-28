@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 模板全族同构）："{0}回合内若对手使用攻击技能则<X>"。

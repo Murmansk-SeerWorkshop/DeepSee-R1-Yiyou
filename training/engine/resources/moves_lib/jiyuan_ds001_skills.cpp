@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 极渊DS-001 4797 技能组（2026-09-27）
 //
 // 技能与效果分解（moves 表 mon_id=4797；已有注册直接复用，本文件只写缺的 8 条）：

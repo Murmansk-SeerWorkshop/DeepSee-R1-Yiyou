@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K463 · 解除→免疫票 + 击败后场下PP降 两族 —— 2226×6 + 2027×6（2026-11-12，
 
 // 场景 test/scenario/scenario_8500_k463.cpp，号段 8500-8509）

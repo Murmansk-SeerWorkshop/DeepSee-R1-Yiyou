@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K307 先手后手分支增益族 —— effect 843（1 宏 / 1 行）
 
 //

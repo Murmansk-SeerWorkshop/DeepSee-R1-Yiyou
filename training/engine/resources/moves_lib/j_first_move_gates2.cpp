@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // J 组 J114 · 先出手门族二 —— 750×15 / 1508×15 / 680×14 / 1467×13 / 528×13 / 1254×12
 

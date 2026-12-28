@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J335 · case 72 miss 自灭体 —— 72「若没有命中对手则自己失去全部体力」（1 宏落地，
 // K423 记档续单；内核配套 = src/entities/skills.cpp default_branch_for_effect
 // case 72 → SKILL_INVALID 一行，两件套须同发）

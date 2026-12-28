@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D6 · 帝皇之钺 3404 第五技「黎明破云钺 30937」缺失效果 1158、1178
 //（夜跑 night-2，2026-09-28）
 //

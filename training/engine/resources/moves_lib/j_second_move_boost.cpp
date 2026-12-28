@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 1718 后手攻击提升，敌方血量更高时再走独立增伤乘区。只影响本次。
 #include "common.h"
 

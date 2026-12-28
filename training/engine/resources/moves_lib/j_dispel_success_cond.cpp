@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J318 · 消除成功条件族 —— effect 655（1 宏 / 8 载体，2026-11-02，a01-jnight4）
 //
 // 家族语义：effect_info 模板「消除{0}状态，消除成功则{1}的{2}」（args_num=8）是

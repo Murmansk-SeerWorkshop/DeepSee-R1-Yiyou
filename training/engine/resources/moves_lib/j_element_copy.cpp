@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 官方模板（effect_info 56）：「{0}回合内使自身的属性和对方的属性相同」，args_num=1

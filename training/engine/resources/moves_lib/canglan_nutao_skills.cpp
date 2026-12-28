@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 怒涛·沧岚（神谕 3740）技能组（精灵王线批 A，2026-09-24）
 //
 // 官方效果文本 = effect_info 表（args_num 为参数个数）。本组效果 id：

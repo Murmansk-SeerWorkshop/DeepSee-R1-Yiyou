@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D26 · 无极圣武 4800 第五技「圣武·虚极拓世 38088」缺失效果 1395、2343、1709、2252
 //（夜跑 night-2，2026-09-28）
 //

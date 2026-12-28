@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef GAIA_WUDAO_RUNTIME_H
 #define GAIA_WUDAO_RUNTIME_H
 // 盖亚武道共享运行时 —— J11 技能侧姿态机（moves_lib/j_gaia_stance.cpp）×

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K394 贝狄薇尔双领域魂印 —— effect 1780（1 档）/ 1935（2 档）行≠宏（pet 4184 同宠双行）
 
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K268 随机对手降能力族 —— effect 796（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 796，2026-10-21）：

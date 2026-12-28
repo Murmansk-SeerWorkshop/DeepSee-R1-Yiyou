@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // E8 · 递增/随机威力族批产（2026-09-29，工单：docs_local/docs/05-任务清单/E组批量效果工单.md E8）
 //

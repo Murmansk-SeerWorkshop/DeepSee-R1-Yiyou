@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K501 · 1555 无提升全槽PP减 / 1710 掷点伤害翻倍（2026-11-23）。
 // 工单 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:106〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets ，本区只读库双表现查：

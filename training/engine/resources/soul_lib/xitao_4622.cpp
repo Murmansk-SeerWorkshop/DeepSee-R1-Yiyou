@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 希拓 4622 魂印 —— 战意 / 命运庇护 / 烧伤闭环封锁
 //
 // 官方魂印（effect_icon 2217，4399 问答 992139）：

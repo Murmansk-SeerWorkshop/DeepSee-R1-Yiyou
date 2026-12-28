@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 // J326 头注校正（2026-11-05）：主干来源由「内核常量旁路」改为「DB 行参+规则表」，
 //   rider 算法一字不动（J326 仅同步注释；本文件三个函数体 J314 原样）。

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K412 随机触发池/事象观测族 —— effect 2514/2520（2 宏 / 4 行，双行档位差，
 
 // 通道=2514 随机池选取（roll+池索引+审计槽申报 K662）+触发项数递增账本+各效果原语

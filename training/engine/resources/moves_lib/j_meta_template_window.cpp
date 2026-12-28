@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // ══ 730「下回合起，{0}回合内每回合{1}」（effect_info args_num=7；side_effect.arg_count=7 双表一致）══

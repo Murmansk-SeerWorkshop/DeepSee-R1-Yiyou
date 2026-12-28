@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 圣光莫妮卡（神谕 3711）魂印 2492 —— 宁界之律 / 琼华之庇 / 最优系别（精灵王线 2026-09-24）
 //
 // 官方全文（effect_icon 2072 / effect 2492，**boss 有效**）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K388 护盾自循环族 —— effect 1636（1 宏 / 2 行，环·回响 4043）
 
 //

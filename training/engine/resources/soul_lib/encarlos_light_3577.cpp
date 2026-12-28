@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 光之惩戒·英卡洛斯 3577（光螳螂）—— 魂印 1164 完整版
 //
 // 官方魂印（DB effect_icon id=881 / effect_id=1164，pet_id=3577）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K8 静态面板批 —— effect 247（29 行面板补丁）/ 137（6 行圣甲+达尔妮）/ 203（4 行攻伤+减伤）
 //
 // 行清单（tools/soul_effects_dump.py 247 137 203，2026-10-04）与参数解码：

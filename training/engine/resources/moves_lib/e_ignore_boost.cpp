@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义："无视对手能力提升状态"——攻击命中时防御方的正等级视作 0 级

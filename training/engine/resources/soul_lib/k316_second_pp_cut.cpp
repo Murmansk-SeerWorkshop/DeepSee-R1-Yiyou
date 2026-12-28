@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K316 后手 PP 压制族 —— effect 394（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 394，2026-10-21）：

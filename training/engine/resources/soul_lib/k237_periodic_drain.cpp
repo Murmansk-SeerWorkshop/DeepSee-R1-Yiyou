@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K237 周期吸取族 —— effect 665（1 宏 / 1 行）
 
 //

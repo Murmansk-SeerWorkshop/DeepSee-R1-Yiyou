@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K500 · 1074 高伤双层掷点回退 / 2181 解除自身异常（2026-11-23）。
 // 工单 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:105〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets ，当前只读库双表重切：

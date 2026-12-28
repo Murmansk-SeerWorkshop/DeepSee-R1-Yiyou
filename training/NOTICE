@@ -4,12 +4,14 @@
    源自 zhr 等人的 simulation-battle-system，https://github.com/deepdiver-997/simulation-battle-system
    起点版本 78049265b49cda9c0df2e118c035fb1fbd2f0e2b，Copyright (c) zhr and the upstream contributors，Apache License 2.0。
    许可证全文：licenses/Apache-2.0-simulation-battle-system.txt
-   本包对引擎、效果插件、数据库和构建文件作了大量修改，并删去了测试目录和部分注释。
+   本包对引擎、效果插件、数据库和构建文件作了大量修改，并删去了测试目录和部分注释。改过的上游文件开头都有 “Modified by twangrbag” 一行。
 
 2. engine/third_party/nlohmann/json.hpp
    JSON for Modern C++ v3.11.3，MIT，全文见下。
 
 3. SQLite，公有领域，用系统自带的库。
+
+4. 训练代码（see/、tools/、configs/ 和根目录脚本）及随包的两个第 17235 步存档，按 Apache License 2.0 提供，许可证全文同上。
 
 游戏名称、数值和说明文字的权利归原权利人。随包配置数据范围和来源见 ASSET_AUDIT.md。
 

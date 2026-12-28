@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族形状：数值削减/免伤类防御效果，全部走既有范式、不改内核——

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K421 —— 梅赫维特 4853 唱词族（soul 通道：唱词获得规则 + 持有态行为 + 4697 段计数槽生产端）
 
 

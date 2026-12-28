@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D2 · 重生之翼 2987 第五技「正义天启歌 19103」缺失效果 863（夜跑 night-2，2026-09-28）
 //
 // 863 官方模板（effect_info，args_num=1）："后出手则下{0}回合令对手使用的攻击技能无效"；

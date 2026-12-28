@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K257 对手能力下降→攻击麻痹族 —— effect 357（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 357，2026-10-21）：

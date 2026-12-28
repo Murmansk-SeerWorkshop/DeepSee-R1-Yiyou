@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K328 已损失体力比例固伤族 —— effect 960（1 宏 / 1 行）
 
 //

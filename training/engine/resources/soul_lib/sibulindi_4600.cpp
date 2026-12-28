@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 斯布林蒂 4600 —— 魂印 2197「未来链接」（完整版）
 //
 // 官方魂印（DB effect_icon id=1806 / effect_id=2197，pet_id=4600）：

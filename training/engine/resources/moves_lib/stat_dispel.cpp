@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // 属性升降 / 消除与反转 / 全属性族。585 的参数序是第三套官方码序（见其注释）。
 //

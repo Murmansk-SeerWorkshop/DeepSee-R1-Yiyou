@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K466 · 封顶反弹 + 消除接附加伤 两族 —— 1834×6 + 1849×6（2026-11-13，
 
 // 场景 test/scenario/scenario_8530_k466.cpp，号段 8530-8539）

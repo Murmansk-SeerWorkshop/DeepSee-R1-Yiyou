@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K369 对手随机降属+阶段末条件异常族 —— effect 1224（1 宏 / 2 行）
 //（方块公主 3649 row935 + 贝利弗 4619 row1827；号段 7140-7149，
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K271 低体下回合先制+首战免死族 —— effect 347（1 宏 / 1 行，双子句）
 
 //  2026-10-21）

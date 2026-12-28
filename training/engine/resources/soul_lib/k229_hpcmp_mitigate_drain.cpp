@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K229 · 血量对照减伤+随机吸取族 —— effect 1422（1 宏 2 行）
 
 //

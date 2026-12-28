@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J337 · PP 同步条件异常族 —— 2031「令双方所有技能PP值等于此技能剩余PP值，
 // 若对手变化值达到{0}则令对手{1}，若自身变化值达到{2}则令对手{3}」×6
 //（场景 test/scenario/scenario_8240_peiping_pool.cpp；号段 8240-8249，

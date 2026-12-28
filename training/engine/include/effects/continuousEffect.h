@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef CONTINUOUS_EFFECT_H
 #define CONTINUOUS_EFFECT_H
 

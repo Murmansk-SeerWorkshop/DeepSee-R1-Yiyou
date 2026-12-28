@@ -1,3 +1,4 @@
+# Modified by twangrbag for DeepSee R Training (2026).
 cmake_minimum_required(VERSION 3.18)
 project(SimulationBattleSystem LANGUAGES CXX)
 

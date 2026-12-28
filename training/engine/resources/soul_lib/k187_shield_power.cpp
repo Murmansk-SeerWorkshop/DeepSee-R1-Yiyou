@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K187 双方护盾梯度增伤族 —— effect 2474（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 2474，2026-10-07）：

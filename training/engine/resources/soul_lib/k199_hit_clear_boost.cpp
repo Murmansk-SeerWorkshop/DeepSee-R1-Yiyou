@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K199 受击消强族 —— effect 180（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 180，2026-10-07）：

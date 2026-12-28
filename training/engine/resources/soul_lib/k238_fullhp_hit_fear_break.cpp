@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K238 · 满体受击害怕/消除回合类族 —— effect 883（1 宏 1 行）
 
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K12 条件增减伤/击杀成长族 —— effect 319/310/762（3 宏 / 5 行）
 //
 // 行清单（tools/soul_effects_dump.py 319 310 762，2026-10-05）：

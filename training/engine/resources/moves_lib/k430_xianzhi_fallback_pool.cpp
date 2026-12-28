@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K430 · 先制兜底族两宏 —— 1079「命中后{0}%令对手{1}，未触发则下{2}回合自身攻击技能
 // 先制+{3}」×7 + 1722「未打出致命一击则自身下{0}回合攻击技能额外先制+{1}」×6
 //（场景 test/scenario/scenario_8150_xianzhi_fallback.cpp；号段 8150-8159，

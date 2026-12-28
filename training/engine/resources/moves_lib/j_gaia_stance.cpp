@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 官方机制（4399 魂印原文/盘点 §3.2）：盖亚自带"衍化轨迹"，**正转/逆转两档**，

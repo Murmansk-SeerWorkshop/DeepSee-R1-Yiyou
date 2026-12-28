@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 天启星魂 4677 技能组（星盘联动 + 星赐/星哲条件族）
 //
 // 官方参数（moves.side_effect / effect_info，2026-09-20 查库）：

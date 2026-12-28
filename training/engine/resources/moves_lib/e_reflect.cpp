@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（"受击回声"，用户定稿 2026-09-29）：挨打时对攻击方回敬伤害。

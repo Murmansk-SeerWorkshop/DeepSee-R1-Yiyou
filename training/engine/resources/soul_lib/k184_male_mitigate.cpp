@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K184 雄性来源减伤族 —— effect 272（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 272，2026-10-07）：

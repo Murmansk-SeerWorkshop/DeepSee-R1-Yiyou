@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K260 对手能力下降被解除→固伤族 —— effect 332（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 332，2026-10-21）：

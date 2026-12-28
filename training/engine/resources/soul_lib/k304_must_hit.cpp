@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K304 必中族 —— effect 1738（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 1738，2026-10-21）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K397 体力对照双分支族首批 —— effect 1139/897/947/1149（4 宏 / 4 行，
 
 // a01-knight 2026-11-02）

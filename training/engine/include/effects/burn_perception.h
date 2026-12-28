@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef BURN_PERCEPTION_H
 #define BURN_PERCEPTION_H
 

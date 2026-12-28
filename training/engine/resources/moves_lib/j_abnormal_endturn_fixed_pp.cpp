@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // J 组 J199 · 异常/降态回合末固伤+削PP窗族 —— 1 宏/10 载体（2026-10-22）
 //
 // 家族语义（effect_info 模板即权威）：

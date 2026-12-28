@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 湮灭之主·咤克斯 4762 技能组（2026-09-26）
 //
 // 技能与效果分解（moves 表 mon_id=4762，本文件只写**尚未注册**的效果；

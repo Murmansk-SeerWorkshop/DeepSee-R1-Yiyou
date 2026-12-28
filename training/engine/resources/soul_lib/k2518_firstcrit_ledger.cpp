@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K381 首攻必爆+消强消回合+爆次对账族 —— effect 2518（1 宏 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 2518，2026-10-24）：

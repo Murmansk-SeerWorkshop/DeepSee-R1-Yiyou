@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 模板即权威）："{0}回合内每回合使用技能 <恢复/吸取>[条件变体]"。

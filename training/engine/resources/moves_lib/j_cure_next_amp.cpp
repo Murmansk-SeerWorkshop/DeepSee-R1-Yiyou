@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // effect_info 631 首参类型 10，同 636、660。0 消对手提升，1 解自身下降。
 // 场景 22802。仅成功时给下轮增伤，沿用既有 NextRounds。
 #include "common.h"

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K223 首回合减半+短窗附伤族 —— effect 264（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 264，2026-10-07）：

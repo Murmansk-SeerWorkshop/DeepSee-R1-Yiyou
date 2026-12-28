@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 
 // 基点 fda62989 含 K453-K471 先例；场景 test/scenario/scenario_8600_k473.cpp，

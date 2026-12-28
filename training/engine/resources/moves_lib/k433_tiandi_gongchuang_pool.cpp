@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K433 · 天敌概率翻倍 + 条件攻击窗两宏 —— 640「命中后{0}%使对手{1}{2}回合,
 // 遇到天敌概率翻倍」×7 + 1339「若对手不处于异常状态则下{0}回合攻击{1}%令对手{2}」×7
 //（场景 test/scenario/scenario_8190_tiandi_gongchuang.cpp；号段 8190-8199，

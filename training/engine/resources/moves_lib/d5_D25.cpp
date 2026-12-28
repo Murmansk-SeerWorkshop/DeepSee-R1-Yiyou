@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 #include "add09_carrier.h"
 // D25 · 琉梦 4761 第五技「无觉之长梦 37930」缺失效果 2305、1756、805

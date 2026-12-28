@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // J 组 J198 · 击败→下只随机PP归零族 —— 1 宏/9 载体（2026-10-22）
 //

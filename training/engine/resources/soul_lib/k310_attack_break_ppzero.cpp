@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K310 攻消回合类+PP归零族 —— effect 830（1 宏 / 1 行）
 
 //

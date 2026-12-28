@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K424 · 效果 1141「1回合做{0}~{1}次攻击，每次攻击{2}%令对手{3}，
 // 攻击低于{4}次则每次攻击{5}%令对手{6}」——连击逐段异常 + 低击数概率补偿分支
 // （场景 test/scenario/scenario_8070_combo_perhit_anomaly.cpp；号段 8070-8079，

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K406 输出转化/战阶末附加族 —— effect 1460/1463/1464（3 宏 / 6 行，双行档位差，
 
 // 号段 7640-7649。通道=解除下降=clear_stat_drops（K401 1139 同族，判返回值>0=成功门）

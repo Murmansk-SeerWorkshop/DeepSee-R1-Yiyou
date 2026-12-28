@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 晨曦之星战甲（套装 id 447，部件 1301035-1301038 晨曦战盔/机甲/束腰/战靴）
 //
 // 官方全文（equip.bytes desc；suit.bytes id=447）：

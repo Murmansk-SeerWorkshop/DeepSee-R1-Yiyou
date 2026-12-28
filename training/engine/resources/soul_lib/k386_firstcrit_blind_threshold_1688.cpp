@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K386 登场首攻必爆失明+阈值门族 —— effect 1688（1 宏 / 2 行）
 //（月牙之刃 row1336 args[100,100,1,300,100,300,3,1] 本体 + row2112 args[100,100,1,600,100,0,3,1]
 

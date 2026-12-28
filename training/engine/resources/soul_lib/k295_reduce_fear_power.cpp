@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K295 受伤减免+害怕门威力族 —— effect 613（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 613，2026-10-21）：

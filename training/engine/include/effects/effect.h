@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #ifndef EFFECT_H
 #define EFFECT_H
 

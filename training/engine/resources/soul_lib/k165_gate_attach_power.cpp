@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K165 状态门附加/威力族 —— effect 303/291（2 宏 / 4 行）
 //
 // 行清单（tools/soul_effects_dump.py 303 291，2026-10-05）：

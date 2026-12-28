@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 灵巢之主·索杰德尔 4599 —— 命起/魂落 标记机 + 击败转移族（完整版）
 //
 // 官方魂印（4399 图鉴问答页 pet_id 4599；机制解析 = 语料 idx=389）：

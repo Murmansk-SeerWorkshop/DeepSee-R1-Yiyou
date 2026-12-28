@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // effect_info 692。致命一击指暴击（effect_des 42、47、57）。
 // 在挡伤阶段读经过免减、锁伤的红伤，直接扣除对手等量体力。
 #include "common.h"

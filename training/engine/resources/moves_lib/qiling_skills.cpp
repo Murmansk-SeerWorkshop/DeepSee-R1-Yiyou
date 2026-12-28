@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 // 启灵元神 3986 技能组（moves_lib 侧；魂印在 soul_lib/qiling_1581.cpp）
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 圣光格劳瑞（神谕 4004）魂印 2532 —— 神圣之霆 / 荣光之裁（精灵王线，2026-09-24）
 //
 // 官方全文（effect_icon 2121 / effect 2532）：

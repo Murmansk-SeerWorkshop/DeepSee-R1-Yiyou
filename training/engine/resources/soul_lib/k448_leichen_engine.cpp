@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K448 · 雷辰点亮机 soul 侧引擎 —— 魂印 2376（effect_icon row 1966，4765 怒雷神裁·雷伊）
 //（场景 test/scenario/scenario_8360_leichen_engine.cpp，号段 8360-8369；2026-11-10，
 

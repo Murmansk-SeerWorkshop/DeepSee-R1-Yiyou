@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K269 概率令对手害怕族 —— effect 186（1 宏 / 1 行）
 
 //

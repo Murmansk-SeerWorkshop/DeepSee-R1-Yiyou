@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K403 叠层/连续计数族 —— effect 1772/1680/1856（3 宏 / 6 行，双行档位差）
 //（看板 K403「叠层/连续计数族 2026-11-02 编排挖掘」，a01-knight7，
 

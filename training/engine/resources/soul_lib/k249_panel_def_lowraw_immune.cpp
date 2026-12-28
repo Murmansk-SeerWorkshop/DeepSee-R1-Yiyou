@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K249 · 面板双防+低伤门免异常族 —— effect 775（1 宏 1 行）
 
 //

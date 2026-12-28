@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 
 // 含 K461-K483 主线实现；场景 test/scenario/scenario_8710_k484.cpp，号段 8710-8719）

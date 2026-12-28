@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K261 低血门减伤+后手加速族 —— effect 373（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 373，2026-10-21）：

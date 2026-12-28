@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K359 攻击附当前体力固伤 + 命中回合末回最大体力族 —— effect 1045（1 宏 / 1 行）
 
 //

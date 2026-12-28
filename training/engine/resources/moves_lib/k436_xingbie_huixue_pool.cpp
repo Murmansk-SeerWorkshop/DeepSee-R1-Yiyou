@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K436 · 性别互补回血族单宏 —— 898「若对手不是雄性精灵，则恢复{0}点体力」×4
 //（场景 test/scenario/scenario_8220_xingbie_huixue.cpp；号段 8220-8229，
 //  2026-11-08，基线 main-local；registry moves 增前 1483 / soul=411）

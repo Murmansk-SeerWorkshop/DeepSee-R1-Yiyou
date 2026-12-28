@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 原生事件循环实现（kqueue / epoll / WSAPoll）。
 //
 // 平台差异收敛到两处：本文件头部的 socket API 封装（fd 承载 / 错误码 /

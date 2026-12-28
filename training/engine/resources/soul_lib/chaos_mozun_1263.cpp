@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 混沌魔尊 3683（effect_icon 968 / effect 1263）—— 登场随机控 + 裸伤阈值族
 //
 // 官方（**库内版本**；活动版子句"没出控制类补偿封属/天意类改写"不在配置快照——

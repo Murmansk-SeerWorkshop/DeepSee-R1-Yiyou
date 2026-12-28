@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义（effect_info 官方模板）：共同门 = "未击败对手"——击败与否在伤害落地后才可知

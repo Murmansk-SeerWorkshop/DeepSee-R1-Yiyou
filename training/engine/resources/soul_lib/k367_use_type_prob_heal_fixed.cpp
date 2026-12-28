@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K367 用技概率回复/固伤+未触发补偿族 —— effect 1383（1 宏 / 3 行）
 //（念力灵尊·帕罗狄亚 3804 ×2 + 米蒂欧 4945 ×1；号段 7120-7129，
 

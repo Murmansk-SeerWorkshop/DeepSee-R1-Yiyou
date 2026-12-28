@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 #include <utils/sbs_rand.h>
 #include "add09_carrier.h"
 // 圣光莫妮卡（神谕 3711）技能组（精灵王线 2026-09-24；技能组补全 2026-09-25）

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K414 闪避触发链/业火涤尘族 —— effect 791/821/1195（3 宏 / 6 行，行≠宏 双行档位差）
 
 //  号段 7740-7749；S5 调研二期 族 B/C 混合批次）

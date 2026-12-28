@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 莫塔里安 4541 —— 登场护罩 + 击败重触发族（完整版）
 //
 // 官方魂印（4399 图鉴问答页 pet_id 4541）：

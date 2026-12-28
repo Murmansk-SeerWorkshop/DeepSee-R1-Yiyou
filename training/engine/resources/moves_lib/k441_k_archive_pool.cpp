@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 // 基点 = main-local 最新含 K440 三族；registry moves=1498 / soul=411 起算）
 //

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // K327 双防提升+减伤族 —— effect 626（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 626，2026-10-21）：

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // D21 · 灵巢之主·索杰德尔 4599 第五技「往生虚冥叹 37088」缺失效果 1233、2108
 //（夜跑 night-2，2026-09-28）
 //

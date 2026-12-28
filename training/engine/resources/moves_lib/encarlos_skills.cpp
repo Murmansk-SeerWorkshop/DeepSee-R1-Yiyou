@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 // 光之惩戒·英卡洛斯 3577 技能组（moves_lib）——批 9 补全 9 个缺口效果
 //
 // 官方文本（DB effect_info 表，arg_count 来自 side_effect 表；参数按 arg_count 顺序切分）：

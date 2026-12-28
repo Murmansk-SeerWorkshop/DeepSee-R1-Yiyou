@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R Training (2026).
 
 //
 // 家族语义："挨打之后的响应"——四条模板各有独立通道，全部纯插件可达、不改内核：
