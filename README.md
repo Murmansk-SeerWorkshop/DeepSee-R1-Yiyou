@@ -8,10 +8,10 @@ DeepSeer 就是 Deep Seer，Seer 正是赛尔号的英文名。它原来叫 Deep
 
 名字最后的数字是训练了多少万局。伊优是跟着巴鲁斯学出来的，写的是它老师练的局数。
 
-| 模型 | 参数 | FP16 权重 | 训练 | 对 R6 得分率 | 选人 / 对战中位耗时 | 适合谁 | Windows x64 |
-|---|---:|---:|---|---:|---:|---|---|
-| [V1.5-伊优-3304](models/yiyou/README.md) | 425.5 万 | 8.18 MiB | 教师蒸馏 | 74.35% | 44.27 / 14.42 ms | 更小更快，建议先试这个 | [下载](https://github.com/twangrbag/DeepSeer/releases/tag/yiyou-v1.5.0) |
-| [V1.5-巴鲁斯-3304](models/balusi/README.md) | 2,070.0 万 | 39.55 MiB | 直接训练 | 75.00% | 205.22 / 49.17 ms | 想用最大的模型，电脑较好 | [下载](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.5.0) |
+| 模型 | 参数 | FP16 权重 | 对 R6 得分率 | 选人 / 对战中位耗时 | 适合谁 | Windows x64 |
+|---|---:|---:|---:|---:|---|---|
+| [V1.5-伊优-3304](models/yiyou/README.md) | 425.5 万 | 8.18 MiB | 74.35% | 44.27 / 14.42 ms | 更小更快，建议先试这个 | [下载](https://github.com/twangrbag/DeepSeer/releases/tag/yiyou-v1.5.0) |
+| [V1.5-巴鲁斯-3304](models/balusi/README.md) | 2,070.0 万 | 39.55 MiB | 75.00% | 205.22 / 49.17 ms | 想用最大的模型，电脑较好 | [下载](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.5.0) |
 
 两款都认识 236 只精灵，用同一套对战引擎。耗时在同一台 Windows 11、Ryzen 9 9950X3D 电脑上回放一局测得，从发出请求到收到建议，测的时候机器上还有别的任务。伊优的教师就是表里这一版巴鲁斯，它在训练后期用 Fight Lab V7 R6 竞技档陪练，约占一成对局，陪练动作不进参数更新。表中各测 1,000 局，平局计半分，不能当作对陌生对手的胜率。
 
