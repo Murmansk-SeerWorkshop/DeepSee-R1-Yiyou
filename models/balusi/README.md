@@ -2,7 +2,7 @@
 
 [下载 Windows x64 包或独立权重](https://github.com/twangrbag/DeepSee-R/releases/tag/balusi-v1.0.1)。玩家请选择 `DeepSee-R1-Balusi-v1.0.1-windows-x64.zip`，完整解压后双击「启动助手.bat」。开发者可取 `step-00011826.pt`，内容和包内权重相同。[使用和隐私说明](../../README.md)
 
-实战监听需要管理员授权。Windows 11 可直接使用。Windows 10 22H2 和未更新的 Windows 11 缺少新版监听接口时，录制器会自动改用系统自带的备用方式。这两种环境仅根据系统接口推断可用，尚未在实机上验证。
+实战监听需要管理员授权。Windows 11 可直接使用。Windows 10 22H2 和未更新的 Windows 11 缺少新版监听接口时，录制器会自动改用系统自带的备用方式。备用方式已在 Windows 10 22H2（19045.3803）和 Windows 11 24H2（26100.1）的虚拟机上测过，还没有在这两种系统上打过真实对局。第一次打开较慢，可能要等一分钟左右。
 
 如果监听失败，请先检查 `logs/recorder-startup.log` 中是否有个人信息，删去个人信息后，再把这份日志的内容反馈到 GitHub。其他日志可能包含账号或对局内容，请勿上传整个 `logs` 目录。
 
