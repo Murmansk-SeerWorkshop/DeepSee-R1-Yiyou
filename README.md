@@ -23,6 +23,8 @@ DeepSee R 看起来像 DeepSeek，连起来读是 Deep Seer，Seer 正是赛尔�
 
 ## R-Sim
 
-给开发者的对战模拟器 R-Sim 正在整理，稍后放进本仓库的 `sim/` 目录。[小窗与模型专用源码](assistant/README.md)供查阅，仓库不能直接启动助手。模型只认打包时的引擎，不能直接替换成 R-Sim 的版本。
+[R-Sim](sim/README.md) 是给开发者的 C++ 对战模拟器，能在命令行按固定种子自动对战，照说明建好数据库就能跑。它基于 zhr 的 simulation-battle-system 改写，保留了上游提交历史。
+
+[小窗与模型专用源码](assistant/README.md)供查阅，仓库不能直接启动助手。模型只认打包时的引擎，不能直接替换成 R-Sim 的版本。
 
 感谢 [simulation-battle-system](https://github.com/deepdiver-997/simulation-battle-system) 的贡献者。助手引擎在该项目上大幅改写，沿用 [Apache-2.0](LICENSE)，模型权重也按 Apache-2.0 提供。详见 [NOTICE](NOTICE) 和[数据范围](ASSET_AUDIT.md)。本项目与 DeepSeek（深度求索）、淘米公司无关。

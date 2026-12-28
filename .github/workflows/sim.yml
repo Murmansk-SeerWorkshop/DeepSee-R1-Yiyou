@@ -1,0 +1,28 @@
+name: sim
+on:
+  push:
+    paths: ['sim/**', '.github/workflows/sim.yml']
+  pull_request:
+    paths: ['sim/**', '.github/workflows/sim.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quickstart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: sim
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build sqlite3 libsqlite3-dev python3.12-venv
+      - run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r tools/ci/public-db-requirements.txt
+          .venv/bin/python scripts/setup_data.py
+      - run: |
+          cmake -S . -B build -G Ninja
+          cmake --build build --parallel 4 --target sim_selfplay sim_server moves_plugin_deploy soul_plugin_deploy suit_plugin_deploy sim_scenario_115_medicine_system
+      - run: ./build/sim_selfplay --lineup examples/duel.json --from 1002 --count 100
+      - run: ./build/sim_scenario_115_medicine_system

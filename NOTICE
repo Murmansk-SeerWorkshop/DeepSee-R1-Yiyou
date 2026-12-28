@@ -5,4 +5,6 @@ DeepSee R
 两个助手所用引擎在 deepdiver-997/simulation-battle-system 上大幅改写，沿用 Apache License 2.0，见 LICENSE。改动包括对战规则修订、只读观察接口、建议计算、Windows 路径与插件加载适配。
 nlohmann/json 采用 MIT 许可，署名见 assistant/model/engine/third_party/nlohmann/json.hpp。SQLite 属于公有领域。
 
+sim/ 是同一上游项目的另一改写版本，组件与修改说明见 sim/NOTICE。
+
 两个 Windows 发行包另附解释器、NumPy、OpenBLAS 和原生运行库，具体授权见各自的 NOTICE、runtime 和 licenses 目录。R1-伊优和 R1-巴鲁斯的模型权重按 Apache License 2.0 提供。
