@@ -1,7 +1,9 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 通用特性复制族（妙时天女 4872：百天浮世络 + 复制对方通用特性）
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；代码零改动，行为由全量场景回归守护。）
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 namespace {
 
@@ -41,7 +43,7 @@ struct MiaoShiState {
     int window = 0;        // 百天浮世络剩余回合（0 = 未激活）
     int damage_taken = 0;  // 期间累计受到的伤害
     int mode = 0;          // 0=无 / 1=怀生菩怜态 / 2=拒赦怒威态
-    bool watcher_armed = false;
+    int watcher_epoch = -1;
 };
 
 MiaoShiState& miaoshi_state(BattleContext* ctx, int owner) {
@@ -124,7 +126,8 @@ EffectResult soulmark_4872_arm_miaoshi(BattleContext* ctx, const EffectArgs& arg
         return EffectResult::kOk;
     }
     MiaoShiState& st = miaoshi_state(ctx, owner);
-    st.window = kMiaoShiWindow;
+    auto& mem = ctx->getPet(owner).soulmark_storage;
+    st.window = kMiaoShiWindow + mem.count(241500) + mem.count(241600);
     st.damage_taken = 0;
     st.mode = 0;
     {
@@ -136,15 +139,15 @@ EffectResult soulmark_4872_arm_miaoshi(BattleContext* ctx, const EffectArgs& arg
 
     // ① 免疫并反弹异常（Modern 层：弹控家族对主动毒不可见，见 rule_center 的层级口径）
     ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/kMiaoShiWindow, /*source_id=*/kMiaoShiMarkId * 10 + 1,
+                        /*duration_rounds=*/st.window, /*source_id=*/kMiaoShiMarkId * 10 + 1,
                         /*soul_immunity=*/false, EffectScope::ON_STAGE, /*counts=*/0,
                         /*source_effect_id=*/kMiaoShiMarkId,
                         /*tier=*/ImmunityTier::Modern);
     ctx->rule_center_.grant_reflect(owner, /*source_slot=*/-1, /*source_effect_id=*/kMiaoShiMarkId,
-                                    /*target=*/owner, /*rounds=*/kMiaoShiWindow);
+                                    /*target=*/owner, /*rounds=*/st.window);
     // ② 免疫受到的能力下降状态
     ctx->grant_immunity(owner, ImmunityType::STAT_DROP, coverage_all(), 0,
-                        /*duration_rounds=*/kMiaoShiWindow, /*source_id=*/kMiaoShiMarkId * 10 + 2,
+                        /*duration_rounds=*/st.window, /*source_id=*/kMiaoShiMarkId * 10 + 2,
                         /*soul_immunity=*/false, EffectScope::ON_STAGE, /*counts=*/0,
                         /*source_effect_id=*/kMiaoShiMarkId);
     // ③ 拥有对方的通用特性（5 星 / 99% / 取消物特区分；毒走现代通道）
@@ -152,7 +155,7 @@ EffectResult soulmark_4872_arm_miaoshi(BattleContext* ctx, const EffectArgs& arg
 
     // ⑤ 拒赦怒威态的"伤害提升 100%"（AMP 通用增伤·加法槽）——常驻条目，回调里**实时读两态**
     //（mode != 2 时不加成），无魂印/未进入该态零行为。
-    constexpr int kAmpKey = kMiaoShiMarkId * 100 + 91;
+    const int kAmpKey = kMiaoShiMarkId * 100 + 91 + owner;
     if (!ctx->plugin_storage.count(kAmpKey)) {
         ctx->plugin_storage.emplace(kAmpKey, true);
         ctx->register_default_damage_effect(
@@ -161,7 +164,7 @@ EffectResult soulmark_4872_arm_miaoshi(BattleContext* ctx, const EffectArgs& arg
                 if (!c || bucket_owner != owner) {
                     return;
                 }
-                if (miaoshi_mode_of(*c, owner) != 2) {
+                if (c->getPet(owner).id != 4872 || miaoshi_mode_of(*c, owner) != 2) {
                     return;   // 只在拒赦怒威态生效
                 }
                 DamageSnapshot& damage = c->resolvedDamage;
@@ -173,8 +176,8 @@ EffectResult soulmark_4872_arm_miaoshi(BattleContext* ctx, const EffectArgs& arg
     }
 
     // ④ 期间受伤统计（watcher 只注册一次；计数只在 window > 0 时累加）
-    if (!st.watcher_armed) {
-        st.watcher_armed = true;
+    if (st.watcher_epoch != ctx->watcher_valid_id[owner]) {
+        st.watcher_epoch = ctx->watcher_valid_id[owner];
         ctx->event_center_.register_watcher(
             EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
             /*once=*/false,
@@ -186,7 +189,7 @@ EffectResult soulmark_4872_arm_miaoshi(BattleContext* ctx, const EffectArgs& arg
                 if (s.window > 0) {
                     s.damage_taken += ev.amount;
                 }
-            });
+            }, WatcherScope::ON_STAGE, st.watcher_epoch, kMiaoShiMarkId);
     }
     return EffectResult::kOk;
 }
@@ -248,7 +251,7 @@ EffectResult soulmark_4872_after_action_miaoshi(BattleContext* ctx, const Effect
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    if (miaoshi_mode_of(*ctx, owner) != 1) {
+    if (!ctx->ws.skill_used[owner] || miaoshi_mode_of(*ctx, owner) != 1) {
         return EffectResult::kOk;   // 只在怀生菩怜态生效
     }
     const int target = 1 - owner;
@@ -272,10 +275,7 @@ EffectResult soulmark_4872_after_action_miaoshi(BattleContext* ctx, const Effect
     if (g_core && g_core->apply_anomaly) {
         r = g_core->apply_anomaly(ctx, target, pick, /*duration=*/2, owner);
     }
-    const bool landed = (r == ApplyAnomalyResult::SUCCESS
-                         || r == ApplyAnomalyResult::DURATION_EXTENDED
-                         || r == ApplyAnomalyResult::REPLACED_EXISTING
-                         || r == ApplyAnomalyResult::CONVERTED);
+    const bool landed = (anomaly_triggered(r));
     if (landed) {
         return EffectResult::kOk;
     }
@@ -288,9 +288,8 @@ EffectResult soulmark_4872_after_action_miaoshi(BattleContext* ctx, const Effect
         if (mate.hp <= 0 || mate.hp >= mate.numericalBase[NumericalPropertyIndex::HP]) {
             continue;
         }
-        if (g_core && g_core->heal_amount) {
-            (void)g_core->heal_amount(ctx, slot, 99);
-        }
+        // heal_amount 接受的是当前出战方，场下槽独立截到该宠上限。
+        mate.hp = std::min(mate.numericalBase[NumericalPropertyIndex::HP], mate.hp + 99);
     }
     return EffectResult::kOk;
 }
@@ -331,8 +330,13 @@ EffectResult soulmark_4872_settle_miaoshi(BattleContext* ctx, const EffectArgs& 
     // 恰好本轮消失 → 结算两态
     const ElfPet& self = ctx->getPet(owner);
     const int max_hp = self.numericalBase[NumericalPropertyIndex::HP];
-    const int threshold = max_hp * kMiaoShiThresholdPct / 100;
-    st.mode = (st.damage_taken < threshold) ? 1 : 2;   // 1=怀生菩怜态 / 2=拒赦怒威态
+    st.mode = 100LL * st.damage_taken < 1LL * max_hp * kMiaoShiThresholdPct ? 1 : 2;
+    bool anger = self.soulmark_storage.count(241500);
+    bool mercy = self.soulmark_storage.count(241600);
+    if (anger != mercy) st.mode = anger ? 2 : 1;
+    std::erase_if(ctx->trait_state_[owner].copies, [owner](const TraitOverlay& e) {
+        return e.source_owner == 1-owner && e.source_slot < 0 && e.source_valid_id == 0;
+    });
     // 落到 pet 级槽：两态是"她自己的状态"，后续子效果（光系/混沌系结算、必暴增伤、先制、
     // 随机弱化+场下回血）从同一处读。
     const int slot = ctx->find_pet_with_soulmark(owner, kMiaoShiMarkId);
@@ -346,13 +350,19 @@ EffectResult soulmark_4872_settle_miaoshi(BattleContext* ctx, const EffectArgs& 
     // 妙时天女 4872（effect_icon 2478）：① 登场开「百天浮世络」（3 回合：免疫并反弹异常 +
     //   免疫能力下降 + 复制对方全队通用特性）；② 每回合重刷复制；③ 回合结束倒计时，
     //   效果消失当回合后按期间受伤之和选态（怀生菩怜 / 拒赦怒威）。
+EffectResult reopen(BattleContext* c, const EffectArgs& a) {
+    int s = resolve_owner_from_args(c,a);
+    if (c->getPet(s).soulmark_storage.erase(241100))
+        return soulmark_4872_arm_miaoshi(c,a);
+    return EffectResult::kOk;
+}
     SOUL_PROGRAM(kMiaoShiMarkId, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE,
                          &soulmark_4872_arm_miaoshi, /*once=*/false, /*early=*/false),
+         SoulMarkNodeRef(State::BATTLE_FIRST_ACTION_END, &reopen),
+         SoulMarkNodeRef(State::BATTLE_SECOND_ACTION_END, &reopen),
          SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_4872_refresh_miaoshi,
                          /*once=*/false, /*early=*/false),
-         SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_4872_refresh_miaoshi,
-                         /*once=*/false, /*early=*/false),
-         SoulMarkNodeRef(State::BATTLE_ROUND_END, &soulmark_4872_settle_miaoshi,
+         SoulMarkNodeRef(State::BATTLE_OLD_ROUND_END_2, &soulmark_4872_settle_miaoshi,
                          /*once=*/false, /*early=*/false),
          SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION, &soulmark_4872_after_action_miaoshi,
                          /*once=*/false, /*early=*/false),

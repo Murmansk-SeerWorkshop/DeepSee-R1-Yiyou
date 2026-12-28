@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef __battleContext_H
 #define __battleContext_H
 
@@ -377,10 +378,14 @@ public:
     //（授予走 `grant_penetration`，**由 RuleCenter 承载**；此处不再维护手写清单）。
         //--- 次数型攻击伤害增伤（"自身下N次攻击造成的伤害提升X%"类，31272王·酷烈风息 1256）---
     // 跨回合持久；成功使用攻击技能后消费（remaining-1，0 移除）。伤害结算累加该方 pct。
+    enum class BoostConsumption { AfterDamage, OnDeclaration };
+    enum class BoostStage { Formula, General, Late };
     struct AttackDamageBoost {
         int source_effect_id = -1;
         int remaining = 0;   // 剩余次数
         int pct = 0;         // 增伤 %（100 = 翻倍）
+        BoostConsumption consumption = BoostConsumption::AfterDamage;
+        BoostStage stage = BoostStage::Formula;
     };
     std::vector<AttackDamageBoost> attack_boost_grants[2];  // [授予方]
 
@@ -394,11 +399,11 @@ public:
     bool ignore_pp[2]{};             // 魂印激活：PP=0 技能仍可选（不受PP限制）
     bool pp_reverse[2]{};            // 魂印激活：使用技能后 PP 反转（当前PP与已损失互换，无为觉者 2260）
     // **PP 保留**（琼华之庇，2026-09-25 语料 idx=94 口径"挂着1层印记可以跳掉帝天战佛"）：
-    // [side][slot] = 该槽精灵持有琼华之庇——对手来源的清除/归零对该技能无效
-    // （pp_zero_slot 消费），被清时按 blocked=true 发事件供莫妮卡魂印挂先制限制反应。
-    // 标记在出战链授予成功时按队友槽位置位；庇"不会掉层"→ 不随切换/回合清理
-    // （clearAllEffects 随对局重置）。莫妮卡自己不打标（庇只给队友）。
-    bool pp_retain_pet[2][6]{};
+    // [side][slot] = 该槽精灵持有的琼华之庇层数（0..4）——每层使被清 PP 时保留
+    // 1 点（不超过原有 PP；仅对手来源的 pp_zero_slot），被清时按
+    // blocked=true 发事件供莫妮卡魂印挂对手先制限制。跟随被加庇精灵：换下保留、
+    // 阵亡/消逝清除（莫妮卡魂印 watcher 清槽）。
+    int pp_retain_pet[2][6]{};
 
     //--- 当回合无法行动（effect 39 族："若对手所选择的技能PP值为0则当回合对手无法行动"）---
     // 与控制异常的区别：被控**不跳过**额外行动时点（额外行动声明照常消费），
@@ -585,6 +590,12 @@ public:
     // 只在**体力确实下降**（或秒杀归零）时写入；护盾完全挡下、目标已死不写（不覆盖上一次）。
     // clearAllEffects 清零。
     int last_damage_actor[2][6]{};
+    // 魂印节点执行期间的归属槽。普通技能等来源取在场者，离开节点即还原。
+    int active_soul_slot[2]{-1, -1};
+    int damage_source_slot(int actor) const {
+        if (actor < 0 || actor > 1) return -1;
+        return active_soul_slot[actor] >= 0 ? active_soul_slot[actor] : on_stage[actor];
+    }
 
     //--- 「最后一次**真正落到体力**的伤害」记录（弹伤族数据源）---
     // 圣甲·盖亚式"死亡判定里弹伤"用：deal_damage / run_pink_damage 的落血点写入——
@@ -599,6 +610,14 @@ public:
         int amount = 0;
         int kind = -1;
         bool valid = false;
+        int actor_slot = -1;
+        // 落血当时的 FSM 时点（"于战斗阶段内"类判定读它；事件晚 drain 时 currentState 已变）。
+        int state = -1;
+        // 本回合累计技能伤害（仅 NORMAL 攻击红伤 / ATTRIBUTE 属性直伤；粉/真伤不计）。
+        // 技能计量早于护盾，完全被盾抵消时不更新最后一次落血的来源和时间。
+        int skill_damage_round = -1;
+        int round = -1;
+        int round_skill_damage = 0;
     };
     LastLandedHit last_landed_hit[2][6]{};
 
@@ -698,7 +717,7 @@ public:
     void back_to_last_state();
 
     //--- 终局（2026-10-01 死切/终局改造，工单《终局与死切状态机改造单》D1-D5）───
-    // 回合上限（0 = 无限）：ROUND_START 入口查 roundCount，到顶 → finish_battle()。
+    // 回合上限（0 = 无限）：整回合完成时查 roundCount，到顶 → finish_battle()。
     // 正式对局/场景默认 0；fuzz 由驱动设置（对局必然可终结，不靠决策点上界兜底）。
     int max_rounds = 0;
     // 结束标志位（D5）：死亡漏斗完成即评估终局（某方在场宠死亡已登记且 6 槽无存活
@@ -786,7 +805,7 @@ public:
     }
 
     //--- 回合结束 ---
-    void advanceRound() { ++roundCount; }
+    void advanceRound();
 
     //--- 「无视」凭证授予 API（穿盔/穿透限伤）——由 RuleCenter 承载（PENETRATE_ATTACK/ATTRIBUTE）---
     // category 定作用路径（攻击技能必消耗/属性伤害另一条路），要两条都管就注册两条；counts=次数 rounds=窗口。
@@ -800,7 +819,8 @@ public:
             return -1;
         }
         return rule_center_.grant_penetrate(owner, gate, owner, level, ignore_attack_immunity,
-                                            ignore_damage_limit, counts, rounds, roundCount,
+                                            ignore_damage_limit, counts, rounds,
+                                            round_effect_start_round(owner, rounds),
                                             scope, source_effect_id,
                                             round_effect_valid_id[owner]);
     }
@@ -830,23 +850,29 @@ public:
 
     //--- 次数型攻击伤害增伤（"下N次攻击伤害提升X%"）────────────────
     // 插件可调 inline；伤害结算(stage_simple_attack_damage)对该方累加 pct，攻击后消费。
-    void grant_attack_boost(int owner, int source_effect_id, int count, int pct) {
+    void grant_attack_boost(int owner, int source_effect_id, int count, int pct,
+                            BoostConsumption consumption = BoostConsumption::AfterDamage,
+                            BoostStage stage = BoostStage::Formula) {
         if (owner < 0 || owner > 1 || count <= 0 || pct <= 0) {
             return;
         }
-        attack_boost_grants[owner].push_back(AttackDamageBoost{source_effect_id, count, pct});
+        attack_boost_grants[owner].push_back(AttackDamageBoost{source_effect_id, count, pct, consumption, stage});
         ab_audit(this, 0, owner, attack_boost_grants[owner].size(),
                  attack_boost_grants[owner].data());
     }
 
-    // 成功使用攻击技能后消费：每槽 remaining-1，0 移除（与穿透凭证同步）。
-    void consume_attack_boost_grants_after_attack(int owner) {
+    // 老插件中显式授 N+1 次的票沿用声明期预扣。按原文授 N 次的票在变威力重算结束后只扣一次。
+    void consume_attack_boosts(int owner, BoostConsumption phase) {
         if (owner < 0 || owner > 1) {
             return;
         }
         auto& grants = attack_boost_grants[owner];
         ab_audit(this, 1, owner, grants.size(), grants.data());
         for (auto it = grants.begin(); it != grants.end();) {
+            if (it->consumption != phase) {
+                ++it;
+                continue;
+            }
             --it->remaining;
             if (it->remaining <= 0) {
                 it = grants.erase(it);
@@ -863,14 +889,16 @@ public:
     //   覆盖键 (source_owner, effect_id, category, subtype=kind) 刷新，不追加。
     void grant_skill_invalid(int source, int target, int source_slot, int effect_id,
                              SealKind kind, int counts, int rounds, bool penetrable,
-                             EffectScope scope = EffectScope::ON_STAGE) {
+                             EffectScope scope = EffectScope::ON_STAGE,
+                             EffectWindowKind window = EffectWindowKind::InRounds) {
         if (source < 0 || source > 1 || target < 0 || target > 1) {
             return;
         }
         // source_valid_id = 来源效果 epoch：封属随授予它的回合类效果被断 → 一并作废。
         rule_center_.grant_seal(source, source_slot, effect_id, target, kind, counts,
                                 rounds, penetrable, scope, /*condition=*/nullptr,
-                                round_effect_valid_id[source]);
+                                round_effect_valid_id[source], false,
+                                round_effect_start_round(source, rounds, window));
     }
 
     //--- 药剂反噬（嗑药线，2026-09-22；RuleCenter 承载，**预留位无注册者**）---
@@ -883,7 +911,7 @@ public:
             return 0;
         }
         return rule_center_.grant_potion_backlash(source, source_effect_id, target, rounds,
-                                                  roundCount, scope,
+                                                  round_effect_start_round(source, rounds, EffectWindowKind::NextRounds), scope,
                                                   round_effect_valid_id[source]);
     }
     void revoke_potion_backlash(int source_id) {
@@ -1240,6 +1268,7 @@ public:
         // 误杀（神圣复苏消双方回合类效果后，生命/能量/轮回刻当场哑火，2026-09-22
         // 用户实测）。这里 bump 后把常驻条目的 epoch 刷新，使它们在作废浪潮中幸存；
         // 切换/清场（invalidate_on_stage_effects）不刷新，常驻魂印照常随下场作废。
+        ws.revoke_round_slots(robotId);
         ++round_effect_valid_id[robotId];
         skills_effects.refresh_permanent_epoch(robotId, round_effect_valid_id[robotId]);
         soul_mark_effects.refresh_permanent_epoch(robotId, round_effect_valid_id[robotId]);
@@ -1290,17 +1319,28 @@ public:
                        int counts = 0, int source_effect_id = -1,
                        ImmunityTier tier = ImmunityTier::Modern,
                        std::function<bool(const BattleContext*, int)> condition = nullptr,
-                       ImmunityRoll roll = nullptr) {
+                       ImmunityRoll roll = nullptr,
+                       bool breakable = false) {
         // 免疫单对象：source==target==被护方 owner。转发 RuleCenter（覆盖键含 subtype=type，
         // 免异常+免弱不同 type 各占一条）。
         // counts>0 = 次数型（"免疫下N次某威胁"）：查询命中后由 consume_immune 扣一次，扣到 0 注销。
         // source_effect_id：覆盖键的来源维度。默认 -1（匿名）→ 同类型免疫互相覆盖；
         //   需要"窗口类免控 + 次数型次免"并存时，各传自己的 effect_id 才各占一条。
         // condition 为只读条件；roll 只在原语实际结算时用传入的对局 RNG。
+        // 封回复、锁弱化登记在被限制方，起算仍由施放方的出手顺序决定。
+        const int caster = (breakable || type == ImmunityType::HEAL_BLOCK || type == ImmunityType::STAT_DROP_LOCK)
+            ? 1 - owner : owner;
+        // 选择期及登场时尚未判本轮先手，不能使用上一轮遗留的先手权。
+        const bool skill_window = currentState >= State::BATTLE_FIRST_ACTION_START
+            && counts == 0 && !soul_immunity && scope == EffectScope::ON_STAGE;
+        const int start = skill_window ? round_effect_start_round(caster, duration_rounds) : roundCount;
+        // breakable=true：对手挂过来的回合类限制，算施放方名下，断施放方回合即解。
+        const int source_valid_id = breakable ? round_effect_valid_id[caster] : 0;
         return rule_center_.grant_immune(owner, static_cast<int>(type), coverage, anomaly_mask,
-                                         duration_rounds, roundCount, source_id, soul_immunity,
+                                         duration_rounds, start, source_id, soul_immunity,
                                          scope, /*source_slot=*/-1, counts, source_effect_id,
-                                         static_cast<int>(tier), std::move(condition), std::move(roll));
+                                         static_cast<int>(tier), std::move(condition), std::move(roll),
+                                         breakable, source_valid_id);
     }
 
     void revoke_immunity(int owner, int source_id) {
@@ -1348,7 +1388,7 @@ public:
                                       this);
     }
 
-    // 细分查询：次免/回合类免疫（soul=false）先于抗性判定；魂免（soul=true）在抗性失败后才查。
+    // 细分查询：次免/回合类免疫（soul=false）先查，魂免（soul=true）随后，都先于抗性判定。
     // tier_filter：-1=不限层级（现代施加：两种免疫都响应）；Ancient=只查古代层条目
     // （古早施加原语专用——现代免疫/弹控对主动毒不可见）。
     bool is_immune_effect(int owner, ImmunityType type, State timing, int status_id = 0,
@@ -1552,8 +1592,8 @@ public:
      * 安装默认粉伤免减（**三个阶段**：RESIST + REDUCE_EXTRA + HOOD），全部只对**承受方**桶生效。
      *
      *   ① `RESIST`：免疫粉伤 → 该来源抗性%（固定走 `eff_fixed_resist_pct`、百分比走
-     *      `eff_percent_resist_pct` 有效视图，可被临时 buff 改）。取整按官方 `伤害量−伤害量×抗性`
-     *      （乘法向下取整，L84）。
+     *      `eff_percent_resist_pct` 有效视图，可被临时 buff 改）。剩余量舍去小数
+     *      （照 seer-fight-lab）。
      *   ② `REDUCE_EXTRA`：**特效免减**（`pink_reduce_pct`），乘法、排在抗性之后（L463 的乘算链）。
      *   ③ `HOOD`：护罩吸收 —— **最后一步**（算完所有免减再扣护罩），记 `absorbed` 并发破罩事件。
      *      ⚠️ 扣体力**不在这里**：管线只是把值定形，扣血由 `deal_damage` 在管线之后统一做，

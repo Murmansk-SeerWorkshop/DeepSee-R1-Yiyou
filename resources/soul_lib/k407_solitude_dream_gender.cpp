@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K407 孤梦噬魂/雄性门族 —— effect 1646/1565（2 宏 / 4 行，双行档位差）
 //（看板 K407「通道=HEAL_BLOCK=K394 ④ 条件票直系；直接死亡=K402 1475 死亡双桶/
 //  归因臂戳族 + 秒杀通道（瞬杀 force_hp_to_zero 先例）；概率翻倍=睡眠态判定×2
@@ -340,7 +341,7 @@ EffectResult k407_1646_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 return;
             }
             // 掷中：减半（字面 ×1/2，记档⑤）+ 对手下回合先制 -b_pl（记档⑥）。
-            d.final = d.final / 2;
+            d.reduce_extra(50);
             write_int(c, base + k1646BPendAmt, read_int(c, base + k1646BPendAmt) + b_pl);
             write_int(c, base + k1646BPendStamp, c->roundCount + 1);
         });
@@ -560,7 +561,7 @@ EffectResult k407_1565_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             if (attacker.gender != Gender::MALE) {
                 return;
             }
-            d.final = d.final * (100 - mitigate_pct) / 100;
+            d.reduce_general(mitigate_pct);
         });
 
     // ② 低伤附加票（DETECT own 红伤；K406 1460② 877 直系同步附伤，记档⑬）。

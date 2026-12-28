@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K471 · 命耗百分比伤族 —— 2231×5（2026-11-17，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k471，分支 feat/k471，基点 fda62989；
 // 场景 test/scenario/scenario_8580_k471.cpp，号段 8580-8589；姊妹文件
@@ -25,21 +26,12 @@
 //
 // ══ 实现口径（套路目录 §零决策树①：同形套路照抄先例）══
 //   · **窗界 = "下{0}回合"（NextRounds 家族）**：本回合不算、生效 [R+1, R+{0}]
-//     （battleContext.h round_effect_start_round 注释定版口径；843 头注"下N回合
-//     先/后出手都从下一回合起算"直系）。触发面是**逐命中事件**而非回合 tick →
-//     载体 = EVENT_TAKE_DAMAGE watcher：duration_rounds={0}+1（活跃 R..R+{0}，
-//     event_center.h cleanup 算术 `current_round-register_round>=duration`）+
-//     回调实时门 `roundCount > armed_round`（排除施放回合——38392 施放当回合
-//     自身攻击不触发，T8580.d 行为锁定；K456 首跳口径不适用：本族无"当回合"子句）。
-//   · **"攻击命中"判据 = EVENT_TAKE_DAMAGE**（f_onhit_family 817 直系挂法；
-//     E12 damage_kind 口径）：ev.actor==self && ev.target==1-self &&
-//     ev.damage_kind==NORMAL && ev.amount>0——红伤(NORMAL)只在真实落血后 emit
-//     （battle_primitives.cpp deal_damage：护盾完全挡下 early return 不发事件、
-//     实际扣血才 emit）；miss/被盔无落血 → 无事件（miss 负测 T8580.e）。
-//     属性技无红伤 → 天然不触发（"攻击命中"字面）。自耗/反噬自身产生的
-//     TAKE_PINK_DAMAGE/TAKE_DAMAGE（kind=FIXED/PERCENT_VALUE）被 kind 过滤排除
-//     ——无递归。K1 语义：回调晚 drain，只读 ev.* 载荷不查现场条件——本触发
-//     无现场条件查询，载荷过滤即全部判据。
+//     → watcher duration={0}+1 + 回调实时门 `roundCount > armed_round`。
+//   · **时点 = 攻击命中时，早于技能效果和变威力**：
+//     seer-fight-lab《帝录天锋》M2-1 与 实测：569 先自扣到 285 压进低半血，
+//     当次威力翻倍打 1224；实测：832→416，对手先掉 270 再掉红伤 282。
+//     挂 EVENT_HIT：命中时投递，技能效果桶执行前派发；miss、无效不发。
+//     属性技命中也发，用 executed_skill_is_attack 挡掉。
 //   · **消耗基准 = 自身当前体力 1/{1}（整数除法 floor）**：唯一同文形先例
 //     1185"消耗自身当前体力的1/{0}并使对手受到等量百分比伤害"
 //     （j_first_drain_selfcost.cpp:69-80，cost=hp/denom）——消耗类分数模板
@@ -50,16 +42,8 @@
 //   · **钳零 = cost = hp/{1} ≤ 0（体力不足 1/{1}）→ 不消耗不反噬**（整数除法
 //     floor 结构性钳零；hp=1/{1}=2 → 0 → 早退，审计 slot7=1，T8580.f）。
 //     cost ≤ hp/{1} < hp（{1}≥2）→ 消耗永不致死（钳零是唯一不足形态）。
-//   · **"等量"= 实耗量（hp delta）**：家族等量百分比伤模板 1005/532/1065/1239
-//     全部按**实际恢复量**反噬（1005 healed=heal_max_hp_fraction 实得，满血
-//     healed=0 → 不反伤；"避免满血灌 N 点"判例）→ 消耗侧对称取实耗。
-//     干净路径 cost==实耗==反噬（与 1185 申报量口径重合）；自耗被自身护罩
-//     吸收时实耗=0 → 不反噬（申报量口径则仍反噬——两读法无官方实测，本实现
-//     取 1005 家族实耗口径并记档）。
-//   · **通道**（1185 直系）：自耗 = deal_pink_damage(self, cost, FIXED)（粉伤
-//     FIXED 档：吃自身护罩、emit TAKE_PINK_DAMAGE）；反噬 = deal_pink_damage
-//     (target, consumed, PERCENT_VALUE)（百分比档，吃免粉/百分比抗性/护罩——
-//     "百分比伤害"字面通道）。顺序按官方语序先消耗后反噬。
+//   · **自耗是消耗体力，不是受伤**：直接扣 hp（479、1563 同款），不吃自己的减伤、
+//     护罩，不发受伤事件；反噬 = 同量 PERCENT_VALUE 打对手（吃免粉、抗性、护罩）。
 //   · **生命周期**：watcher ON_STAGE scope + 显式 valid_id（K453 :165 坑——
 //     缺省 0 永不匹配）→ 换宠/下场 epoch 作废；重施放先 remove_watcher 旧 id
 //     （on_stage_storage 存 id，防双 watcher 双消耗——K453/K464 卫生）。
@@ -141,21 +125,15 @@ int pet_storage_int(const ElfPet& pet, int key, int def = 0) {
     return it == pet.on_stage_storage.end() ? def : any_int_or(it->second, def);
 }
 
-// ── 2231 的 TAKE_DAMAGE watcher 回调 ──
-// 过滤序（全在副作用前）：本方登场（scope/valid_id 兜）→ 自方攻击落血
-// （actor/target/kind/amount）→ 窗界实时门（下{0}回合：排除施放回合）→
-// 存活门 → cost 计算（钳零）→ 自耗（FIXED 粉）→ 实耗 → 反噬（PERCENT_VALUE 粉）。
+// ── 2231 的 EVENT_HIT watcher 回调 ──
+// 过滤序（全在副作用前）：自方攻击命中 → 窗界实时门（排除施放回合）→ 存活门 →
+// cost 计算（钳零）→ 直接扣体力 → 反噬（PERCENT_VALUE 粉）。
 void k471_on_attack_hit(BattleContext* c, const BattleEvent& ev, int self, int denom,
                         int armed_round) {
     if (!c) {
         return;
     }
-    // "攻击命中"= 自方红伤真实落血（E12/817 口径；miss/被盔/属性技/自伤/反噬
-    // 皆无此形态事件——miss 负测与施放回合门由场景锁定）。
-    if (ev.actor != self || ev.target != 1 - self) {
-        return;
-    }
-    if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL) || ev.amount <= 0) {
+    if (ev.actor != self || !executed_skill_is_attack(c, self)) {
         return;
     }
     // "下{0}回合"窗界实时门：施放回合（含施放技自身攻击）不触发（843 NextRounds 口径）。
@@ -185,19 +163,10 @@ void k471_on_attack_hit(BattleContext* c, const BattleEvent& ev, int self, int d
         set_storage_int_local(c, audit_key_of(k2231AuditBase, self, 9), 1);
         return;
     }
-    // 自耗：粉伤 FIXED 档打自己（吃自身护罩；emit TAKE_PINK_DAMAGE——
-    // kind 过滤保证不自我递归触发）。
-    const int hp_before = armed.hp;
-    (void)g_core->deal_pink_damage(c, self, cost, DamageKind::FIXED, self);
-    // "等量"= 实耗量（hp delta；1005 家族实耗口径——自耗被自身护罩吸收时
-    // 实耗=0 → 不反噬；干净路径实耗==cost）。
-    const int consumed = hp_before - c->getPet(self).hp;
-    set_storage_int_local(c, audit_key_of(k2231AuditBase, self, 5), consumed);
-    set_storage_int_local(c, audit_key_of(k2231AuditBase, self, 6), consumed);
-    if (consumed > 0) {
-        (void)g_core->deal_pink_damage(c, /*target=*/1 - self, consumed,
-                                       DamageKind::PERCENT_VALUE, self);
-    }
+    armed.hp -= cost;   // denom>=2 → cost<hp，不会扣死
+    set_storage_int_local(c, audit_key_of(k2231AuditBase, self, 5), cost);
+    set_storage_int_local(c, audit_key_of(k2231AuditBase, self, 6), cost);
+    (void)g_core->deal_pink_damage(c, /*target=*/1 - self, cost, DamageKind::PERCENT_VALUE, self);
 }
 
 // ── 2231 —— 下{0}回合攻击命中时消耗自身体力的1/{1}并造成等量百分比伤害 ──
@@ -223,7 +192,8 @@ EffectResult effect_2231_hit_cost_equal_damage(BattleContext* ctx, const EffectA
 
     // 重施放先摘旧 watcher（防双 watcher 双消耗——K453/K464 同款卫生）
     const int old_watcher = pet_storage_int(pet, k2231WatcherIdKey);
-    if (old_watcher > 0) {
+    // 「下1回合」连用时，本次命中正是旧票的那一回合：旧票结算后自然到期，新票只管下一轮。
+    if (old_watcher > 0 && rounds > 1) {
         ctx->event_center_.remove_watcher(old_watcher);
     }
 
@@ -239,7 +209,7 @@ EffectResult effect_2231_hit_cost_equal_damage(BattleContext* ctx, const EffectA
     // 事件投递按 type 不按 owner → 回调闭包捕获武装方 side 自过滤（K453 同构）。
     // duration={0}+1 → 活跃 R..R+{0}；窗内起点门在回调实时判（施放回合排除）。
     const int watcher_id = ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, armed_round,
+        EventType::EVENT_HIT, self, armed_round,
         /*duration_rounds=*/rounds + 1, /*once=*/false,
         [self, denom, armed_round](BattleContext* c, const BattleEvent& ev) {
             k471_on_attack_hit(c, ev, self, denom, armed_round);

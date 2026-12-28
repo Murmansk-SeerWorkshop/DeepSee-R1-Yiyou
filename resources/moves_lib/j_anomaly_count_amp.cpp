@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J267 · 异常计数增伤族 —— 1 宏/7 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -5,7 +6,7 @@
 //
 // 实现口径（先例：j_cond_amp5.cpp 1103 的 AMP_EXTRA 乘法通道；
 // j_abnormal_full_lifesteal.cpp 575 的异常查询面）：
-//   - 计数 = 对手当前生效异常**种数** n（g_core->has_active_anomaly 扫 0..43；
+//   - 计数 = 对手当前生效异常**种数** n（g_core->has_active_anomaly 扫描至官方最大异常编号；
 //     "处于一种异常状态"按种类计，不含剩余回合数）。
 //   - 增伤 = effect_set_damage_amp_extra(owner, target, n × {0})：写
 //     ws.damage_add_extra_mul 首空槽（1103 同通道），本回合攻击结算消费；
@@ -45,7 +46,7 @@ EffectResult effect_2073_anomaly_count_amp(BattleContext* ctx, const EffectArgs&
 
     int kinds = 0;
     if (g_core && g_core->has_active_anomaly) {
-        for (int id = 0; id <= 43; ++id) {
+        for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
             if (g_core->has_active_anomaly(ctx, target, id)) {
                 ++kinds;
             }

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <fsm/battle_clone.h>
 
 #include <db/official_data_repository.h>
@@ -137,7 +138,8 @@ template<class T, std::size_t N> void assign(T (&dst)[N], const T (&src)[N]) {
 }
 
 struct BattleCloneBranch::Impl {
-    BattleFsm fsm{false};
+    explicit Impl(BattleFsm::LogMode mode = BattleFsm::LogMode::Normal) : fsm(false, mode) {}
+    BattleFsm fsm;
     std::unique_ptr<BattleContext> battle;
     BranchControl control{fsm, battle};
     // currentState alone cannot distinguish entry from a handler that threw halfway through.
@@ -166,9 +168,9 @@ BattleCloneBranch::~BattleCloneBranch() = default;
 
 std::unique_ptr<BattleCloneBranch> BattleCloneBranch::start_local(
     const SeerRobot* robots, unsigned int seed, int max_rounds,
-    bool effect_arg_fail_fast, std::string& error) {
-    auto impl = std::make_unique<Impl>();
-    impl->battle = std::make_unique<BattleContext>(&impl->control, robots, false, seed);
+    bool effect_arg_fail_fast, bool pvp, BattleFsm::LogMode log_mode, std::string& error) {
+    auto impl = std::make_unique<Impl>(log_mode);
+    impl->battle = std::make_unique<BattleContext>(&impl->control, robots, pvp, seed);
     if (impl->control.error.empty()) {
         impl->battle->max_rounds = max_rounds;
         impl->battle->effect_arg_fail_fast = effect_arg_fail_fast;

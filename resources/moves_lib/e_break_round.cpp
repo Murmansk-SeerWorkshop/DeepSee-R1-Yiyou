@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // E2 · 消回合/消强成功族 —— 453×43 / 915×40 / 979×51 / 1219×51（2026-09-29，worktree ../agents/e-E2）
 //
 // 家族形状（批 6 的姊妹批，selection_seal.cpp 797/889 同门槛）：消除类效果按结果分支——
@@ -29,6 +30,7 @@
 // 场景回归：test/scenario/scenario_470_break_round_family.cpp。
 
 #include "common.h"
+#include "damage_conversion.h"
 
 namespace {
 
@@ -132,24 +134,7 @@ EffectResult effect_1219_break_then_damage_to_heal(BattleContext* ctx, const Eff
     if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
         return EffectResult::kOk;   // 消除失败 → 无转化
     }
-    // "下回合"：watcher 注册于 R、窗口 duration=2（有效回合 [R, R+1]，cleanup 按
-    // current-register>=duration 清），lambda 内过滤 R 的伤害 → 实际转化只发生在 R+1。
-    const int r0 = ctx->roundCount;
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, r0, /*duration_rounds=*/2, /*once=*/false,
-        [owner, r0](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != owner || !g_core || !g_core->heal_amount) {
-                return;
-            }
-            if (c->roundCount <= r0) {
-                return;   // "下回合"：本回合（消除当回合）受到的伤害不转化
-            }
-            if (ev.amount > 0) {
-                g_core->heal_amount(c, owner, ev.amount);   // 1:1 全额转化（字面口径）
-            }
-        },
-        WatcherScope::TEAM);   // ⚠️ 跨回合窗口必须 TEAM——ON_STAGE 的 valid_id 判定会让
-                               // watcher 活不过回合交界（1188 受击窗口同款选型）
+    damage_conversion::install_rounds(ctx, owner, 1219, ctx->roundCount + 1, 1);
     return EffectResult::kOk;
 }
 

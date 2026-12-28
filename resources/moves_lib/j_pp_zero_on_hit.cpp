@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 板 J258 · 随机 PP 归零+受击加罚族 —— 1126×9（2026-10-22，worktree feat/jbatch）
 //
@@ -18,8 +19,7 @@
 //     只认 **NORMAL 红伤**且 ev.actor==对手、ev.amount>0；用 `skill_use_seq[owner]`
 //     作 token 写守卫槽，回调命中后置 -1 单发消费（1425 同款，防同回合多段受击重复加罚）。
 //     窗口 = InRounds 当回合（round_effect_start_round 起点折算），过期自动失效。
-//   - 记档：watcher 自施放时武装，若施放者后手且本回合**施放前**已挨打，该次不可见
-//     （819/1708 首施放盲区同款；彻底闭环需引擎级 per-round 受击台账，非夜跑可动）。
+//   - 施放前已落地的红伤从当轮受击记录读取，后续受击不再重复加罚。
 //   - 审计槽 996260100+owner = 立即段实际归零数；996260200+owner = 额外段实际归零数
 //     （0 = 未受击 / 无正 PP 候选）。
 //
@@ -30,6 +30,7 @@
 // 场景回归：test/scenario/scenario_5890_pp_zero_on_hit.cpp（号段 5890-5899）。
 
 #include "common.h"
+#include "limited_skill.h"
 
 #include <cstdlib>
 #include <vector>
@@ -63,7 +64,7 @@ int j258_zero_random_pp(BattleContext* ctx, int actor, int side, int count, int 
     int zeroed = 0;
     for (int k = 0; k < count && !candidates.empty(); ++k) {
         const int slot = choose_skill_slot(*ctx, 1126, subsite, actor, side, candidates);
-        pet.skills[static_cast<std::size_t>(slot)].pp = 0;
+        g_core->pp_zero_slot(ctx, side, slot, actor);
         candidates.erase(std::find(candidates.begin(), candidates.end(), ChanceOption{slot, 1}));
         ++zeroed;
     }
@@ -92,17 +93,22 @@ EffectResult effect_1126_pp_zero_on_hit(BattleContext* ctx, const EffectArgs& ar
         return EffectResult::kOk;   // 无额外段：不武装 watcher
     }
 
+    // 负先制的十字裂出手前已受到攻击（0 伤害也算），不能等未来事件。
+    if (ctx->is_second_mover(owner) && executed_skill_this_round(ctx, target)
+        && executed_skill_is_attack(ctx, target)
+        && ctx->ws.skill_exec_result[target] != SkillExecResult::SKILL_INVALID) {
+        ctx->plugin_storage[k1126ExtraBase + owner] =
+            j258_zero_random_pp(ctx, owner, target, extra, 1);
+        return EffectResult::kOk;
+    }
     const int token = ctx->skill_use_seq[owner];
     ctx->plugin_storage[k1126GuardBase + owner] = token;
     const int start = ctx->round_effect_start_round(owner, 1, EffectWindowKind::InRounds);
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, start, /*rounds=*/1, /*once=*/false,
+    for (const EventType type : limited_skill::kAttackedEvents) ctx->event_center_.register_watcher(
+        type, owner, start, /*rounds=*/1, /*once=*/false,
         [owner, target, extra, token](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != owner || ev.actor != target) {
-                return;   // 只认对手打自己
-            }
-            if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL) || ev.amount <= 0) {
-                return;   // "受到攻击" = 红伤
+            if (!limited_skill::attacked(c, ev, owner, 1126)) {
+                return;
             }
             if (j258_storage_int(c, k1126GuardBase + owner) != token) {
                 return;   // 不是本次施放武装的回调 / 已消费
@@ -111,7 +117,7 @@ EffectResult effect_1126_pp_zero_on_hit(BattleContext* ctx, const EffectArgs& ar
             c->plugin_storage[k1126ExtraBase + owner] =
                 j258_zero_random_pp(c, owner, target, extra, /*subsite=*/1);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner]);
     return EffectResult::kOk;
 }
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef ORACLE_RUNTIME_H
 #define ORACLE_RUNTIME_H
 
@@ -16,7 +17,6 @@
 
 // ── soul 内部运行时（票柄/在场标志；仅 soul_lib 一个 dylib 访问，不跨 dylib cast）──
 struct OracleRuntime {
-    bool first_use_consumed = false;      // 本次在场首用层已拿
     bool gained_this_presence = false;    // 本次在场是否获得过日晷
     int pp_restore_budget = 0;            // 每层 1 次（登场时按当前层数重置）
     bool pp_restored_this_round = false;
@@ -25,7 +25,10 @@ struct OracleRuntime {
     bool arm_weaken_phase_end = false;    // ③：阶段末给对手挂衰弱
     int seal_handle = 0;                  // pp1 锁票
     bool watchers_registered = false;
-    int enter_round = 0;                  // 本次登场时的 roundCount（"前 N 回合"基准）
+    bool tracking_holder = false;
+    int holder_enter_round = 0;          // 对手本次登场，含古王上场之前
+    int last_skill_type = -1;            // 无上次技能，或被 2400 清空
+    int extra_lock_budget = 0;            // 日晷 ⑤ 回满时"可无效次数额外+1"累计（本次在场）
 };
 
 // ── int 发布槽（键 = 基数 + side；any<int>）─────────────────────
@@ -41,7 +44,6 @@ constexpr int kOraclePubClearFirstUse = 4680300;
 constexpr int kOraclePubPrevAlly = 4680400;
 // 2396 天衍星霜使用次数（战斗级累计，威力+30%/次 至多 +120%）
 constexpr int kOraclePubStarUses = 4680500;
-
 inline int oracle_pub_get(const std::map<int, std::any>& storage, int key) {
     auto it = storage.find(key);
     return it == storage.end() ? 0 : std::any_cast<int>(it->second);

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #pragma once
 
 #include <cstddef>
@@ -24,6 +25,7 @@ enum class EngineChanceRule {
     Accuracy, CriticalHit, Blinded, Distraction, MedicineTie, SpeedTie,
     AnomalyResistance, ComboCount, AnomalyApplication, RandomAnomaly,
     DerivedAnomaly, TicketsAnomaly, AnomalyImmunity, PeriodicAnomaly, SkillSeal,
+    AnomalyDuration,
 };
 enum class ChanceSingleton { SkipDraw, ConsumeDraw };
 

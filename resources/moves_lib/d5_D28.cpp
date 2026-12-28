@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D28 · 妙时天女 4872 第五技「万卍觉心法界镇 38275」缺失效果 2410、2269
 //（2026-09-29，复用夜跑 worktree d-D28）
 //
@@ -24,10 +25,8 @@
 // 2269 "技能无效时，消除对手回合类效果并免疫下次对手的攻击"：
 //   - 触发走 EVENT_SKILL_INVALID 事件桥（1803 先例：内核 default_branch_for_effect 表
 //     禁改，SKILL_INVALID 分支无插件注册口）。武装点 = 本效果函数体（HIT 趟）。
-//     ⚠️ 已知缺口记档：38275 **首次使用即无效**（打盔/miss）时 watcher 尚未武装、不触发
-//     ——1803 同口径（精灵王线批 A 验收先例）；武装后每回合触发前核对 roundChoice
-//     当前技能 id==38275，比 1803 的常驻语义更收窄（4872 其他技能无效不触发）。
-//   - 消回合 = invalidate_all_round_effects（2126 同款 inline 入口）。
+//     38275 的无效事件早于命中效果登记，建队时即监听，触发时核对实际技能。
+//   - 通过公共断回合处理免断、清除及战报。
 //   - 免疫盔 = seal_skill 次数盔 count=1、penetrable=true、consumed_when_pierced=
 //     **false**——判定流程文档 §2.2 用户 2026-09-13 实测口径：**裸盔被穿保留次数**
 //     （遗颂 37834=2269 就是实测样本之一）。
@@ -38,12 +37,12 @@
 // 场景回归：test/scenario/scenario_440_miaoshi_4872_2410_2269.cpp。
 
 #include "common.h"
+#include <algorithm>
 
 namespace {
 
 constexpr int kMiaoShiMarkId = 2478;               // 4872 魂印 icon（与 soul_lib 同键）
 constexpr int kMiaoShiModeKey = kMiaoShiMarkId * 100 + 7;   // 247807，soul_lib 落点
-constexpr int kWanwanSkillId = 38275;              // 万卍觉心法界镇
 constexpr int kActionSelectSkill = 1;              // roundChoice[side][0] 的 SELECT_SKILL
 constexpr int kAnomalyConvertDuration = 2;         // 转化落地持续（random_anomaly_duration 同值）
 
@@ -148,7 +147,7 @@ EffectResult effect_2269_arm_invalid_bridge(BattleContext* ctx, const EffectArgs
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    auto& storage = ctx->getPet(owner).soulmark_storage;
+    auto& storage = ctx->plugin_storage;
     const int arm_key = 2269000 + owner;
     if (storage.count(arm_key)) {
         return EffectResult::kOk;   // 已武装（幂等；武装一次常驻有效）
@@ -161,14 +160,15 @@ EffectResult effect_2269_arm_invalid_bridge(BattleContext* ctx, const EffectArgs
             if (!wctx || ev.actor != owner) {
                 return;   // 无效的不是本方技能 → 不动
             }
-            // 收窄：只对"本回合使用的是万卍觉心法界镇"生效（修 1803 常驻语义的过宽触发）。
+            // 收窄：只对本回合使用、且自带 2269 的那一招生效（37834、38261、38275、38392 同文）。
             if (wctx->roundChoice[owner][0] != kActionSelectSkill) {
                 return;
             }
             const int idx = wctx->roundChoice[owner][1];
             const auto& skills = wctx->getPet(owner).skills;
             if (idx < 0 || idx >= static_cast<int>(skills.size())
-                || skills[static_cast<std::size_t>(idx)].id != kWanwanSkillId) {
+                || std::ranges::none_of(skills[static_cast<std::size_t>(idx)].rawEffectRecords,
+                                        [](const auto& rec) { return rec.effect_id == 2269; })) {
                 return;
             }
             // 回合内判重：一次无效只补一次（多个无效源共享同一事件）
@@ -180,8 +180,10 @@ EffectResult effect_2269_arm_invalid_bridge(BattleContext* ctx, const EffectArgs
             }
             wctx->plugin_storage[fire_key] = wctx->roundCount;
 
-            // ① 消除对手回合类效果（O(1) 断回合，2126 同款）
-            wctx->invalidate_all_round_effects(1 - owner);
+            // ① 消除对手回合类效果，按免断判定并发出成功战报。
+            if (g_core && g_core->break_round_effects) {
+                g_core->break_round_effects(wctx, 1 - owner);
+            }
             // ② 免疫下次对手的攻击：可穿次数盔、**被穿保留**（37834 实测口径）
             if (g_core && g_core->seal_skill) {
                 g_core->seal_skill(wctx, /*source=*/owner, /*target=*/1 - owner,
@@ -196,7 +198,12 @@ EffectResult effect_2269_arm_invalid_bridge(BattleContext* ctx, const EffectArgs
     return EffectResult::kOk;
 }
 
+// 战前按携带武装，首次使用就无效也要响应。
+void arm_2269(BattleContext* ctx, int owner, int, int) {
+    effect_2269_arm_invalid_bridge(ctx, EffectArgs(std::vector<int>{owner}));
+}
 }  // namespace
+CARRY_EFFECT(2269, arm_2269)
 
 // ── 效果注册（静态自注册：dlopen 时进本 dylib 的表）──
 SKILL_EFFECT(2410, effect_2410_form_strike);

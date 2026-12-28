@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 圣光格劳瑞（神谕 4004）魂印 2532 —— 神圣之霆 / 荣光之裁（精灵王线，2026-09-24）
 //
 // 官方全文（effect_icon 2121 / effect 2532）：
@@ -12,12 +13,9 @@
 //
 // 荣光之裁（语料 idx=19）：绑定对手，持有者有免疫攻击效果则消耗 1 层令其失效、
 // **视为不处于异常**（K6 遮蔽，只影响插件条件查询面）。
-// ⚠️ 简化/待实测（交接文档同步）：
-//   · "对手下1次攻击/属性技→麻痹转化"两条弹控未做（需次数型封属票挂条件分支，批 B 遗留）；
-//   · 霆满 6 下场保留口径按"保留"实现；麻痹触发计数 +1 预算未建模；
-//   · 裁的"免疫攻击效果失效"以耗 1 层 + PENETRATE_ATTACK 窗口近似（真实交互是摘对方的
-//     IMMUNE 票，RuleCenter 无按持有者摘票的接口）。
+// 霆的获得量与裁层数分别按 effect_des 546、547 处理。
 #include "common.h"
+#include "../add04_display.h"
 #include "../gelaorui_runtime.h"
 
 namespace {
@@ -29,19 +27,54 @@ inline bool onstage_2532(BattleContext* ctx, int owner) {
         && ctx->getPet(owner).soulMark.id == kMark;
 }
 
-// 获得霆：每 +1 层 → 对手 +1 裁（镜像发放）；同步 K6 遮蔽开关。
-void gain_ting(BattleContext* ctx, int owner, int n) {
-    int ting = gla_pub_get(ctx->plugin_storage, kGlaPubTing + owner) + n;
-    if (ting > 6) {
-        ting = 6;
-    }
-    gla_pub_set(ctx->plugin_storage, kGlaPubTing + owner, ting);
+// 2551 的登记值：击败后还没等到对方下一只登场。登场后换成那一只的在场编号。
+constexpr int kGlaNextFoe = -1;
+inline bool gla_foe_hit_sealed(BattleContext* c, int owner) {
+    const auto& mem = c->getPet(owner).on_stage_storage;
+    auto it = mem.find(2532042);
+    return it != mem.end() && any_int_or(it->second) == c->watcher_valid_id[1 - owner];
+}
+
+// 对手使用技能时结清登场监视，早于这次技能自身的效果。
+// 1619 整招替换会先后发两次使用事件，只认实际打出的那一招。
+void gla_trap_on_use(BattleContext* ctx, int owner, const BattleEvent& e) {
     const int opp = 1 - owner;
-    int cai = gla_cai_get(g_core, ctx, opp) + n;
-    if (cai > 6) {
-        cai = 6;
+    const bool attribute = ctx->ws.skill_type_view[opp] == static_cast<int>(SkillType::Attribute);
+    if (e.used_attribute != attribute) return;
+    const int trap = (attribute ? kGlaPubTrapAttr : kGlaPubTrapAttack) + opp;
+    if (gla_pub_get(ctx->plugin_storage, trap) <= 0) return;
+    gla_pub_set(ctx->plugin_storage, trap, 0);
+    constexpr int paralysis = static_cast<int>(AbnormalStatusId::Paralysis);
+    if (attribute) {
+        // 本回合的扣减会吃掉 1 回合，多给 1 才剩下“一回合”。
+        g_core->apply_anomaly(ctx, opp, paralysis, 2, owner);
+        return;
     }
-    gla_cai_set(g_core, ctx, opp, cai);
+    // 读原始回合数：荣光之裁只让对手自己“视为不处于异常”，不挡这里的转化。
+    // effect_des 310：转化不是附加，不吃免疫、反弹和抗性。
+    int longest = 0;
+    for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
+        if (id == paralysis) continue;
+        const int left = g_core->get_abnormal_status_end_round(ctx, opp, id) - ctx->roundCount;
+        if (left <= 0) continue;
+        longest = std::max(longest, left);
+        g_core->set_abnormal_status_end_round(ctx, opp, id, ctx->roundCount);
+    }
+    if (longest > 0) {
+        const int end = std::max(ctx->roundCount + longest * 3,
+                                 g_core->get_abnormal_status_end_round(ctx, opp, paralysis));
+        g_core->set_abnormal_status_end_round(ctx, opp, paralysis, end);
+    }
+}
+
+// 对手下1个未使用技能的当回合结束时：换宠、嗑药、空过、被控都算没用技能。
+void gla_trap_idle(BattleContext* ctx, int owner) {
+    const int opp = 1 - owner;
+    const int trap = kGlaPubTrapIdle + opp;
+    if (ctx->skill_use_seq[opp] > ctx->ws.skill_use_seq_round_start[opp]
+        || gla_pub_get(ctx->plugin_storage, trap) <= 0) return;
+    gla_pub_set(ctx->plugin_storage, kGlaPubIdleUntil + opp, ctx->roundCount + 1);
+    gla_pub_set(ctx->plugin_storage, trap, 0);
 }
 
 EffectResult gla_on_enter(BattleContext* ctx, const EffectArgs& args) {
@@ -60,13 +93,42 @@ EffectResult gla_on_enter(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     presence[kPresenceKey] = true;
-    gain_ting(ctx, owner, 1);   // ① 登场 +1 霆（镜像 +1 裁）
+    auto& mem=ctx->getPet(owner).soulmark_storage;
+    int add=1+any_int_or(mem[2532041]);
+    int ting=std::min(6,gla_pub_get(ctx->plugin_storage,kGlaPubTing+owner)+add);
+    gla_pub_set(ctx->plugin_storage,kGlaPubTing+owner,ting);
+    gla_cai_set(g_core,ctx,1-owner,std::min(3,gla_cai_get(g_core,ctx,1-owner)+ting));
+    // 2532 格劳瑞篇②：对手的抗性免疫也算免麻。只认原异常，不能据通用抵抗图标猜。
+    for(auto type:{EventType::EVENT_ANOMALY_IMMUNED, EventType::EVENT_ANOMALY_RESISTED,
+                   EventType::EVENT_ANOMALY_APPLIED}){
+        ctx->event_center_.register_watcher(type,owner,ctx->roundCount,0,false,
+            [owner](BattleContext* b,const BattleEvent& e){
+                if(e.amount!=int(AbnormalStatusId::Paralysis))return;
+                if((e.type!=EventType::EVENT_ANOMALY_APPLIED&&e.target==1-owner)||
+                   (e.type==EventType::EVENT_ANOMALY_APPLIED&&e.target==owner))
+                    b->ws.gla_parity_flag[owner]=true;
+            },WatcherScope::ON_STAGE,ctx->watcher_valid_id[owner]);
+    }
 
     // ② 弹控三条武装（2026-09-25 遗留批）："对手下1次…"——每次登场（重新）武装。
-    //    消费判定在 ROUND_END（gla_traps_round_end），按当回合对手行为结清。
+    //    前两条在对手使用技能时结算（gla_trap_on_use），第三条在 ROUND_END 结算。
     gla_pub_set(ctx->plugin_storage, kGlaPubTrapAttack + 1 - owner, 1);
     gla_pub_set(ctx->plugin_storage, kGlaPubTrapAttr + 1 - owner, 1);
     gla_pub_set(ctx->plugin_storage, kGlaPubTrapIdle + 1 - owner, 1);
+
+    ctx->event_center_.register_watcher(EventType::EVENT_SKILL_USED,owner,ctx->roundCount,0,false,
+        [owner](BattleContext* b,const BattleEvent& e){if(e.actor==1-owner)gla_trap_on_use(b,owner,e);},
+        WatcherScope::ON_STAGE,ctx->watcher_valid_id[owner]);
+    // 2551 只管击败后对方登场的下一只，那只下场就结束。
+    ctx->event_center_.register_watcher(EventType::EVENT_ENTER_STAGE,owner,ctx->roundCount,0,false,
+        [owner](BattleContext* b,const BattleEvent& e){
+            if(e.actor!=1-owner)return;
+            auto& mem=b->getPet(owner).on_stage_storage;
+            auto it=mem.find(2532042);
+            if(it==mem.end())return;
+            if(any_int_or(it->second)==kGlaNextFoe)it->second=b->watcher_valid_id[1-owner];
+            else mem.erase(it);
+        },WatcherScope::ON_STAGE,ctx->watcher_valid_id[owner]);
 
     // 荣光之裁×盔精确化（2026-09-25）：**遮蔽标记票**（ARMOR_SUPPRESS）——开局授一次；
     // 消费通道 = notify 遮蔽命中时发 blocked=false 事件（grant_id=本标记），下方 watcher
@@ -75,6 +137,24 @@ EffectResult gla_on_enter(BattleContext* ctx, const EffectArgs& args) {
     auto& storage = ctx->getPet(owner).soulmark_storage;
     constexpr int kMarkerKey = kMark * 100 + 93;
     const int opp = 1 - owner;
+    // 547 的层数属于原持有者。切换时保存旧槽，换回或补位时恢复新槽。
+    // 全队只挂一个搬运监听，魂印持有者自己下场后也要保持对方标记。
+    constexpr int holderKey=2532044;
+    if(ctx->plugin_storage.emplace(holderKey+opp,ctx->on_stage[opp]).second){
+        ctx->event_center_.register_watcher(EventType::EVENT_ENTER_STAGE,owner,ctx->roundCount,0,false,
+            [opp](BattleContext* b,const BattleEvent& e){
+                if(e.actor!=opp)return;
+                const int from=gla_pub_get(b->plugin_storage,holderKey+opp);
+                const int to=b->on_stage[opp];
+                if(from==to)return;
+                auto& team=b->seerRobot[opp].elfPets;
+                if(from>=0&&from<6)team[from].soulmark_storage[2532046]=gla_cai_get(g_core,b,opp);
+                auto& mem=team[to].soulmark_storage;
+                gla_cai_set(g_core,b,opp,mem.count(2532046)?any_int_or(mem.at(2532046)):0);
+                mem.erase(2532046);
+                gla_pub_set(b->plugin_storage,holderKey+opp,to);
+            },WatcherScope::TEAM);
+    }
     if (!storage.count(kMarkerKey)) {
         const int marker_id = ctx->grant_armor_suppress(
             owner, opp, kMark,
@@ -117,117 +197,27 @@ EffectResult gla_round_start(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     const int opp = 1 - owner;
+    // 命中效果失效只授当前轮；不累积次数，霆减少即停止续期。
+    if(gla_foe_hit_sealed(ctx,owner)){
+        ctx->rule_center_.grant_seal(owner,-1,2551,opp,SealKind::SEAL_ATTRIBUTE_HIT,0,1,true,
+            EffectScope::ON_STAGE,[](BattleContext* b,int user,int,bool){
+                return gla_foe_hit_sealed(b,1-user);
+            },ctx->round_effect_valid_id[owner],false,ctx->roundCount);
+    }
     // ① "对手下1个未使用技能"触发补偿：对手本回合攻先 ≤0（2492 庇的同款
     //    priority_nullified 清零近似；"无法高于0"按清零记偏差，见交接文档）。
-    if (gla_pub_get(ctx->plugin_storage, kGlaPubIdleUntil + opp) >= ctx->roundCount) {
+    int idx=ctx->roundChoice[opp][1];
+    if (ctx->roundChoice[opp][0]==1 && idx>=0 && idx<5 &&
+        ctx->getPet(opp).skills[idx].type!=SkillType::Attribute &&
+        gla_pub_get(ctx->plugin_storage, kGlaPubIdleUntil + opp) == ctx->roundCount &&
+        ctx->plugin_storage.count(kGlaPubIdleUntil+opp)) {
         ctx->ws.priority_nullified[opp] = true;
     }
-    // ② 2551 后半句：击败武装 → 对手属性技命中失效（次数大额近似"直到霆减少"；
-    //    霆减少在下面检测到时清旗停止重授，存量次数型条目随对局自然衰减——记偏差）。
-    if (gla_pub_get(ctx->plugin_storage, kGlaPubBlind + opp) > 0) {
-        if (gla_pub_get(ctx->plugin_storage, kGlaPubTing + owner)
-            < gla_pub_get(ctx->plugin_storage, kGlaPubBlindTing + owner)) {
-            gla_pub_set(ctx->plugin_storage, kGlaPubBlind + opp, 0);   // 霆已减少 → 解除
-        } else if (g_core->hit_effect_invalid) {
-            g_core->hit_effect_invalid(ctx, opp, HitInvalidMode::kEffectsOnly,
-                                       /*count=*/9, /*is_attribute_skill=*/true, 2551);
-        }
-    }
     return EffectResult::kOk;
 }
 
-// 弹控三条消费（ROUND_END，抢在高低体分支之前）：按对手当回合行为结清武装；
-// 麻痹触发成功 → 霆预算 +1（gain_ting 镜像 +1 裁）。
-namespace {
-
-// 挂在匿名空间：把对手身上所有现代异常转为麻痹——"回合数三倍"按**最大剩余回合**取
-// （麻痹单实例、同槽替换，多笔转化落成一笔取最长；CoreApi 无单条消除，先全消除再施加）。
-// ⚠️ 读数走**原始 end_round**（BattleContext 查询），不走 CoreApi::has_active_anomaly：
-//    对手持有荣光之裁时 K6 遮蔽会把它自己的异常条件查询面压成 false，弹控是格劳瑞
-//    自己施加的转化，不吃自己遮蔽的假阴性（2026-09-25 场景 F 实测修正）。
-int trap_transform_anomalies_to_paralysis(BattleContext* ctx, int opp, int owner) {
-    if (!g_core || !g_core->get_abnormal_status_end_round || !g_core->apply_anomaly) {
-        return 0;
-    }
-    int max_remaining = 0;
-    for (int id = 0; id <= 43; ++id) {
-        if (id == static_cast<int>(AbnormalStatusId::Paralysis)) {
-            continue;   // 已是麻痹的不参与"转化"（自身无剩余回合可乘）
-        }
-        const int remaining =
-            g_core->get_abnormal_status_end_round(ctx, opp, id) - ctx->roundCount;
-        if (remaining > max_remaining) {
-            max_remaining = remaining;
-        }
-    }
-    if (max_remaining < 1) {
-        return 0;   // 对手不处于（可转化的）异常 → 转化未触发、无麻痹无预算
-    }
-    if (g_core->dispel_active_anomalies) {
-        g_core->dispel_active_anomalies(ctx, opp);
-    }
-    // +1：ROUND_END 施加会被同回合扣减点吃 1 层（"回合数三倍"字面 + 时点修正，待实测）
-    if (g_core->apply_anomaly(ctx, opp, static_cast<int>(AbnormalStatusId::Paralysis),
-                              max_remaining * 3 + 1, owner)
-        == ApplyAnomalyResult::SUCCESS) {
-        return 1;
-    }
-    return 0;
-}
-
-// 弹控消费（ROUND_END：两方都已行动，逐侧结清武装）。
-// ⚠️ 施加量 +1：ROUND_END 施加的异常会被同回合扣减点吃 1 层，+1 才能净覆盖
-//    "对手下回合"（实测 F 段修正； transform 的"回合数三倍"同理 3×n+1）。
-EffectResult gla_traps_round_end(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !g_core || !g_core->apply_anomaly) {
-        return EffectResult::kOk;
-    }
-    const int owner = resolve_owner_from_args(ctx, args);
-    if (owner < 0 || owner > 1) {
-        return EffectResult::kOk;
-    }
-    const int opp = 1 - owner;   // 格劳瑞的对手（弹控目标；行为与武装键都在对手侧）
-    const bool selected = ctx->roundChoice[opp][0] == 1 /*SELECT_SKILL*/;
-    const bool used = selected && ctx->ws.skill_pp_cost_consumed[opp];
-    if (!used) {
-        // "对手下1个未使用技能"：换宠/嗑药/被控都算未用 → 下回合对手攻先 ≤0。
-        if (gla_pub_get(ctx->plugin_storage, kGlaPubTrapIdle + opp) > 0) {
-            gla_pub_set(ctx->plugin_storage, kGlaPubIdleUntil + opp, ctx->roundCount + 1);
-            gla_pub_set(ctx->plugin_storage, kGlaPubTrapIdle + opp, 0);
-        }
-        return EffectResult::kOk;
-    }
-    const int slot = ctx->roundChoice[opp][1];
-    bool is_attack = false;
-    if (slot >= 0 && slot < 5) {
-        is_attack = ctx->getPet(opp).skills[slot].type != SkillType::Attribute;
-    }
-    int paralysis_wins = 0;
-    if (is_attack && gla_pub_get(ctx->plugin_storage, kGlaPubTrapAttack + opp) > 0) {
-        // 下1次攻击技：把对手所处异常状态转化为回合数三倍的麻痹。
-        paralysis_wins += trap_transform_anomalies_to_paralysis(ctx, opp, owner);
-        gla_pub_set(ctx->plugin_storage, kGlaPubTrapAttack + opp, 0);
-    } else if (!is_attack && gla_pub_get(ctx->plugin_storage, kGlaPubTrapAttr + opp) > 0) {
-        // 下1次属性技：麻痹 1 回合（+1 抵扣当回合扣减点）。
-        if (g_core->apply_anomaly(ctx, opp, static_cast<int>(AbnormalStatusId::Paralysis),
-                                  2, owner)
-            == ApplyAnomalyResult::SUCCESS) {
-            ++paralysis_wins;
-        }
-        gla_pub_set(ctx->plugin_storage, kGlaPubTrapAttr + opp, 0);
-    }
-    // 霆预算：麻痹触发成功 → 霆 +1（gain_ting 镜像 +1 裁；cap 6 收口）。
-    for (int i = 0; i < paralysis_wins; ++i) {
-        gain_ting(ctx, owner, 1);
-    }
-    return EffectResult::kOk;
-}
-
-}  // namespace
-
-// 阶段结束：高体→下次攻击伤害+50%（本回合内加算槽近似）；低体→令对手麻痹；
+// 阶段结束：高体→下次攻击伤害+50%；低体→令对手麻痹；
 // 若当回合对手免疫过麻痹或自身受到过麻痹 → 解自身异常 + 消对手回合类效果与能力提升。
-// 弹控三条的消费判定先于高低体分支跑（同属"回合结束时"语料，先结清武装再看状态分支）。
 EffectResult gla_phase_end(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -236,20 +226,16 @@ EffectResult gla_phase_end(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || !onstage_2532(ctx, owner)) {
         return EffectResult::kOk;
     }
-    // 弹控三条先于高低体分支结清（同属"回合结束时"语料，武装消费看当回合行为）。
-    gla_traps_round_end(ctx, args);
+    gla_trap_idle(ctx, owner);
     const int max_hp = resolve_pet_max_hp(ctx->getPet(owner));
-    const bool high = ctx->getPet(owner).hp > max_hp / 2;
-    if (high) {
-        ctx->ws.damage_add_pct[owner] += 50;   // "下次攻击"以本回合加算槽近似（待实测）
-    } else if (g_core && g_core->apply_anomaly) {
-        // 低体麻痹：触发成功同样进霆预算（"麻痹触发成功计数"族口径）。
-        if (g_core->apply_anomaly(ctx, 1 - owner,
-                                  static_cast<int>(AbnormalStatusId::Paralysis), 1, owner)
-            == ApplyAnomalyResult::SUCCESS) {
-            gain_ting(ctx, owner, 1);
-        }
-    }
+    if(ctx->getPet(owner).hp*2>max_hp)
+        ctx->getPet(owner).on_stage_storage[2532040]=1;
+    else if(ctx->getPet(owner).hp*2<max_hp)
+        g_core->apply_anomaly(ctx,1-owner,int(AbnormalStatusId::Paralysis),random_anomaly_duration(),owner);
+    return EffectResult::kOk;
+}
+EffectResult gla_after_round(BattleContext* ctx,const EffectArgs& args){
+    int owner=resolve_owner_from_args(ctx,args);
     if (ctx->ws.gla_parity_flag[owner] && g_core) {
         if (g_core->dispel_active_anomalies) {
             g_core->dispel_active_anomalies(ctx, owner);
@@ -267,11 +253,52 @@ EffectResult gla_phase_end(BattleContext* ctx, const EffectArgs& args) {
 
 }  // namespace
 
-// ⚠️ on_enter 必须 early=true（官方"登场 +1 霆/弹控三条武装"= 每次登场重发；
-//    函数体内注释本就写"每次登场（重新）武装"。非 early 节点只在开局执行一次，
-//    切上场后不再触发——2026-09-26 登场语义批次统一修正，见 scenario_130 D 组。
-//    遮蔽标记票/watcher 段有 storage 守卫，重复执行安全）。
-SOUL_PROGRAM(2532, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &gla_on_enter,
-                     /*once=*/false, /*early=*/true),
-                    SoulMarkNodeRef(State::BATTLE_ROUND_START, &gla_round_start),
-                    SoulMarkNodeRef(State::BATTLE_ROUND_END, &gla_phase_end)});
+EffectResult gla_skill(BattleContext* c,const EffectArgs& a){
+    int s=resolve_owner_from_args(c,a),t=1-s;
+    auto& p=c->getPet(s);
+    if(c->ws.skill_type_view[s]!=int(SkillType::Attribute)){
+        if(p.on_stage_storage.erase(2532040))c->ws.damage_add_pct[s]+=50;
+    }else{
+        int pct=any_int_or(p.on_stage_storage[2552000]);
+        int n=gla_cai_get(g_core,c,t);
+        if(pct>0&&n>0){
+            p.on_stage_storage.erase(2552000);
+            gla_cai_set(g_core,c,t,n-1);
+            const int element[]={16,5};
+            g_core->deal_attribute_damage(c,t,p.numericalBase[NumericalPropertyIndex::SPEED]*pct/100,element,s);
+        }
+    }
+    return EffectResult::kOk;
+}
+EffectResult gla_attack_end(BattleContext* c,const EffectArgs& a){
+    int s=resolve_owner_from_args(c,a),t=1-s;
+    if(c->skill_use_seq[s]<=c->ws.skill_use_seq_round_start[s]||c->ws.skill_type_view[s]==int(SkillType::Attribute))
+        return EffectResult::kOk;
+    auto& mem=c->getPet(s).soulmark_storage;
+    int n=gla_pub_get(c->plugin_storage,kGlaPubTing+s);
+    if(n>0 && n<6){
+        gla_pub_set(c->plugin_storage,kGlaPubTing+s,0);
+        c->getPet(s).on_stage_storage.erase(2532042);
+    }
+    for(int i=0;i<n&&c->getPet(t).hp>0;++i){
+        if(g_core->apply_anomaly(c,t,int(AbnormalStatusId::Paralysis),random_anomaly_duration(),s)==ApplyAnomalyResult::SUCCESS)
+            mem[2532041]=std::min(5,any_int_or(mem[2532041])+1);
+        else gla_cai_set(g_core,c,t,std::min(3,gla_cai_get(g_core,c,t)+1));
+    }
+    return EffectResult::kOk;
+}
+SOUL_PROGRAM(2532,{
+    SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE,gla_on_enter,false,true,SoulScope::STAGE,true),
+    SoulMarkNodeRef(State::BATTLE_ROUND_START,gla_round_start,false,false,SoulScope::STAGE,true),
+    SoulMarkNodeRef(State::BATTLE_FIRST_SKILL_EFFECT,gla_skill,false,false,SoulScope::STAGE,true),
+    SoulMarkNodeRef(State::BATTLE_SECOND_SKILL_EFFECT,gla_skill,false,false,SoulScope::STAGE,true),
+    SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION,gla_attack_end,false,false,SoulScope::STAGE,true),
+    SoulMarkNodeRef(State::BATTLE_SECOND_AFTER_ACTION,gla_attack_end,false,false,SoulScope::STAGE,true),
+    SoulMarkNodeRef(State::BATTLE_ROUND_END,gla_phase_end,false,false,SoulScope::STAGE,true),
+    SoulMarkNodeRef(State::BATTLE_OLD_ROUND_END_2,gla_after_round,false,false,SoulScope::STAGE,true)})
+ADD04_DISPLAY_INT(2532040,"下次攻击增伤")
+ADD04_DISPLAY_INT(2532041,"神圣之霆获得加成")
+
+ADD04_DISPLAY_INT(2532046,"下场保留的荣光之裁")
+ADD04_DISPLAY_INT(4692000,"甲方神圣之霆")
+ADD04_DISPLAY_INT(4692001,"乙方神圣之霆")

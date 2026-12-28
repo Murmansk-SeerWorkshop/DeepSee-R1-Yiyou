@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K11 免疫/重生/死亡反击族 —— effect 221/304/324/392（4 宏 7 行）
 //
 // 行清单（tools/soul_effects_dump.py 221 304 324 392，2026-10-04）：
@@ -133,7 +134,7 @@ EffectResult soulmark_304_arm(BattleContext* ctx, const EffectArgs& args) {
                 g_core->revive_pet(wctx, owner, slot, resolve_pet_max_hp(self));
             }
             if (g_core->clear_stat_boosts) {
-                g_core->clear_stat_boosts(wctx, owner);
+                g_core->clear_stat_boosts_as(wctx, owner, owner);
                 g_core->clear_stat_boosts(wctx, wctx->opponent(owner));
             }
             if (g_core->clear_stat_drops) {
@@ -169,7 +170,7 @@ EffectResult soulmark_324_death(BattleContext* ctx, const EffectArgs& args) {
         opp.hp = 1;   // "降为1点"：非秒杀语义，不走 force_hp_to_zero 免秒杀查询
     }
     if (g_core && g_core->clear_stat_boosts) {
-        g_core->clear_stat_boosts(ctx, owner);
+        g_core->clear_stat_boosts_as(ctx, owner, owner);
         g_core->clear_stat_boosts(ctx, foe);
     }
     return EffectResult::kOk;

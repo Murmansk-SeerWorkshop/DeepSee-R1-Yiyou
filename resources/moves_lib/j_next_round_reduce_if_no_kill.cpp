@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J217 · 未击败下回合减伤族 —— 1 宏/9 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -11,7 +12,7 @@
 //     即本回合已击败）。
 //   - 减伤窗 = register_next_rounds_effect(ROUND_START, rounds=1)：R+1 回合开始写
 //     ws.damage_reduce_add 首空槽 **+{0}**（加算减伤百分比：正值=减伤，
-//     calculation.h applyDamageReduction 的算术对称钳 ±100；4 槽跨槽求和）。
+//     DamageSnapshot::reduce_general 的算术对称钳 ±100；4 槽跨槽求和）。
 //   - {0}=0 在位即消费（写 0 等于空槽不生效，不拒绝参数）。
 //
 // 载体切片（side_effect.arg_count 顺序切分，2026-10-22 脚本核算 9/9 自洽）：

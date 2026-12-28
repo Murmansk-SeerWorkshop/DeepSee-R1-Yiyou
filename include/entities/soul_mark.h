@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef SOUL_MARK_H
 #define SOUL_MARK_H
 
@@ -80,8 +81,10 @@ public:
 
     // 魂印激活（登场：战斗开始 OPERATION_ENTER_EXIT_STAGE / 切换上场 perform_switch）：
     // 注册符合作用域的节点 + 立即执行 early 节点（信号在选择前就绪）+ 调用 on_enter 钩子。
+    // switched_in=true（perform_switch）：登场桶 OPERATION_ENTER_EXIT_STAGE 只在开局执行一次，
+    // 换上场的宿主在这里补跑该时点的 STAGE 节点，否则后台登场者的登场节点永远不执行。
     void activate_soul_mark(BattleContext* context, int owner, bool owner_on_stage,
-                            int host_slot);
+                            int host_slot, bool switched_in = false);
 
     // 重触发登场行为（**只执行、不重注册**）：early 节点（scope 门照查）+ on_enter 钩子，
     // 全部以 (owner, host_slot) 为主体绑定。供"击败对手时重新触发自身登场时效果"族

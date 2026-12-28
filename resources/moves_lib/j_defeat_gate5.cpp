@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J56 · 击败门族五 —— 650×25 / 1719×16 / 1090×16（2026-10-03，worktree ../agents/j56）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对），共同门 = "击败对手"——击败与否在
@@ -19,10 +20,7 @@
 //     {1} + (暴击击败 ? {2} : 0)，一次性写入窗口载荷。
 //   - 实例：星汉呼啸 36414 [1719]|[1,50,50]。
 // 1090（args_num=1）"击败对手则{0}回合内令对手攻击技能无法造成伤害且命中效果失效"：
-//   - hit_effect_invalid(kFullNull) 票（J4 1776 直系）：target=**被保护侧**=自身
-//     （打向它的攻击技被白板：伤害归 0 + 命中效果失效，内核 ATTACK_NULLIFY 票
-//     2026-09-21 已备）；count={0} 表达回合窗（1 次/回合近似，1776 记档口径）；
-//     "{0}回合内"含当回合 → 击败当刻立即授予。
+//   - 击败后按施放方的行动顺序计算攻击白板窗口。
 //   - 实例：灾厄穿刺 36215 [1090]|[1]。
 //
 // 动工前置三查（2026-10-03）：①内核 grep 650/1719/1090 无行为硬编码（1090 仅
@@ -37,6 +35,7 @@
 // 场景回归：test/scenario/scenario_1420_defeat_gate5.cpp（1420 号段，一文件三宏）。
 
 #include "common.h"
+#include "late_defeat_seal_116A.h"
 
 namespace {
 
@@ -124,22 +123,7 @@ EffectResult j56_1719_amp_arm(BattleContext* c, const EffectArgs& a) {
     return EffectResult::kOk;
 }
 
-// ── 1090 后缀：hit_effect_invalid(kFullNull) 票，target=自身（被保护侧，1776 口径）──
-EffectResult j56_1090_attack_null(BattleContext* c, const EffectArgs& a) {
-    if (!c || !g_core || !g_core->hit_effect_invalid || !a.int_args || a.int_count < 3) {
-        return EffectResult::kOk;
-    }
-    const int self = a.int_args[0];
-    const int rounds = a.int_args[2];
-    if (self < 0 || self > 1 || rounds <= 0) {
-        return EffectResult::kOk;
-    }
-    g_core->hit_effect_invalid(c, /*target=*/self, HitInvalidMode::kFullNull,
-                               /*count=*/rounds, /*is_attribute_skill=*/false, 1090);
-    return EffectResult::kOk;
-}
-
-// ── 三效果的门探针（无捕获 EffectFn：过门 → 各自后缀）──
+// ── 650 和 1719 的门探针（无捕获 EffectFn：过门 → 各自后缀）──
 EffectResult j56_650_probe(BattleContext* c, const EffectArgs& a) {
     if (!j56_gate_pass(c, a)) {
         return EffectResult::kOk;
@@ -152,13 +136,6 @@ EffectResult j56_1719_probe(BattleContext* c, const EffectArgs& a) {
         return EffectResult::kOk;
     }
     return j56_1719_amp_arm(c, a);
-}
-
-EffectResult j56_1090_probe(BattleContext* c, const EffectArgs& a) {
-    if (!j56_gate_pass(c, a)) {
-        return EffectResult::kOk;
-    }
-    return j56_1090_attack_null(c, a);
 }
 
 }  // namespace
@@ -205,9 +182,7 @@ EffectResult effect_1090_defeat_attack_null(BattleContext* ctx, const EffectArgs
     const int target = args.int_args[1];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && target >= 0 && target <= 1 && owner != target,
                      1090, args, "需要 owner/target ∈ {0,1}");
-    j56_arm_defeat_gate(ctx, 1090, owner,
-                        std::vector<int>(args.int_args, args.int_args + args.int_count),
-                        &j56_1090_probe);
+    late_defeat_seal::arm(ctx, owner, 1090, args.int_args[2]);
     return EffectResult::kOk;
 }
 

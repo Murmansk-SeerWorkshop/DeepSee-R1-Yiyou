@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J298 · 下降双倍反馈+封技族 —— 1289×8（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -6,7 +7,7 @@
 // 实现口径（直系先例）：
 //   - 反馈半 = j_drop_reflect_immune.cpp 1260 / j_stat_drop_reflect.cpp 813：
 //     自身每个负槽（六槽含命中）按 2×|深度| 走 stat_drop(对手, 同槽, ...)——
-//     弱化原语查免弱（STAT_DROP）与附加禁令、钳 -6；自身下降**不清除**（模板无清除子句）。
+//     弱化原语查免弱（STAT_DROP）与附加禁令、钳 -6；按术语八:106，成功重置自身下降。
 //   - 反馈成功 = ≥1 槽 stat_drop 落地 SUCCESS（1260 同判据；对手免弱 / 全在 -6 →
 //     反馈未落地 → 不授封技票）。
 //   - 封技半 = 次数型 SEAL_ALL（884 同款）：attribute=true + attack=true，count={0}，
@@ -25,7 +26,7 @@
 //
 // 场景回归：test/scenario/scenario_6310_drop_reflect_seal.cpp（号段 6310-6319）。
 
-#include "common.h"
+#include "feedback_reset.h"
 
 namespace {
 
@@ -68,6 +69,7 @@ EffectResult effect_1289_reflect_double_then_seal(BattleContext* ctx, const Effe
         j298_set_storage(ctx, kSealAuditBase + owner, 0);
         return EffectResult::kOk;   // 反馈未落地 → 后缀不申报
     }
+    finish_drop_feedback(ctx, owner, true);
     // 封技半：{0} 在位即消费——0/负档 = 不授票（不回退默认次数）。
     if (seal_count > 0 && g_core->seal_skill) {
         (void)g_core->seal_skill(ctx, /*source=*/owner, /*target=*/opp, /*effect_id=*/1289,

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 时点状态快照实现（见 include/fsm/state_snapshot.h，决策 D16）。
 //
 // 规范化铁律：键序固定（按字段声明序显式枚举）、浮点 %.6g/%.9g 定格式、只含可变状态
@@ -188,6 +189,7 @@ void snapshot_record(const BattleContext& ctx, std::string_view phase) {
         for (int j = 0; j < 6; ++j) {
             std::snprintf(key, sizeof key, "ws.battr[%d][%d]", i, j); c.put(key, ws.battle_attrs[i].arr[j]);
             std::snprintf(key, sizeof key, "ws.vlvl[%d][%d]", i, j); c.put(key, ws.view_levels[i][j]);
+            std::snprintf(key, sizeof key, "ws.hitlvl[%d][%d]", i, j); c.put(key, ws.hit_levels_set && ws.hit_levels_after[i][j] == ws.view_levels[i][j] ? ws.hit_levels[i][j] : 0);
         }
         std::snprintf(key, sizeof key, "ws.hitLvlX[%d]", i); c.put(key, ws.hit_level_extra[i]);
         std::snprintf(key, sizeof key, "ws.velem[%d][0]", i); c.put(key, ws.view_elementalAttributes[i][0]);
@@ -235,6 +237,10 @@ void snapshot_record(const BattleContext& ctx, std::string_view phase) {
         std::snprintf(key, sizeof key, "ws.srcActive[%d]", i); c.putb(key, ws.skill_effect_source[i].active);
         std::snprintf(key, sizeof key, "ws.srcOwner[%d]", i); c.put(key, ws.skill_effect_source[i].source_owner);
         std::snprintf(key, sizeof key, "ws.srcSlot[%d]", i); c.put(key, ws.skill_effect_source[i].slot);
+        if (ws.skill_effect_source[i].party_slot >= 0) {
+            std::snprintf(key, sizeof key, "ws.srcPartySlot[%d]", i);
+            c.put(key, ws.skill_effect_source[i].party_slot);
+        }
         std::snprintf(key, sizeof key, "ws.elemView[%d][0]", i); c.put(key, ws.skill_element_view[i][0]);
         std::snprintf(key, sizeof key, "ws.elemView[%d][1]", i); c.put(key, ws.skill_element_view[i][1]);
         std::snprintf(key, sizeof key, "ws.typeView[%d]", i); c.put(key, ws.skill_type_view[i]);
@@ -283,12 +289,12 @@ void snapshot_record(const BattleContext& ctx, std::string_view phase) {
         std::snprintf(key, sizeof key, "ctx.pinkRed[%d]", i); c.put(key, ctx.pink_reduce_pct[i]);
         std::snprintf(key, sizeof key, "ctx.healMod[%d]", i); c.put(key, ctx.heal_mod_pct[i]);
         std::snprintf(key, sizeof key, "ctx.ppRetain[%d]", i);
-        char bits[24];
+        char bits[48];
         std::snprintf(bits, sizeof bits, "%d%d%d%d%d%d",
-                      ctx.pp_retain_pet[i][0] ? 1 : 0, ctx.pp_retain_pet[i][1] ? 1 : 0,
-                      ctx.pp_retain_pet[i][2] ? 1 : 0, ctx.pp_retain_pet[i][3] ? 1 : 0,
-                      ctx.pp_retain_pet[i][4] ? 1 : 0, ctx.pp_retain_pet[i][5] ? 1 : 0);
-        char buf[64];
+                      ctx.pp_retain_pet[i][0], ctx.pp_retain_pet[i][1],
+                      ctx.pp_retain_pet[i][2], ctx.pp_retain_pet[i][3],
+                      ctx.pp_retain_pet[i][4], ctx.pp_retain_pet[i][5]);
+        char buf[96];
         std::snprintf(buf, sizeof buf, "%s=%s ", key, bits);
         c.s += buf;
     }
@@ -320,6 +326,9 @@ void snapshot_record(const BattleContext& ctx, std::string_view phase) {
             std::snprintf(key, sizeof key, "tk[%zu].cwp", i); c.putb(key, t.consumed_when_pierced);
             std::snprintf(key, sizeof key, "tk[%zu].cnt", i); c.put(key, t.remaining_counts);
             std::snprintf(key, sizeof key, "tk[%zu].rnd", i); c.put(key, t.remaining_rounds);
+            if (t.breakable) {
+                std::snprintf(key, sizeof key, "tk[%zu].brk", i); c.putb(key, true);
+            }
         }
     }
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J4 · 吸取强化成功族 —— 13 宏/110 载体（2026-10-01，worktree ../agents/j4）
 //
 // 家族语义（effect_info 模板即权威）：全部"吸取对手能力提升状态，吸取成功则 <后缀子句>"。
@@ -5,11 +6,9 @@
 // 206/522 同款门槛判法——搬到自身，与 J2 消强族 clear_stat_boosts 门槛区分：吸取的强化
 // **归我**）。后缀子句直系先例：
 //   1159 免疫下{0}次异常 → 1099 直系（grant_immunity counts 型，duration=0）
-//   1022 吸取{0}点体力 → 2274 点数吸血口径（fixed_damage + 按实际扣减回血；引擎无原语）
+//   1022 吸取{0}点体力 → 2274 点数吸血口径（fixed_damage + 按应吸的量回血；引擎无原语）
 //   1261 附加{0}固伤 → fixed_damage（J2/1170 同款）
-//   1776 {0}回合内对手攻击技无法造成伤害且命中效果失效 → hit_effect_invalid(kFullNull,
-//        attack)——738 同形（738 以 count=null_rounds 表达回合窗，本族同口径：{0}回合内
-//        ≈ {0}次攻击，1 次/回合近似，每回合额外行动不计记档）
+//   1776 {0}回合内对手攻击技无法造成伤害且命中效果失效。
 //   1726 下{0}回合对手所有技能先制-{1} → effect_move_right_priority_bonus 负载荷挂
 //        对手桶（MOVE_RIGHT 双侧桶都跑，battleFsm 1676/1677 实证）+ 条件全属性降
 //   1542 令对手{0}(异常码) + 条件全属性降 → apply_anomaly_checked(100%)
@@ -21,10 +20,9 @@
 //        回合攻击技能先制+{2}（481 同判据 selected_skill_is_attack 的 MOVE_RIGHT 桶 tick）
 //   2385 免疫下{0}次异常（1159 同款）+ 条件：消除对手回合类效果（797 的 SUCCESS 门槛）
 //   2361 使自身{0}(异常码) → apply_anomaly_checked 目标=自身（玄羽悼唁切片 {0}=14 狂暴）
-//   2047 {0}回合内对手属性技能命中效果失效 → hit_effect_invalid(kEffectsOnly, attribute)
-//        ——batch_b 1727 同款调用形
+//   2047 {0}回合内对手属性技能命中效果失效。
 //
-// ⚠️ "若对手不处于能力提升状态"条件子句（1726/1542/1354/2444/2385）：吸取成功后对手
+// ⚠️ "若对手不处于能力提升状态"条件子句（1542/1354/2444/2385）：吸取成功后对手
 //    的正等级已整体搬到自身 → 条件恒真（has_no_stat_boost 显式判、不省略；与 J2 1361
 //    同款记档——官方文本语序如此）。
 // ⚠️ 窗口口径："{0}回合内"（1776/2047/2444 前半）= InRounds 含当回合 → 立即授予；
@@ -54,6 +52,8 @@
 // 场景回归：test/scenario/scenario_905_drain_boost.cpp（号段 905-909 一文件）。
 
 #include "common.h"
+#include "../absorb.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -91,18 +91,8 @@ void all_stats_down(BattleContext* ctx, int owner, int opp, int n) {
     }
 }
 
-// 点数吸血（2274 口径：fixed_damage 走固伤通道吃护盾/免粉，按**实际扣减**回血、
-// 回血吃封回血与恢复修正）。
 void drain_points(BattleContext* ctx, int owner, int opp, int points) {
-    if (!g_core || !g_core->fixed_damage || !g_core->heal_amount) {
-        return;
-    }
-    const int before = ctx->getPet(opp).hp;
-    (void)g_core->fixed_damage(ctx, opp, points);
-    const int dealt = before - ctx->getPet(opp).hp;
-    if (dealt > 0) {
-        (void)g_core->heal_amount(ctx, owner, dealt);
-    }
+    (void)absorb_hp::take(ctx, owner, opp, points, DamageKind::FIXED);
 }
 
 // 2444 条件半段：自身下{1}回合攻击技能先制+{2}（MOVE_RIGHT 桶 tick，481 同判据）。
@@ -186,8 +176,6 @@ EffectResult effect_1261_drain_then_fixed(BattleContext* ctx, const EffectArgs& 
 
 // ── 1776 —— 吸取成功则{0}回合内对手攻击技能无法造成伤害且命中效果失效 ──
 // hit_invalid 票语义（rule_center.h:19 + consume_hit_invalid 匹配 t.target==防守方）：
-// target = **被保护侧**（打向它的技能被命中失效）→ "对手攻击无效"传 owner。
-// count={0} 表达回合窗（1 次/回合近似，记档见文件头）；"{0}回合内"含当回合 → 立即授予。
 EffectResult effect_1776_drain_then_attack_null(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1776, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1776, args,
@@ -201,10 +189,9 @@ EffectResult effect_1776_drain_then_attack_null(BattleContext* ctx, const Effect
     if (!drain_succeeded(ctx, owner, opp)) {
         return EffectResult::kOk;
     }
-    if (g_core && g_core->hit_effect_invalid) {
-        g_core->hit_effect_invalid(ctx, /*target=*/owner, HitInvalidMode::kFullNull,
-                                   /*count=*/rounds, /*is_attribute_skill=*/false, 1776);
-    }
+    // 绑对手：施放方离场不解除。
+    ctx->rule_center_.grant_attack_nullify(opp, 1776, opp, rounds, ctx->round_effect_start_round(owner, rounds),
+                                           EffectScope::ON_STAGE, ctx->round_effect_valid_id[opp]);
     return EffectResult::kOk;
 }
 
@@ -223,17 +210,15 @@ EffectResult effect_1726_drain_then_prio_down(BattleContext* ctx, const EffectAr
                      args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(rounds > 0 && prio_down > 0 && all_down > 0, 1726, args,
                      "需要 回合/降幅 均 > 0");
-    if (!drain_succeeded(ctx, owner, opp)) {
-        return EffectResult::kOk;
-    }
-    // 对手 MOVE_RIGHT 桶负载荷（双侧桶都跑；"下{0}回合"= NextRounds）。
-    // 载荷布局 = effect_move_right_priority_bonus 的 [owner, target, bonus]（bonus 第 3 位）。
-    register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, opp, 1726, rounds,
-                                {opp, 1 - opp, -prio_down},
-                                &effect_move_right_priority_bonus);
+    // “若对手不处于能力提升状态”看吸取之前，两个分支互斥。
     if (has_no_stat_boost(ctx, opp)) {
         all_stats_down(ctx, owner, opp, all_down);
+        return EffectResult::kOk;
     }
+    if (!drain_succeeded(ctx, owner, opp)) return EffectResult::kOk;
+    // 降先制是施放方的回合类效果，挂施放方名下，载荷指向对手。
+    register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, opp, 1726, rounds,
+                                {opp, owner, -prio_down}, &effect_move_right_priority_bonus);
     return EffectResult::kOk;
 }
 
@@ -354,11 +339,8 @@ EffectResult effect_2444_drain_then_seal_prio(BattleContext* ctx, const EffectAr
                      args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(seal_rounds > 0 && prio_rounds > 0 && prio_bonus > 0, 2444, args,
                      "需要 三参数 > 0");
-    if (!drain_succeeded(ctx, owner, opp)) {
-        return EffectResult::kOk;
-    }
-    // 前半：{0}回合内属性技能无效（695 同款 SEAL_ATTRIBUTE 回合窗，含当回合）
-    if (g_core && g_core->seal_skill) {
+    // 两个条件独立。仅封属要求吸取成功，攻击先制检查对手当前是否有提升。
+    if (drain_succeeded(ctx, owner, opp) && g_core && g_core->seal_skill) {
         (void)g_core->seal_skill(ctx, /*source=*/owner, /*target=*/opp, /*effect_id=*/2444,
                                  /*attribute=*/true, /*attack=*/false, /*count=*/1,
                                  /*duration_rounds=*/seal_rounds, /*penetrable=*/true,
@@ -366,7 +348,7 @@ EffectResult effect_2444_drain_then_seal_prio(BattleContext* ctx, const EffectAr
                                  /*hit_invalid=*/false, /*chance_pct=*/100,
                                  /*consumed_when_pierced=*/false);
     }
-    // 后半（条件恒真，显式判）：自身下{1}回合攻击技能先制+{2}（481 同判据 tick）
+    // 后半（无强化时独立判定）：自身下{1}回合攻击技能先制+{2}（481 同判据 tick）
     if (has_no_stat_boost(ctx, opp)) {
         register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, owner, kNode2444Prio,
                                     prio_rounds, {owner, prio_bonus},
@@ -438,10 +420,7 @@ EffectResult effect_2047_drain_then_attr_hit_invalid(BattleContext* ctx,
     if (!drain_succeeded(ctx, owner, opp)) {
         return EffectResult::kOk;
     }
-    if (g_core && g_core->hit_effect_invalid) {
-        g_core->hit_effect_invalid(ctx, /*target=*/owner, HitInvalidMode::kEffectsOnly,
-                                   /*count=*/rounds, /*is_attribute_skill=*/true, 2047);
-    }
+    ctx->grant_skill_invalid(owner, opp, -1, 2047, SealKind::SEAL_ATTRIBUTE_HIT, 0, rounds, false);
     return EffectResult::kOk;
 }
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K448 · 雷辰点亮机 moves 侧两宏 —— 2289「自身每点亮1颗雷辰威力提升{0}点，
 // 若自身未点亮雷辰则己方每存活1只精灵造成的攻击伤害不低于{1}」（args_num=2）+
 // 2290「自身每点亮1颗雷辰全属性+1」（args_num=0）
@@ -126,13 +127,9 @@ void set_storage_int_local(BattleContext* ctx, int key, int value) {
     ctx->plugin_storage[key] = value;
 }
 
-// 己方存活数（含在场与场下 6 槽；count_dead 原语四口径纪律——不手写 for(slot<6)）。
+// “己方每存活1只”直接数活宠。空槽和已消逝不在阵亡数中，不能以六减阵亡数。
 int leichen_alive_count(BattleContext* ctx, int side) {
-    if (!ctx || !g_core || !g_core->count_dead) {
-        return 0;
-    }
-    const int dead = g_core->count_dead(ctx, side, DeadScope::ROSTER);
-    return dead < 0 ? 0 : (6 - dead);
+    return ctx->seerRobot[side].allive();
 }
 
 // 2289 保底武装键（FLOOR 相消费）。plugin_storage 战斗级 + roundCount 对齐键：

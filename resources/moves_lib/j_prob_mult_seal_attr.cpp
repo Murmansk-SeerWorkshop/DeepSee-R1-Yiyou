@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J244 · 概率倍伤/未触发封属族 —— 1 宏/9 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -5,9 +6,7 @@
 //
 // 实现口径：
 //   - SKILL_EFFECT 掷 {0}%（roll_percent；0/100 显式档在位即消费，红线7）。
-//   - **触发**（攻击伤害 ×{1}）：DETECT 攻方桶改写本次 final
-//     `checked_pct_mul(final, ({1}-1)*100)`（1481 概率倍伤直系通道；armed + registered_round
-//     一次性闸，miss/跨回合不残留误触发）。
+//   - 触发走额外增伤（魔灵王篇 M4-2），在减伤及锁伤之前，不会翻倍已锁定的伤害。
 //   - **未触发**（封属窗 {2} 回合）：seal_skill(attribute=true, attack=false,
 //     count=0 时长型, duration={2}, penetrable=true, ON_STAGE)（289/1922 同款封属通道）。
 //   - 审计槽 plugin_storage[990921100+owner] = rolled（0/1；场景逐局判分支）。
@@ -26,9 +25,7 @@
 
 #include "common.h"
 
-#include <numerical-calculation/calculation.h>
-
-#include <memory>
+#include "../damage_amp.h"
 
 namespace {
 
@@ -69,25 +66,7 @@ EffectResult effect_921_prob_mult_or_seal(BattleContext* ctx, const EffectArgs& 
     if (mult <= 1) {
         return EffectResult::kOk;   // ×1 = 无改写
     }
-    auto armed = std::make_shared<bool>(true);
-    auto registered_round = std::make_shared<int>(ctx->roundCount);
-    ctx->register_damage_effect(
-        DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
-        [owner, target, mult, armed, registered_round](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner != owner || !*armed) {
-                return;
-            }
-            if (c->roundCount != *registered_round) {
-                return;   // 当次未结算 → 不跨回合误触发
-            }
-            const DamageSnapshot& d = c->resolvedDamage;
-            if (d.attackerId != owner || d.defenderId != target || !d.isRed || d.final <= 0) {
-                return;
-            }
-            *armed = false;
-            c->resolvedDamage.final = checked_pct_mul(
-                c->resolvedDamage.final, (mult - 1) * 100, "effect_921 概率倍伤");
-        });
+    amp_extra(ctx, owner, (mult - 1) * 100);
     return EffectResult::kOk;
 }
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 极渊DS-001 4797（effect_icon 1987 / effect_id 2414）—— 算力 / 算力乱流 / 算力共振
 //
 // 口径（数据库 effect_icon 1987 tips 全文 + 《机制解析—极渊DS-001》opus 1096017478617661460，
@@ -7,8 +8,11 @@
 //     回合结束时，20%解除自身所处的异常状态、20%令自身所有技能PP值+1、20%令对手所有
 //     技能PP值-1、20%使自身全属性+1、20%恢复200点体力并附加等量固定伤害，
 //     若所有项目均未随机到，则获得20点算力」
+//   官方词条：293 算力限制=自身瞬杀/回神/顽强特性失效；294 算力乱流=所有触发率≤20%效果
+//   本回合概率提升至100%；295 算力共振=本次在场解除算力限制并增加最大体力10%临时上限直到下场。
+//   时点：官方「回合结束时」= 引擎 BATTLE_ROUND_REDUCTION_NEW_ROUND_END（中断轮也触发）。
 //   解析帖等效规则：
-//   - 乱流 = 登场后 2 回合内**自身特性必定触发**（概率提升至100%）+ 五条 20% 必定触发
+//   - 乱流 = 登场后 2 回合内**不高于20%的特性必定触发**（概率提升至100%）+ 五条 20% 必定触发
 //     （100 算力 = 2×50；第 3 回合开始付不起 → 乱流结束）；
 //   - 概率提升**仅限有概率掷点的特性**（坚硬/强袭/精神等无掷点特性不受影响；乱舞已废除
 //     no-op）——引擎落点 = `trait_state_[owner].own.proc_forced`（trait_proc_roll 唯一掷点；
@@ -28,7 +32,7 @@
 //   key1 = 算力（int）  key2 = 算力限制（bool）  key3 = 乱流激活（本回合，bool）
 // 算力限制的引擎内消费者是渎神 2322（"处于算力限制则本次攻击无法造成伤害"，
 // 已落地：moves_lib/jiyuan_ds001_skills.cpp 读本文件写入的 key2）；
-// 共振的另一半"最大体力10%临时体力上限"未做（临时上限机制不存在，拍板 §三.10 默认半截）。
+// 共振临时上限记录增量，下场撤回，不冲掉其他上限变化。
 #include "common.h"
 
 namespace {
@@ -50,6 +54,86 @@ constexpr int kHealAmount = 200;       // 第⑤条恢复量（"等量固定伤�
 constexpr int kSuanliKey = kJiyuanMarkId * 100 + 1;
 constexpr int kRestrictedKey = kJiyuanMarkId * 100 + 2;
 constexpr int kTurbulenceKey = kJiyuanMarkId * 100 + 3;
+constexpr int kResonanceDoneKey = kJiyuanMarkId * 100 + 4;
+constexpr int kBoostedCopies = kJiyuanMarkId * 100 + 5;
+constexpr int kResPendingFlag = 46904100;   // plugin_storage：待恢复临时上限（+side）
+constexpr int kResPendingSlot = 46904110;
+constexpr int kResPendingBonus = 46904120;
+constexpr int kRestoreWatcherFlag = 46904130;
+
+int pub_int(const BattleContext* ctx, int key) {
+    auto it = ctx->plugin_storage.find(key);
+    return it == ctx->plugin_storage.end() ? 0 : any_int_or(it->second);
+}
+
+bool is_lock_trait(TraitKind k) {
+    return k == TraitKind::InstantKill || k == TraitKind::Tenacious
+        || k == TraitKind::Revival;
+}
+
+void clear_restriction_suppression(BattleContext* ctx, int owner) {
+    auto& v = ctx->trait_state_[owner].suppressions;
+    v.erase(std::remove_if(v.begin(), v.end(),
+                           [owner](const TraitSuppression& s) {
+                               return s.source_owner == owner && is_lock_trait(s.kind);
+                           }),
+            v.end());
+}
+
+void apply_restriction_suppression(BattleContext* ctx, int owner) {
+    clear_restriction_suppression(ctx, owner);   // 防重复追加
+    const int slot = ctx->on_stage[owner];
+    for (TraitKind k : {TraitKind::InstantKill, TraitKind::Tenacious, TraitKind::Revival}) {
+        ctx->trait_state_[owner].suppressions.push_back(TraitSuppression{k, owner, slot, 0});
+    }
+}
+
+void restore_pending_temp_max(BattleContext* ctx, int side) {
+    if (!ctx || side < 0 || side > 1 || pub_int(ctx, kResPendingFlag + side) == 0) {
+        return;
+    }
+    const int slot = pub_int(ctx, kResPendingSlot + side);
+    const int bonus = pub_int(ctx, kResPendingBonus + side);
+    if (slot >= 0 && slot < 6 && bonus > 0 && !ctx->is_vanished(side, slot)) {
+        ElfPet& pet = ctx->seerRobot[side].elfPets[slot];
+        int& cap = pet.numericalBase[NumericalPropertyIndex::HP];
+        cap = std::max(1, cap - bonus);
+        pet.hp = std::min(pet.hp, cap);
+    }
+    ctx->plugin_storage[kResPendingFlag + side] = 0;
+}
+
+void trigger_resonance(BattleContext* ctx, int owner, ElfPet* self, int slot) {
+    if (!ctx || !self) {
+        return;
+    }
+    if (any_int_or(self->on_stage_storage[kResonanceDoneKey]) != 0) {
+        return;
+    }
+    self->on_stage_storage[kResonanceDoneKey] = 1;
+    self->on_stage_storage[kRestrictedKey] = false;
+    clear_restriction_suppression(ctx, owner);
+    if (pub_int(ctx, kResPendingFlag + owner) == 0) {
+        const int orig = self->numericalBase[NumericalPropertyIndex::HP];
+        int after = orig;
+        if (g_core && g_core->raise_max_hp_pct) {
+            after = g_core->raise_max_hp_pct(ctx, owner, slot, 10);
+        }
+        if (after > orig) {
+            ctx->plugin_storage[kResPendingFlag + owner] = 1;
+            ctx->plugin_storage[kResPendingSlot + owner] = slot;
+            ctx->plugin_storage[kResPendingBonus + owner] = after - orig;
+        }
+    }
+}
+
+// 294：乱流只把触发率≤20%的特性本回合概率提升到100%（不碰虚无：它是命中率修正不是概率触发）
+bool turbulence_boost_eligible(const EffectiveTrait& t) {
+    if (t.kind == TraitKind::None || t.kind == TraitKind::VoidDodge) {
+        return false;
+    }
+    return trait_proc_permille(t) <= 200;
+}
 
 // 本魂印宿主（存活 + 在场；桶节点 STAGE scope 本就只在上场时注册，这里双保险）。
 ElfPet* jiyuan_pet(BattleContext* ctx, int owner) {
@@ -100,7 +184,7 @@ bool resonance_active(BattleContext* ctx, int owner) {
 }
 
 // 登场（战斗开始激活 + 每次上场；early 节点在激活时立即执行、scope 门限在场）：
-// 算力 = 100、获得算力限制、共振则当场解除限制、乱流待下一回合开始再付。
+// 算力 = 100、获得算力限制、付费后才判共振、乱流待下一回合开始再付。
 EffectResult soulmark_4797_arm_jiyuan(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -110,12 +194,27 @@ EffectResult soulmark_4797_arm_jiyuan(BattleContext* ctx, const EffectArgs& args
     if (!self) {
         return EffectResult::kOk;
     }
+    restore_pending_temp_max(ctx, owner);   // 下场恢复临时体力上限（含死亡补位无 EVENT_SWAP 的兜底）
     self->on_stage_storage[kSuanliKey] = kSuanliPerEntry;
-    self->on_stage_storage[kRestrictedKey] = !resonance_active(ctx, owner);
     self->on_stage_storage[kTurbulenceKey] = false;
-    // own 槽是本场登场的特性视图（fresh copy，proc_forced 恒 false）——显式归位，
-    // 防"上一次在场的乱流标志"经任何路径残留。
-    ctx->trait_state_[owner].own.proc_forced = false;
+    self->on_stage_storage[kResonanceDoneKey] = 0;
+    self->on_stage_storage[kRestrictedKey] = true;
+    apply_restriction_suppression(ctx, owner);
+    if (pub_int(ctx, kRestoreWatcherFlag + owner) == 0) {
+        ctx->plugin_storage[kRestoreWatcherFlag + owner] = 1;
+        auto restore_cb = [owner](BattleContext* c, const BattleEvent& ev) {
+            if (!c || ev.actor != owner) {
+                return;
+            }
+            restore_pending_temp_max(c, owner);
+        };
+        ctx->event_center_.register_watcher(
+            EventType::EVENT_SWAP, owner, ctx->roundCount, 0, false, restore_cb,
+            WatcherScope::TEAM);
+        ctx->event_center_.register_watcher(
+            EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, 0, false, restore_cb,
+            WatcherScope::TEAM);
+    }
     return EffectResult::kOk;
 }
 
@@ -137,7 +236,24 @@ EffectResult soulmark_4797_round_pay_jiyuan(BattleContext* ctx, const EffectArgs
     }
     self->on_stage_storage[kSuanliKey] = suanli;
     self->on_stage_storage[kTurbulenceKey] = turbulence;
-    ctx->trait_state_[owner].own.proc_forced = turbulence;
+    auto& traits = ctx->trait_state_[owner];
+    traits.own.proc_forced = turbulence && turbulence_boost_eligible(traits.own);
+    // 仅撤销本魂印置位的必发，保留复制来源自带的强制触发和概率覆写。
+    std::vector<int> boosted;
+    if (turbulence) {
+        for (int i = 0; i < static_cast<int>(traits.copies.size()); ++i) {
+            auto& t = traits.copies[i].trait;
+            if (!t.proc_forced && turbulence_boost_eligible(t)) {
+                t.proc_forced = true;
+                boosted.push_back(i);
+            }
+        }
+    }
+    self->on_stage_storage[kBoostedCopies] = std::move(boosted);
+    // 官方顺序：每回合开始扣完算力后重判共振（对方范围全队、已消逝除外）
+    if (turbulence && resonance_active(ctx, owner)) {
+        trigger_resonance(ctx, owner, self, ctx->on_stage[owner]);
+    }
     return EffectResult::kOk;
 }
 
@@ -209,6 +325,21 @@ EffectResult soulmark_4797_round_end_jiyuan(BattleContext* ctx, const EffectArgs
     return EffectResult::kOk;
 }
 
+// 复制条目按追加顺序存放，来源过期只会失活，不会挪动下标。
+EffectResult clear_copy_boosts(BattleContext* ctx, const EffectArgs& args) {
+    const int owner = resolve_owner_from_args(ctx, args);
+    if (owner < 0 || owner > 1) return EffectResult::kOk;
+    auto& storage = ctx->getPet(owner).on_stage_storage;
+    auto it = storage.find(kBoostedCopies);
+    if (it == storage.end()) return EffectResult::kOk;
+    auto& copies = ctx->trait_state_[owner].copies;
+    for (int i : std::any_cast<const std::vector<int>&>(it->second)) {
+        if (i < static_cast<int>(copies.size())) copies[i].trait.proc_forced = false;
+    }
+    storage.erase(it);
+    return EffectResult::kOk;
+}
+
 // ── 效果注册（静态自注册：dlopen 时进本 dylib 的表）──
 //  arm 用 early=true：激活时立即执行（战斗开始 + **每次上场**重发算力，官方"登场时"）。
 SOUL_PROGRAM(kJiyuanMarkId, {
@@ -216,7 +347,8 @@ SOUL_PROGRAM(kJiyuanMarkId, {
                     /*once=*/false, /*early=*/true),
     SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_4797_round_pay_jiyuan,
                     /*once=*/false, /*early=*/false),
-    SoulMarkNodeRef(State::BATTLE_ROUND_END, &soulmark_4797_round_end_jiyuan,
+    SoulMarkNodeRef(State::BATTLE_OLD_ROUND_END_2, &clear_copy_boosts, false, false),
+    SoulMarkNodeRef(State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END, &soulmark_4797_round_end_jiyuan,
                     /*once=*/false, /*early=*/false)});
 
 }  // namespace

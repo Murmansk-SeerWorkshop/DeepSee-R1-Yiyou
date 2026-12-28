@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J90 · 自身强化翻倍族 —— 622×17（2026-10-03，worktree ../agents/j90）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对）：
@@ -46,10 +47,11 @@ EffectResult effect_622_self_boost_double(BattleContext* ctx, const EffectArgs& 
             (void)g_core->stat_change(ctx, self, kStatMap[i], delta);
         }
     }
-    // 翻倍段：掷点命中 → 逐正槽再 +当前等级（964 取法，AT_CAP 自然封顶）。
+    // 翻倍段：掷点命中 → 逐正槽再加一次本次的增量（AT_CAP 自然封顶）。
     if (roll_skill_percent(*ctx, 622, 0, self, self, chance)) {
         for (int i = 0; i < 6; ++i) {
-            const int lv = ctx->ability_levels[self][kStatMap[i]];
+            // 622「强化效果翻倍」只增加这次的增量。区别于964「能力提升状态翻倍」。
+            const int lv = args.int_args[2 + i];
             if (lv > 0) {
                 (void)g_core->stat_change(ctx, self, kStatMap[i], lv);
             }

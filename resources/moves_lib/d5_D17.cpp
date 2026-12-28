@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D17 · 极战·阿尔斯兰 4327 第五技「王·天决神威 35653」缺失效果 1734、840
 //（夜跑 night-2，2026-09-28）
 //
@@ -28,8 +29,6 @@
 
 namespace {
 
-constexpr int k840ArmKeyBase = 990184010;    // 840 击败 arm 标记（owner 侧）
-constexpr int k840WatchKeyBase = 990184020;  // 840 登场监听已挂旗标（owner 侧）
 
 bool anomaly_landed(ApplyAnomalyResult r) {
     return r == ApplyAnomalyResult::SUCCESS
@@ -81,83 +80,6 @@ EffectResult effect_1734_break_fear_amp(BattleContext* ctx, const EffectArgs& ar
     return EffectResult::kOk;
 }
 
-// ── 840 的击败探针：本回合本方击败了对手 → 置 arm（本回合一次）──
-EffectResult effect_840_kill_probe(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    if (owner < 0 || owner > 1) {
-        return EffectResult::kOk;
-    }
-    if (defeated_foe_slot(ctx, owner) < 0) {
-        return EffectResult::kOk;
-    }
-    ctx->plugin_storage[k840ArmKeyBase + owner] = 1;
-    return EffectResult::kOk;
-}
-
-// ── 840 的登场 watcher：对方下只出战 → 己方在场吸取其 max_hp/denom ──
-EffectResult effect_840_drain_on_entry_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2 || !g_core) {
-        return EffectResult::kOk;
-    }
-    // 840 切片 [3]：int_args = [owner, target, 3] —— denom 在 [2]（args_num=1 只有一个参数）。
-    const int owner = args.int_args[0];
-    const int denom = args.int_args[2];
-    if (owner < 0 || owner > 1 || denom <= 0) {
-        return EffectResult::kOk;
-    }
-    // ① 击败探针（本回合一次性）
-    Effect e(840, 0, owner, 1, EffectArgs(std::vector<int>{owner, 1 - owner}),
-             &effect_840_kill_probe);
-    auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_OPPONENT_DEFEAT_STATUS,
-                                                 owner, /*duration=*/1, ctx->roundCount);
-    ce->source_id_ = 840;
-    ctx->register_skill_effect(State::BATTLE_OPPONENT_DEFEAT_STATUS, owner, std::move(ce));
-    // ② 登场 watcher（幂等注册；arm 后对方下一只登场精灵挨吸）
-    if (!ctx->plugin_storage.count(k840WatchKeyBase + owner)) {
-        if (!g_core->deal_pink_damage || !g_core->heal_amount) {
-            return EffectResult::kOk;
-        }
-        ctx->plugin_storage.emplace(k840WatchKeyBase + owner, 1);
-        const int opp = 1 - owner;
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-            /*once=*/false,
-            [owner, opp, denom](BattleContext* c, const BattleEvent& ev) {
-                if (!c || ev.actor != opp) {
-                    return;   // 只认"对方下只出战"的登场
-                }
-                const int opp = 1 - owner;
-                auto it = c->plugin_storage.find(k840ArmKeyBase + owner);
-                if (it == c->plugin_storage.end()) {
-                    return;
-                }
-                const int* armed = std::any_cast<int>(&it->second);
-                if (!armed || *armed == 0) {
-                    return;
-                }
-                c->plugin_storage[k840ArmKeyBase + owner] = 0;   // "下只出战"一次
-                if (g_core && g_core->deal_pink_damage && g_core->heal_amount) {
-                    const int slot = c->on_stage[opp];
-                    const int max_hp =
-                        c->seerRobot[opp].elfPets[slot].numericalBase[NumericalPropertyIndex::HP];
-                    const int drain = max_hp / denom;
-                    if (drain <= 0) {
-                        return;
-                    }
-                    g_core->deal_pink_damage(c, opp, drain, DamageKind::PERCENT_VALUE, owner);
-                    // 吸取等量回"己方在场精灵"（当前在场者，谁在场谁吸）
-                    g_core->heal_amount(c, owner, drain);
-                }
-            },
-            WatcherScope::TEAM);
-    }
-    return EffectResult::kOk;
-}
-
 }  // namespace
 
 SKILL_EFFECT(1734, effect_1734_break_fear_amp);
-SKILL_EFFECT(840, effect_840_drain_on_entry_tick);

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 压制窗口族（混沌魔君索伦森 3414，魂印 effect 1011）
 //
 // 家族同名三只：2000 索伦森（9901001 挡红伤，在 legacy_guards.cpp，私有号段）/ 3312 魔君索伦森（920，
@@ -18,7 +19,7 @@
 //   ③ 回合开始时，若自身**不处于能力提升状态**，则 50% 使自身**免疫对手下次使用的技能造成的
 //      攻击伤害**，未触发则**当回合受到的攻击伤害减少50%**
 //   ④ 战斗阶段结束时若自身**处于能力提升状态**，则恢复自身最大体力的1/3并**附加等量的百分比
-//      伤害**，恢复量与附加量最高为自身最大体力的1/3（boss有效）
+//      伤害**，恢复量与附加量最高为自身**当前已损失体力值**（boss有效）
 // ══════════════════════════════════════════════════════════════════════════
 //
 // ★ ② 是本魂印的机制核心（"压强化"），三个实现口径刻意分开记：
@@ -206,13 +207,17 @@ EffectResult soulmark_1011_on_enter(BattleContext* ctx, const EffectArgs& args) 
     // ① -2 "2回合内无法处于能力提升状态"：ImmunityType::STAT_BOOST。
     // 由 stat_change（delta>0）/ transfer_stat_boosts 的 to 侧 / stat_reversal 三处查询：
     // 任何"往上抬"的动作整次失败、等级一点不动。
-    // ⚠️ 官方说"以**回合类效果**的形式"；本引擎的 IMMUNE 类是天然不可被断回合的
-    //   （RuleTicket::source_valid_id 恒 0，只随上下场清——封回血 HEAL_BLOCK 同此口径）。
-    //   即断回合不能提前解掉它，与官方可能有偏差 → 已在 rule_center.h 记为待拍板。
+    // 官方说"以**回合类效果**的形式"：本票按条目 opt-in 可被断回合清除
+    //   （breakable=true，算索伦森名下：对手断他的回合即解），其它 IMMUNE 票默认仍免断。
+    // 绑索伦森自己（Fight Lab S1）：对手换人后新上来的也受限，索伦森离场才没。
     ctx->grant_immunity(opp, ImmunityType::STAT_BOOST, coverage_all(), /*anomaly_mask=*/0,
                         /*duration_rounds=*/kLockRounds, /*source_id=*/0,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/kChaosSorensenMarkId);
+                        /*soul_immunity=*/false, EffectScope::TEAM,
+                        /*counts=*/0, /*source_effect_id=*/kChaosSorensenMarkId,
+                        ImmunityTier::Modern,
+                        [owner, epoch = ctx->watcher_valid_id[owner]](const BattleContext* c, int) {
+                            return c->watcher_valid_id[owner] == epoch;
+                        }, nullptr, /*breakable=*/true);
 
     // ① -3 "对手下1次使用的属性技能无效"：次数型封属（source=施放方锚生命周期，target=被封方）。
     // 走 SEAL_ATTRIBUTE（**非** hit_invalid）：官方此处是"无效"→ 属性技能走 ②被无效，
@@ -334,8 +339,10 @@ EffectResult soulmark_1011_round_end_heal(BattleContext* ctx, const EffectArgs& 
     if (max_hp <= 0) {
         return EffectResult::kOk;
     }
-    // "恢复量与附加量最高为自身最大体力的1/3"：两个量共用同一个上限 cap。
-    const int cap = max_hp / 3;
+    // "恢复量与附加量最高为自身当前已损失体力值"：先取当前已损失体力，
+    // 再与最大体力 1/3 取较小值作为恢复上限（满血恢复会被原语钳 0）。
+    const int lost_hp = std::max(0, max_hp - self.hp);
+    const int cap = std::min(max_hp / 3, lost_hp);
     if (cap <= 0) {
         return EffectResult::kOk;
     }

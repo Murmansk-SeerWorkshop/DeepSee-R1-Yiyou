@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K404 高伤转化/受击恢复族 —— effect 1409/1638/2494（3 宏 / 6 行，双行档位差）
 //（看板 K404「高伤转化/受击恢复族 2026-11-02 编排挖掘」，a01-knight8，
 //  worktree ../agents/k404；号段 7610-7619；通道=粉伤管线 CAP 快照（canglan_pink
@@ -104,6 +105,7 @@
 // 场景回归：test/scenario/scenario_7610_sun_ce_1409.cpp 等（号段 7610-7619）。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -237,13 +239,7 @@ EffectResult k404_1409_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             if (d.final > threshold) {
                 // 高于阈值：{吸取}对手 db[4] 点体力（双段值形，记档②）。
                 const int drain = db_at(db, 4, 300);
-                if (drain > 0 && g_core && g_core->deal_pink_damage) {
-                    (void)g_core->deal_pink_damage(c, foe, drain, DamageKind::FIXED,
-                                                   owner);
-                    if (g_core->heal_amount) {
-                        (void)g_core->heal_amount(c, owner, drain);
-                    }
-                }
+                if (drain > 0) (void)g_core->drain_hp_amount(c, owner, foe, drain);
             } else if (d.final < threshold) {
                 // 低于阈值：下回合攻击先制+db[5] 且增伤 db[6]%（pending 戳）。
                 write_int(c, k1409Base + owner * kOwnerStride + k1409LowStamp,
@@ -417,9 +413,7 @@ EffectResult k404_1638_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 const int amount =
                     resolve_pet_max_hp(c->getPet(foe)) * pct / 100;
                 if (amount > 0) {
-                    (void)g_core->deal_pink_damage(c, foe, amount,
-                                                   DamageKind::PERCENT_VALUE, owner);
-                    (void)g_core->heal_amount(c, owner, amount);
+                    absorb_hp::take(c, owner, foe, amount, DamageKind::PERCENT_VALUE);
                 }
             } else if (kind == 0) {
                 // 2b 属性技命中：只记账（次回合 ROUND_START 快照生效，记档⑧）。
@@ -450,7 +444,7 @@ EffectResult k404_1638_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             if (reduce <= 0) {
                 return;
             }
-            d.final = d.final * (100 - reduce) / 100;
+            d.reduce_general(reduce);
         });
     return EffectResult::kOk;
 }

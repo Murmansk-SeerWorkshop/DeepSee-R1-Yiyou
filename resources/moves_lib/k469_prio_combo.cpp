@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K469 · 先制连击族 —— 1930×6（2026-11-17，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k469，分支 feat/k469；
 // 场景 test/scenario/scenario_8560_k469.cpp，号段 8560-8564，基点 fda62989）
@@ -129,7 +130,10 @@ EffectResult effect_1930_prio_combo(BattleContext* ctx, const EffectArgs& args) 
 
     // 先制等级读面：当前技能先制（FMR 后视图：基值先制 + 条件先制 + 异常修正；
     // MOVE 态不重置，SKILL_EFFECT 时点即本侧当前生效值）。
-    const int prio = ctx->ws.preemptive_level[owner];
+    // 乔列尼德篇 M2-3、时点一览 §4：对手换人、用药或空过时不比较先制。
+    // 被控但选择了技能，仍须按先制等级计算。
+    const int prio = ctx->roundChoice[1 - owner][0] == 1 /* SELECT_SKILL */
+                   ? ctx->ws.preemptive_level[owner] : 0;
     const int tiers = prio > 0 ? prio / gate : 0;   // 每有{0}级 → 一档
     const int raw_total = 1 + tiers * bonus;        // 增量读法（基数=自然单击，见头注记档）
     const bool capped = raw_total > cap;

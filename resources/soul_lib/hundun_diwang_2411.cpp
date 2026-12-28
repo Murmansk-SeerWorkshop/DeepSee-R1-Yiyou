@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 混沌地王莱茵哈特（神谕 3516）魂印 —— 封邪之嶂 / 留魂之蛊（精灵王线批 A，2026-09-24）
 //
 // 官方全文（effect_icon 1985 / effect 2411，args「1 0」）：
@@ -9,15 +10,9 @@
 //   ⑤ 战斗阶段结束时，若自身的护盾值为400的正整数倍则为对手种下1只留魂之蛊；
 //   （boss无效）
 //
-// 嶂的承伤 +10%/层（解析 idx=190 实测口径）走 ws.shield_absorb_bonus_pct（K2）；
-// 蛊的"回血插入真伤"走 EVENT_HEAL_RESTORED（K3）；"强化被消除/吸取"走
-// EVENT_STAT_REMOVED（K4）。监听方按用户口径做**在场守卫**（on_stage 是不是混地）。
-// 口径备注（交接文档"待实测"清单同步）：
-//   · ③ 的恢复量 = 当前护盾总值（DB 文本"等同于护盾值的体力"字面），非解析里的"1/3 吸血"。
-//   · 蛊层数当前为 **对方 side 级** 计数（官方"对方每个精灵最多4层"的 per-pet 拆分待做）。
-//   · "下次受到攻击伤害额外减少50%"用 damage_reduce_add 加算槽在对方行动期重写
-//     （pending 旗在 EVENT_TAKE_DAMAGE 消费后立即清除）。
+// 解析 idx=190：回血落地后插入真伤，减疗至零不触发。DES 469、470 规定受益者与持有者。
 #include "common.h"
+#include "../absorb.h"
 #include "../diwang_runtime.h"
 
 namespace {
@@ -34,26 +29,36 @@ inline int zhang_layers(BattleContext* ctx, int owner) {
     return diwang_pub_get(ctx->plugin_storage, kDiwangPubZhang + owner);
 }
 
-inline void add_zhang(BattleContext* ctx, int owner, int n) {
-    if (n <= 0) {
-        return;
-    }
-    int layers = zhang_layers(ctx, owner) + n;
-    if (layers > 4) {
-        layers = 4;   // 官方印记上限 4（2319 参数与解析口径一致）
-    }
-    diwang_pub_set(ctx->plugin_storage, kDiwangPubZhang + owner, layers);
-    // 承伤乘区：每层 +10%（ws 每回合 reset，这里实时重写 + ROUND_START 兜底重写）
-    ctx->ws.shield_absorb_bonus_pct[owner] = 10 * layers;
+// 实测：三笔魂印盾各自封顶，技能盾另计。
+constexpr int kBoostShield = kMark * 100 + 94;
+constexpr int kRemovedShield = kMark * 100 + 95;
+void replenish(ElfPet& p, int source, int gain = kDiwangShieldUnit) {
+    auto& bank = p.shield_bank_;
+    const int old = bank.quantity_of(source);
+    if (old > 0) bank.refresh_source(source, std::min(kDiwangShieldUnit, old + gain));
+    else bank.add(ShieldBank::kSoulShieldPriority, std::min(kDiwangShieldUnit, gain), source, 0);
+}
+constexpr int kNextAttack = kMark * 100 + 92;
+constexpr int kDeathPending = kMark * 100 + 93;
+
+// DES 466：命中的攻击技能在行动后检查，包括完全被盾挡住的攻击。
+EffectResult after_attack(BattleContext* ctx, const EffectArgs& args) {
+    const int owner = resolve_owner_from_args(ctx, args);
+    const int foe = 1 - owner;
+    if (!is_diwang_onstage(ctx, owner) || zhang_layers(ctx, owner) <= 0
+        || ctx->ws.skill_exec_result[foe] != SkillExecResult::HIT) return EffectResult::kOk;
+    const int idx = ctx->executing_skill_slot(foe);
+    auto& other = ctx->getPet(foe);
+    if (idx < 0 || idx >= 5 || other.skills[idx].type == SkillType::Attribute) return EffectResult::kOk;
+    if (other.shield_bank_.total() > ctx->getPet(owner).shield_bank_.total())
+        other.shield_bank_.clear(); // 消除非击破
+    return EffectResult::kOk;
 }
 
-// ── 蛊：种 1 层（挂在对方 side；cap 4）──
-inline void plant_gu(BattleContext* ctx, int owner) {
-    const int opp = 1 - owner;
-    const int cur = diwang_pub_get(ctx->plugin_storage, kDiwangPubGu + opp);
-    if (cur < 4) {
-        diwang_pub_set(ctx->plugin_storage, kDiwangPubGu + opp, cur + 1);
-    }
+void refresh_allies(BattleContext* ctx, int owner) {
+    const int holder = ctx->find_pet_with_soulmark(owner, kMark);
+    ctx->ws.shield_absorb_bonus_pct[owner] = holder >= 0 && holder != ctx->on_stage[owner]
+        ? 10 * zhang_layers(ctx, owner) : 0;
 }
 
 // ═══ 登场：挂全部 watcher + 兜底重写承伤乘区 ═══
@@ -72,6 +77,42 @@ EffectResult diwang_on_enter(BattleContext* ctx, const EffectArgs& args) {
     }
     storage[kSlotKey] = true;
 
+    // 每次受攻伤独立消耗，先于护盾吸收。因此本次破盾只会影响后续攻击。
+    ctx->register_default_damage_effect(
+        DamagePhase::REDUCE_PCT, owner, DamageEffectCategory::MITIGATE,
+        [](BattleContext* c, int side) {
+            auto& d = c->resolvedDamage;
+            if (d.defenderId != side || !d.isRed || d.isDirect || d.final <= 0
+                || !is_diwang_onstage(c, side)) return;
+            if (c->getPet(side).on_stage_storage.erase(kNextAttack)) d.reduce_extra(50);
+        }, BattleCallbackCopy::Audited);
+
+    for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
+        Effect wrapper(kMark * 100 + 90, 0, 1 - owner, -1,
+                       EffectArgs(std::vector<int>{owner, 1 - owner}), &after_attack);
+        auto ce = std::make_unique<ContinuousEffect>(wrapper, st, 1 - owner, -1, ctx->roundCount);
+        ce->source_id_ = kMark;
+        ce->scope_ = EffectScope::TEAM;
+        ctx->register_soulmark_effect(st, 1 - owner, std::move(ce));
+    }
+
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, 0, false,
+        [owner](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor == owner) refresh_allies(c, owner);
+        }, WatcherScope::TEAM);
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, 0, false,
+        [owner](BattleContext* c, const BattleEvent& ev) {
+            if (ev.target != owner || ev.actor != 1 - owner
+                || ev.damage_kind != static_cast<int>(DamageKind::NORMAL)
+                || !c->ws.ignore_shield[ev.actor] || !c->ws.shield_absorb_bonus_pct[owner]) return;
+            const auto& pet = c->getPet(owner);
+            // DES 469、S6-2：逐层累计倍率，最后一次取整。
+            const int restore = pet.shield_bank_.total() * 40 * zhang_layers(c, owner) / 100;
+            if (pet.hp > 0 && restore > 0) g_core->heal_amount(c, owner, restore);
+        }, WatcherScope::TEAM);
+
     // ① 破盾：对手 max/3 百分比伤害 + 下次受攻伤减 50%（pending 旗）。
     ctx->event_center_.register_watcher(
         EventType::EVENT_SHIELD_BROKEN, owner, ctx->roundCount, 0, /*once=*/false,
@@ -79,25 +120,29 @@ EffectResult diwang_on_enter(BattleContext* ctx, const EffectArgs& args) {
             if (!wctx || ev.target != owner || !is_diwang_onstage(wctx, owner)) {
                 return;
             }
+            if (ev.damage_kind == static_cast<int>(DamageKind::FIXED)
+                || ev.damage_kind == static_cast<int>(DamageKind::PERCENT_VALUE)) return;
+            // 混沌地王篇 S1-1：总盾归零才反伤并登记下次减伤。
+            // 多来源护盾可能只耗尽其中一笔，炸掉全部护盾仍可触发。
+            if (wctx->getPet(owner).shield_bank_.total() > 0) return;
             if (g_core && g_core->deal_pink_damage) {
                 const int max_hp = resolve_pet_max_hp(wctx->getPet(1 - owner));
                 g_core->deal_pink_damage(wctx, 1 - owner, max_hp / 3,
                                          DamageKind::PERCENT_VALUE, owner);
             }
-            wctx->ws.diwang_pending_reduce[owner] = true;
+            wctx->getPet(owner).on_stage_storage[kNextAttack] = true;
         },
         WatcherScope::TEAM);
 
     // ② 强化被消除/吸取（K4 事件）：+1 嶂 + 400 盾。在场守卫（用户口径）。
     ctx->event_center_.register_watcher(
-        EventType::EVENT_STAT_REMOVED, owner, ctx->roundCount, 0, /*once=*/false,
+        EventType::EVENT_STAT_BOOSTS_LOST, owner, ctx->roundCount, 0, /*once=*/false,
         [owner](BattleContext* wctx, const BattleEvent& ev) {
             if (!wctx || ev.target != owner || !is_diwang_onstage(wctx, owner)) {
                 return;
             }
-            add_zhang(wctx, owner, 1);
-            wctx->getPet(owner).shield_bank_.add(ShieldBank::kSoulShieldPriority, 400,
-                                                 /*source_id=*/kMark, /*duration=*/0);
+            diwang_add_zhang(wctx, owner);
+            replenish(wctx->getPet(owner), kRemovedShield);
         },
         WatcherScope::TEAM);
 
@@ -123,38 +168,52 @@ EffectResult diwang_on_enter(BattleContext* ctx, const EffectArgs& args) {
         },
         WatcherScope::TEAM);
 
-    // 蛊：对方每次恢复体力 → 消耗 1 层插入 40 真伤（每回合 4 次上限，K3 事件）。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_HEAL_RESTORED, owner, ctx->roundCount, 0, /*once=*/false,
-        [owner](BattleContext* wctx, const BattleEvent& ev) {
-            if (!wctx || ev.target != 1 - owner || !is_diwang_onstage(wctx, owner)) {
-                return;
-            }
+    // DES 470。先记当轮次数再回血，双方同时持蛊时也不会递归重复触发。
+    const int holder = ctx->on_stage[owner];
+    // 满血时执行回复也算一次（实测：1140/1140 用天造草昧仍扣 40）。
+    for (const EventType type : {EventType::EVENT_HEAL_RESTORED, EventType::EVENT_HEAL_AT_FULL}) ctx->event_center_.register_watcher(
+        type, owner, ctx->roundCount, 0, false,
+        [owner, holder](BattleContext* c, const BattleEvent& ev) {
             const int opp = 1 - owner;
-            int layers = diwang_pub_get(wctx->plugin_storage, kDiwangPubGu + opp);
-            int used = diwang_pub_get(wctx->plugin_storage, kDiwangPubGuCap + opp);
-            // 回合界：cap 计数带回合戳，换回合清零（存高 16 位 = 回合数）
-            auto it = wctx->plugin_storage.find(kDiwangPubGuCap + opp + 100);
-            const int stamp = it != wctx->plugin_storage.end()
-                                  ? any_int_or(it->second) : -1;
-            if (stamp != wctx->roundCount) {
-                used = 0;
-                diwang_pub_set(wctx->plugin_storage, kDiwangPubGuCap + opp, 0);
-                diwang_pub_set(wctx->plugin_storage, kDiwangPubGuCap + opp + 100,
-                               wctx->roundCount);
-            }
-            if (layers <= 0 || used >= kDiwangGuRoundCap) {
-                return;
-            }
-            // 消耗 1 层 → 插入真伤（"先回血，然后中途插入真伤扣血"——事件在回血落地后 drain）
-            --layers;
-            diwang_pub_set(wctx->plugin_storage, kDiwangPubGu + opp, layers);
-            diwang_pub_set(wctx->plugin_storage, kDiwangPubGuCap + opp, used + 1);
-            if (g_core && g_core->deal_true_damage) {
-                g_core->deal_true_damage(wctx, ev.target, kDiwangGuHealDmg, owner);
-            }
-        },
-        WatcherScope::TEAM);
+            if (ev.target != opp || ev.amount <= 0) return;
+            const int count = diwang_gu_count(c, opp);
+            if (count <= 0) return;
+            const int slot = c->on_stage[opp];
+            const int stamp = diwang_gu_key(kDiwangGuRound, opp, slot);
+            const int cap = diwang_gu_key(kDiwangPubGuCap, opp, slot);
+            auto& store = c->plugin_storage;
+            const int used = diwang_pub_get(store, stamp) == c->roundCount ? diwang_pub_get(store, cap) : 0;
+            if (used >= count) return;
+            diwang_pub_set(store, stamp, c->roundCount);
+            // 实测：每次回血只用一只，其余留待下一次。
+            diwang_pub_set(store, cap, used + 1);
+            auto& carrier = c->getPet(opp);
+            const bool present = c->on_stage[owner] == holder && is_diwang_onstage(c, owner)
+                              && c->getPet(owner).hp > 0;
+            // 场下的蛊不把击杀记给此时在场的队友。
+            if (present) absorb_hp::take(c, owner, opp, kDiwangGuHealDmg, DamageKind::TRUE_DMG);
+            else if (carrier.hp > 0) g_core->deal_true_damage(c, opp, kDiwangGuHealDmg, -1);
+        }, WatcherScope::TEAM);
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_DEATH, owner, ctx->roundCount, 0, false,
+        [owner, holder](BattleContext* c, const BattleEvent& ev) {
+            if (ev.target != owner || ev.slot != holder) return;
+            c->seerRobot[owner].elfPets[holder].soulmark_storage[kDeathPending] = true;
+        }, WatcherScope::TEAM);
+    return EffectResult::kOk;
+}
+
+// DES 326、470：被击败时再减只数。同一死亡判定内的恢复先响应蛊（语料 idx=190）。
+EffectResult diwang_defeated(BattleContext* ctx, const EffectArgs& args) {
+    const int owner = resolve_owner_from_args(ctx, args);
+    const int holder = resolve_subject_slot_from_args(args);
+    if (holder < 0 || !ctx->seerRobot[owner].elfPets[holder].soulmark_storage.erase(kDeathPending))
+        return EffectResult::kOk;
+    for (int slot = 0; slot < 6; ++slot) {
+        const int key = diwang_gu_key(kDiwangPubGu, 1 - owner, slot);
+        const int n = diwang_pub_get(ctx->plugin_storage, key);
+        if (n > 0) diwang_pub_set(ctx->plugin_storage, key, n - 1);
+    }
     return EffectResult::kOk;
 }
 
@@ -167,6 +226,7 @@ EffectResult diwang_round_start(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
+    refresh_allies(ctx, owner);
     ElfPet& me = ctx->getPet(owner);
     if (me.soulMark.id != kMark) {
         return EffectResult::kOk;
@@ -179,17 +239,9 @@ EffectResult diwang_round_start(BattleContext* ctx, const EffectArgs& args) {
         }
     }
     if (boosted) {
-        me.shield_bank_.add(ShieldBank::kSoulShieldPriority, kDiwangShieldUnit,
-                            /*source_id=*/kMark, /*duration=*/0);
+        replenish(me, kBoostShield);
     }
     ctx->ws.diwang_phase_drain_arm[owner] = !boosted;
-    // 嶂的承伤乘区兜底重写（ws 已被 reset）
-    ctx->ws.shield_absorb_bonus_pct[owner] = 10 * zhang_layers(ctx, owner);
-    // 破盾补偿的"下次受攻伤减 50%"：pending 旗 → 本回合加算减伤槽写 50（近似"下次"，
-    // 精确的一次性语义见交接文档待办），在阶段末消费后清旗。
-    if (ctx->ws.diwang_pending_reduce[owner]) {
-        ctx->ws.damage_reduce_add[owner][0] += 50;
-    }
     return EffectResult::kOk;
 }
 
@@ -206,32 +258,17 @@ EffectResult diwang_phase_end(BattleContext* ctx, const EffectArgs& args) {
     if (me.soulMark.id != kMark) {
         return EffectResult::kOk;
     }
-    if (ctx->ws.diwang_phase_drain_arm[owner] && g_core && g_core->drain_hp) {
-        // 吸取对手最大体力 1/3 并获得等量护盾（"最高叠加至400点"按本盾笔钳制）。
-        // 等量基准 = 对手实际被吸掉的体力（ heal 侧有自身体力上限封顶，不能用作盾基数）。
-        ElfPet& opp_pet = ctx->getPet(1 - owner);
-        const int opp_before = opp_pet.hp;
-        g_core->drain_hp(ctx, owner, 1 - owner, /*fraction_denom=*/3);
-        const int drained = opp_before - opp_pet.hp;
-        if (drained > 0) {
-            const int cur = me.shield_bank_.quantity_of(kMark);
-            const int add = (cur + drained > kDiwangShieldUnit) ? kDiwangShieldUnit - cur
-                                                                : drained;
-            if (add > 0) {
-                me.shield_bank_.add(ShieldBank::kSoulShieldPriority, add,
-                                    /*source_id=*/kMark, /*duration=*/0);
-            }
-        }
+    if (ctx->ws.diwang_phase_drain_arm[owner] && g_core && g_core->deal_pink_damage && g_core->heal_amount) {
+        // 实测：1196 最大体力、35% 百抗，扣 259，盾仍给 398。
+        const int amount = resolve_pet_max_hp(ctx->getPet(1 - owner)) / 3;
+        absorb_hp::take(ctx, owner, 1 - owner, amount, DamageKind::PERCENT_VALUE);
+        if (amount > 0) replenish(me, kMark, amount);
     }
     ctx->ws.diwang_phase_drain_arm[owner] = false;
-    if (ctx->ws.diwang_pending_reduce[owner]) {
-        ctx->ws.damage_reduce_add[owner][0] -= 50;
-        ctx->ws.diwang_pending_reduce[owner] = false;
-    }
     // ⑤ 盾值 = 400 的正整数倍 → 种 1 只蛊
     const int total = me.shield_bank_.total();
     if (total > 0 && total % kDiwangShieldUnit == 0) {
-        plant_gu(ctx, owner);
+        diwang_plant_gu(ctx, 1 - owner, 1);
     }
     return EffectResult::kOk;
 }
@@ -239,6 +276,9 @@ EffectResult diwang_phase_end(BattleContext* ctx, const EffectArgs& args) {
 }  // namespace
 
 SOUL_PROGRAM(2411, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &diwang_on_enter,
-                     /*once=*/false, /*early=*/false),
-                    SoulMarkNodeRef(State::BATTLE_ROUND_START, &diwang_round_start),
-                    SoulMarkNodeRef(State::BATTLE_ROUND_END, &diwang_phase_end)});
+                     /*once=*/false, /*early=*/true),
+                    SoulMarkNodeRef(State::BATTLE_ROUND_START, &diwang_round_start,
+                     false, false, SoulScope::ROSTER),
+                    SoulMarkNodeRef(State::BATTLE_ROUND_END, &diwang_phase_end),
+                    SoulMarkNodeRef(State::BATTLE_DEFEAT_STATUS, &diwang_defeated,
+                     false, false, SoulScope::ROSTER)});

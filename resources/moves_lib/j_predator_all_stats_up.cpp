@@ -1,11 +1,12 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J250 · 天敌全属性强化族 —— 1 宏/8 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
 //   2057（args_num=1）"全属性+{0}，自身为对手天敌时强化效果翻倍"
 //
 // 实现口径：
-//   - 天敌判定 = `is_predator(ctx, owner)`（common.h；官方实测口径：**对手的固有属性
-//     克制自身固有属性**，双属性按克制表相乘；不看技能属性）。
+//   - 自身是对手天敌 = `is_predator(ctx, opp)`（common.h；官方实测口径：**自身的固有属性
+//     克制对手固有属性**，双属性按克制表相乘；不看技能属性）。
 //   - 落点 = `all_stats_up(自身, n)`，n = {0}×2（天敌）或 {0}（否则）——六项含命中，
 //     走 stat_change 真原语（自身增益不吃免弱，本体/视图同步，±6 钳制）。
 //   - `{0}` 在位即消费：<=0 = 不强化（不回退默认值）。
@@ -44,7 +45,7 @@ EffectResult effect_2057_predator_all_stats_up(BattleContext* ctx, const EffectA
     if (amount <= 0) {
         return EffectResult::kOk;
     }
-    const int delta = is_predator(ctx, owner) ? amount * 2 : amount;
+    const int delta = is_predator(ctx, opp) ? amount * 2 : amount;
     all_stats_up(ctx, owner, delta);
     return EffectResult::kOk;
 }

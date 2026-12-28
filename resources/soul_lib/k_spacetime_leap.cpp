@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K7 · 时空跃迁/叠层减伤复杂族 —— 1639/1903（时空界神 4050 双宏同模板）+ 1673（迦曼吉 4080）
 //                                                                          （2026-10-04，worktree ../agents/k7）
 //
@@ -22,8 +23,7 @@
 //     dispel_active_anomalies；闪避窗 = NextRounds(3) ROUND_START soulmark tick 写
 //     ws.dodge_rate=1.0（下3回合起——NextRounds 不含当回合）。
 //   - 1639/1903 clause B = ROUND_START soulmark 节点：体力×2 vs max 分支 →
-//     ws.must_crit（chaos_mozun 通道）+ 随机1技 PP=0（pet.skills[idx].pp 直改，
-//     bailuo/crawford 先例）｜ ws.preemptive_level+1 + drain_hp(1/3)（args[6]=3）。
+//     ws.must_crit（chaos_mozun 通道）+ 随机1技 PP=0（清空原语，响应 PP 保留）｜ ws.preemptive_level+1 + drain_hp(1/3)（args[6]=3）。
 //   - 1673 叠层 = ROUND_START soulmark 节点：层数++（cap5，plugin_storage 持久）→
 //     ws.damage_add_pct[opp] -= 10×层（AMP 通道=对手输出降）+
 //     ws.hit_rate_mod_attack[opp] = 1-0.1×层（S1-P0 乘区，线性叠层记档）；
@@ -83,15 +83,6 @@ int db_at(const HostRow& row, int idx, int fallback) {
     return fallback;
 }
 
-bool watcher_wired(BattleContext* ctx, int macro, int owner) {
-    const int key = 9901673900 + macro * 10 + owner;
-    if (ctx->plugin_storage.count(key)) {
-        return true;
-    }
-    ctx->plugin_storage.emplace(key, 1);
-    return false;
-}
-
 // 魂印侧 acting 判据（vanish_kongyuan 同款 currentState 区间）。
 bool k7_acting_side_is_first(const BattleContext* ctx) {
     if (!ctx) {
@@ -118,8 +109,6 @@ constexpr int kLeapDrainDenomArg  = 6;  // args[6]=3 吸取 1/3
 // ── 1639/1903 共用：跃迁免伤（BLOCK 阶段回调）───────────────────────────────
 void leap_block_cb(BattleContext* c, int owner, int macro, int max_uses,
                    int dodge_pct, int dodge_rounds) {
-    fprintf(stderr, "[dbg-leap] block cb owner=%d macro=%d guard=%d hp=%d\n", owner, macro,
-            c->ws.guard_detect_damage[owner], c->getPet(owner).hp);
     DamageSnapshot& d = c->resolvedDamage;
     if (d.defenderId != owner || !d.isRed) {
         return;   // 只认打向自身的攻击伤害
@@ -158,7 +147,6 @@ void leap_block_cb(BattleContext* c, int owner, int macro, int max_uses,
 // 1639/1903 的 arm（ENTER_EXIT_STAGE）：只挂 BLOCK 免伤回调（once 语义由 caller 保证）。
 template <int MACRO, int MAX_USES>
 EffectResult leap_arm_impl(BattleContext* ctx, const EffectArgs& args) {
-    fprintf(stderr, "[dbg-leap] arm-enter macro=%d\n", MACRO);
     if (!ctx) {
         return EffectResult::kOk;
     }
@@ -176,8 +164,6 @@ EffectResult leap_arm_impl(BattleContext* ctx, const EffectArgs& args) {
     if (dodge_pct <= 0 || dodge_rounds <= 0) {
         return EffectResult::kOk;
     }
-    fprintf(stderr, "[dbg-leap] arm owner=%d onstage=%d\n", owner,
-            onstage_has_soul_mark(ctx, owner, MACRO) ? 1 : 0);
     ctx->register_damage_effect(
         DamagePhase::BLOCK, owner, DamageEffectCategory::BLOCK,
         [owner, macro = MACRO, max_uses = MAX_USES, dodge_pct, dodge_rounds](
@@ -204,13 +190,6 @@ EffectResult leap_round_open(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     // 闪避窗显式结算：窗内写满闪避，窗外显式清（残留自净——reset 语义以实测为准）
-    if (MACRO == 1639) {
-        fprintf(stderr, "[dbg-open] rc=%d hp=%d win=[%d,%d) dodge_now=%.1f\n", ctx->roundCount,
-                ctx->getPet(owner).hp,
-                any_int_or(ctx->plugin_storage[kLeapWinBase + MACRO]),
-                any_int_or(ctx->plugin_storage[kLeapWinBase + 100 + MACRO]),
-                ctx->ws.dodge_rate[owner]);
-    }
     {
         const int win_start = any_int_or(ctx->plugin_storage[kLeapWinBase + MACRO]);
         const int win_end =
@@ -246,7 +225,7 @@ EffectResult leap_round_open(BattleContext* ctx, const EffectArgs& args) {
         }
         if (!pp_slots.empty()) {
             const int slot = choose_soul_slot(*ctx, MACRO, 0, owner, opp, pp_slots);
-            foe.skills[static_cast<std::size_t>(slot)].pp = 0;
+            (void)g_core->pp_zero_slot(ctx, opp, slot, owner);
         }
         return EffectResult::kOk;
     }
@@ -333,7 +312,7 @@ EffectResult soulmark_1673_round_end(BattleContext* ctx, const EffectArgs& args)
     return EffectResult::kOk;
 }
 
-// 旗 watcher（arm 时挂一次）：对手攻击技 miss/hit → 旗。
+// 旗 watcher（每次登场一份）：对手攻击技 miss/hit → 旗。
 void j152_style_flag_watchers(BattleContext* ctx, int owner) {
     ctx->event_center_.register_watcher(
         EventType::EVENT_SKILL_INVALID, owner, ctx->roundCount, /*duration_rounds=*/0,
@@ -351,7 +330,7 @@ void j152_style_flag_watchers(BattleContext* ctx, int owner) {
             c->plugin_storage[k1673MissBase + owner] = 1;
             c->plugin_storage.erase(k1673HitBase + owner);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], 1673);
     ctx->event_center_.register_watcher(
         EventType::EVENT_HIT, owner, ctx->roundCount, /*duration_rounds=*/0,
         /*once=*/false,
@@ -368,7 +347,7 @@ void j152_style_flag_watchers(BattleContext* ctx, int owner) {
             c->plugin_storage[k1673HitBase + owner] = 1;
             c->plugin_storage.erase(k1673MissBase + owner);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], 1673);
 }
 
 EffectResult soulmark_1673_arm(BattleContext* ctx, const EffectArgs& args) {
@@ -379,9 +358,9 @@ EffectResult soulmark_1673_arm(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    if (watcher_wired(ctx, 1673, owner)) {
-        return EffectResult::kOk;
-    }
+    // “当回合”不继承上一次在场的命中记录。
+    ctx->plugin_storage.erase(k1673MissBase + owner);
+    ctx->plugin_storage.erase(k1673HitBase + owner);
     j152_style_flag_watchers(ctx, owner);
     return EffectResult::kOk;
 }
@@ -466,7 +445,7 @@ SOUL_PROGRAM(1903, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark
                     SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_1903_round_open,
                      /*once=*/false, /*early=*/false, SoulScope::STAGE, /*boss_invalid=*/true)});
 SOUL_PROGRAM(1673, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_1673_arm,
-                     /*once=*/false, /*early=*/true),
+                     /*once=*/false, /*early=*/false),
                     SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_1673_round_start,
                      /*once=*/false, /*early=*/false),
                     SoulMarkNodeRef(State::BATTLE_ROUND_END, &soulmark_1673_round_end,

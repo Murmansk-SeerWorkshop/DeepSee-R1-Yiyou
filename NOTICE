@@ -1,0 +1,46 @@
+DeepSee R-Sim
+https://github.com/twangrbag/DeepSee-R/tree/main/sim
+
+Derived from simulation-battle-system by zhr and contributors.
+https://github.com/deepdiver-997/simulation-battle-system
+Copyright (c) zhr and the upstream contributors. Apache License, Version 2.0.
+Upstream revision 78049265b49cda9c0df2e118c035fb1fbd2f0e2b.
+
+Copyright (c) 2026 twangrbag for changes to the simulator.
+Changes cover the engine, effect plugins, command-line self-play, scenarios,
+local data preparation, build configuration, CI and documentation. This
+distribution includes a rewritten README. The upstream license is retained.
+
+Third-party components
+* JSON for Modern C++ v3.11.3, Copyright 2013-2023 Niels Lohmann,
+  MIT License, included in third_party/nlohmann/json.hpp.
+* SQLite, public domain, linked from the host system.
+* SeerAPI Solaris and seerapi-models are installed separately for data
+  conversion. The upstream scripts/solaris_overrides adapter is retained.
+* seer-fight-lab (AGPL-3.0) was consulted for rule observations.
+  No JavaScript from that project is bundled or required at runtime.
+* The unchanged upstream web application lists its dependencies in
+  web/frontend/package.json.
+
+Game assets and the resulting local game database are not distributed.
+
+MIT license for JSON for Modern C++
+Copyright (c) 2013-2023 Niels Lohmann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

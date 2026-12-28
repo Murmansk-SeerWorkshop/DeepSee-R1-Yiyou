@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K456 · 每回合掷点封攻+回退两族 —— 1369×6 + 1196×6（2026-11-11，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k456，分支 feat/k456，基点 main-local
 // a9e761a4 含 K454；场景 test/scenario/scenario_8430_k456.cpp，号段 8430-8439）
@@ -189,7 +190,7 @@ void k456_1369_round(BattleContext* ctx, int self, int opp, int chance, int pct)
             if (d.defenderId != self || !d.isRed || d.final <= 0) {
                 return;   // 只减自己受到的红伤（攻击伤害），粉伤/他人/零伤不碰
             }
-            d.final = d.final * (100 - pct) / 100;
+            d.reduce_general(pct);
         });
     set_storage_int_local(ctx, audit_key_of(k1369AuditBase, self, 1), 1);
     set_storage_int_local(ctx, audit_key_of(k1369AuditBase, self, 3), pct);

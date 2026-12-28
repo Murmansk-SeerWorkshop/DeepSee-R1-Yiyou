@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <db/official_data_repository.h>
 
 #include <db/type_audit.h>
@@ -8,6 +9,7 @@
 #include <cctype>
 #include <filesystem>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 #include <iostream>
 
@@ -38,6 +40,31 @@ public:
 private:
     sqlite3_stmt* stmt_ = nullptr;
 };
+
+// Preserve the original per-ID decoders (including nullable medicine fields
+// and the order of equipment modifiers). Publish only a complete table.
+template<class Map, class Load>
+void preload(sqlite3* db, const char* keys, std::optional<Map>& cache, Load load) {
+    Statement ids(db, keys);
+    if (!ids) return;
+    Map records;
+    int rc;
+    while ((rc = sqlite3_step(ids.get())) == SQLITE_ROW) {
+        int id = sqlite3_column_int(ids.get(), 0);
+        if (id <= 0) continue;
+        auto record = load(id);
+        if (!record) return;
+        records.emplace(id, std::move(*record));
+    }
+    if (rc == SQLITE_DONE) cache.emplace(std::move(records));
+}
+
+template<class T>
+std::optional<T> lookup(const std::unordered_map<int, T>& records, int id) {
+    auto it = records.find(id);
+    if (it == records.end()) return std::nullopt;
+    return it->second;
+}
 
 std::string trim(std::string value) {
     const auto not_space = [](unsigned char ch) { return !std::isspace(ch); };
@@ -193,7 +220,6 @@ OfficialDataRepository::~OfficialDataRepository() {
 }
 
 bool OfficialDataRepository::open_read_only(const std::string& db_path) {
-    std::cout << "db status: " << (db_ == nullptr) << std::endl;
     close();
     last_error_.clear();
 
@@ -217,6 +243,18 @@ bool OfficialDataRepository::open_read_only(const std::string& db_path) {
 
     db_ = connection;
     db_path_ = db_path;
+    preload(db_, "SELECT item_id FROM equip", equipment_,
+            [this](int id) { return load_equip(id); });
+    preload(db_, "SELECT id FROM suit", suits_,
+            [this](int id) { return load_suit(id); });
+    preload(db_, "SELECT DISTINCT item_id FROM custom_equip_stats", equipment_stats_,
+            [this](int id) -> std::optional<std::vector<EquipStatRecord>> {
+                auto rows = load_equip_stats(id);
+                if (rows.empty()) return std::nullopt;
+                return rows;
+            });
+    preload(db_, "SELECT item_id FROM battle_items", medicines_,
+            [this](int id) { return load_battle_item(id); });
     return true;
 }
 
@@ -226,6 +264,10 @@ void OfficialDataRepository::close() {
         db_ = nullptr;
     }
     db_path_.clear();
+    equipment_.reset();
+    suits_.reset();
+    equipment_stats_.reset();
+    medicines_.reset();
     type_components_cache_loaded_ = false;
     type_components_cache_.clear();
     // 连击规则缓存随连接生命周期清空（J326）——换库重开（如负测切临时库）后
@@ -796,6 +838,7 @@ std::optional<CommonTraitRecord> OfficialDataRepository::load_common_trait(int i
 }
 
 std::optional<EquipRecord> OfficialDataRepository::load_equip(int item_id) const {
+    if (equipment_) return lookup(*equipment_, item_id);
     if (!db_) {
         last_error_ = "database is not open";
         return std::nullopt;
@@ -828,6 +871,7 @@ std::optional<EquipRecord> OfficialDataRepository::load_equip(int item_id) const
 }
 
 std::optional<SuitRecord> OfficialDataRepository::load_suit(int suit_id) const {
+    if (suits_) return lookup(*suits_, suit_id);
     if (!db_) {
         last_error_ = "database is not open";
         return std::nullopt;
@@ -858,6 +902,11 @@ std::optional<SuitRecord> OfficialDataRepository::load_suit(int suit_id) const {
 }
 
 std::vector<EquipStatRecord> OfficialDataRepository::load_equip_stats(int item_id) const {
+    if (equipment_stats_) {
+        auto it = equipment_stats_->find(item_id);
+        if (it == equipment_stats_->end()) return {};
+        return it->second;
+    }
     std::vector<EquipStatRecord> rows;
     if (!db_ || item_id <= 0) {
         return rows;
@@ -885,6 +934,31 @@ std::vector<EquipStatRecord> OfficialDataRepository::load_equip_stats(int item_i
         rows.push_back(std::move(row));
     }
     return rows;
+}
+
+std::optional<std::array<int, 6>> OfficialDataRepository::load_awakened_race(
+    int monster_id, int icon_id) const {
+    if (!db_) {
+        return std::nullopt;
+    }
+    Statement stmt(
+        db_,
+        "SELECT atk, sp_atk, def, sp_def, spd, hp FROM custom_awakened_race "
+        "WHERE monster_id = ?1 AND icon_id = ?2"
+    );
+    if (!stmt || !bind_int(stmt.get(), 1, monster_id) || !bind_int(stmt.get(), 2, icon_id)) {
+        // 缺表若当成「没有觉醒」会悄悄用回觉醒前的数，必须报出来。
+        throw std::runtime_error(std::string("custom_awakened_race: ") + sqlite3_errmsg(db_)
+                                 + "（先执行 scripts/setup_data.py）");
+    }
+    if (sqlite3_step(stmt.get()) != SQLITE_ROW) {
+        return std::nullopt;
+    }
+    std::array<int, 6> race{};
+    for (int i = 0; i < 6; ++i) {
+        race[static_cast<std::size_t>(i)] = sqlite3_column_int(stmt.get(), i);
+    }
+    return race;
 }
 
 std::optional<NatureRecord> OfficialDataRepository::load_nature(int nature_id) const {
@@ -1028,6 +1102,7 @@ std::optional<MintmarkRecord> OfficialDataRepository::load_mintmark(int item_id)
 }
 
 std::optional<BattleItemRecord> OfficialDataRepository::load_battle_item(int item_id) const {
+    if (medicines_) return lookup(*medicines_, item_id);
     if (!db_ || item_id <= 0) {
         return std::nullopt;
     }

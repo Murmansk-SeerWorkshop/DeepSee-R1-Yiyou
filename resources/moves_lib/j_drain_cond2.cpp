@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J54 · 吸取条件族二 —— 628×19 / 963×18 / 977×17（2026-10-02，worktree ../agents/j54）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对），三条全是"条件/门槛 → 吸取/回血"：
@@ -12,13 +13,11 @@
 //   - 实例：弑灭屠神决 17044 [628]|[40]、折翼之爪 35261 [628]|[100]。
 // 963（arg_count=1）"若自身处于能力提升状态则吸取对手最大体力的1/{0}"：
 //   - 条件 = 1257 取反族：自身任一**正槽**（ability_levels[side][i] > 0）；
-//   - 吸取 = g_core->drain_hp（打 1/{0} 对手最大体力、按实际落地回吸），
+//   - 吸取 = g_core->drain_hp（打 1/{0} 对手最大体力、按应吸的量回吸），
 //     J16 1257 直系（同走默认 SKILL_EFFECT 时点——suffix 吸取不读伤害台账）。
 //   - 实例：地龙啸天破 30287 [963]|[3]、圣枪疾刺 30441 [963]|[4]。
 // 977（arg_count=2）"吸取对手最大体力的1/{0}，自身体力低于1/{1}时吸取效果翻倍"：
-//   - 无条件先吸 1/{0}；低体判据 = 吸取**前** hp < max/{1}（J16 1290 恢复前判口径
-//     ——吸取后判会被吸取回血本身翻案）；翻倍 = 同量再来一次（再 drain 1/{0}，
-//     J12 964"翻倍"同口径：加一次同量，不取 1/{0/2} 的慷慨读法）。
+//   - 吸取前比较体力，低体时按两倍比例一次结算。
 //   - 实例：邪魔破世眼 19728 [976,977]|[1,4,2]（976 消回合类空场=良性）。
 //
 // 动工前置三查（2026-10-02）：①内核硬编码——628/963/977 零命中（无 effect_register_state
@@ -32,6 +31,7 @@
 // 场景回归：test/scenario/scenario_1400_drain_cond2.cpp（1400 号段，一文件三宏）。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -115,14 +115,10 @@ EffectResult effect_977_lowhp_double_drain(BattleContext* ctx, const EffectArgs&
     if (!g_core || !g_core->drain_hp) {
         return EffectResult::kOk;
     }
-    // 低体判据用吸取前的 hp（吸取后判会被回血本身翻案，1290 同口径）。
-    const bool low_hp = ctx->getPet(self).hp < max_hp_of(ctx, self) / thresh_denom;
-    (void)g_core->drain_hp(ctx, self, target, denom);
-    if (low_hp) {
-        // 翻倍 = 同量再来一次（964 口径）；首吸击杀目标时由 drain 的
-        // TARGET_DEFEATED 挡下（第二吸自然落空）。
-        (void)g_core->drain_hp(ctx, self, target, denom);
-    }
+    // 萨特 M3-3，registry 977：先翻倍后取整，只发一次百分比吸取。
+    const bool low_hp = 1LL * ctx->getPet(self).hp * thresh_denom < max_hp_of(ctx, self);
+    const int amount = int((low_hp ? 2LL : 1LL) * max_hp_of(ctx,target) / denom);
+    absorb_hp::take(ctx, self, target, amount, DamageKind::PERCENT_VALUE);
     return EffectResult::kOk;
 }
 

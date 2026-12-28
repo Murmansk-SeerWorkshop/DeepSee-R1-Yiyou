@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // H 组 H10 · misc 散族 —— 491×29 / 446×20 / 516×21 / 472×21 / 154×21 / 555×21
 //（2026-09-30，worktree ../agents/h10；场景 scenario_870_misc_family.cpp，段 870-879
@@ -87,7 +88,7 @@ EffectResult effect_491_damage_down_window(BattleContext* ctx, const EffectArgs&
             if (d.defenderId != self || !d.isRed || d.final <= 0) {
                 return;   // 只削"对手造成的攻击伤害"（红伤）
             }
-            d.final = std::max(0, d.final * (100 - pct) / 100);
+            d.reduce_general(pct);
         });
     return EffectResult::kOk;
 }
@@ -209,7 +210,8 @@ EffectResult effect_516_low_hp_double_boost(BattleContext* ctx, const EffectArgs
                      "需要 stat_change 原语");
     // "体力值低于1/{6}"=当前 hp < max/{denom}（严格），低体 → 本效果强化翻倍（1344 口径
     // 自限：只翻本效果）。boost 基准 = 旗标值（全库切片 0/1）。
-    const bool low_hp = ctx->getPet(owner).hp < max_hp_of(ctx, owner) / denom;
+    // 睡神 M5-1：奇数上限时也要严格比较，不能先截断分界值。
+    const bool low_hp = 1LL * ctx->getPet(owner).hp * denom < max_hp_of(ctx, owner);
     for (int i = 0; i < 6; ++i) {
         const int flag = args.int_args[2 + i];
         if (flag > 0) {

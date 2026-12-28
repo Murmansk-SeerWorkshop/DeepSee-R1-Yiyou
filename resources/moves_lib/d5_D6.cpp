@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D6 · 帝皇之钺 3404 第五技「黎明破云钺 30937」缺失效果 1158、1178
 //（夜跑 night-2，2026-09-28）
 //
@@ -15,7 +16,7 @@
 //   - 落点 SKILL_EFFECT 直发固定伤害（402 同款 deal_pink_damage/FIXED，粉伤不进攻击管线）。
 // 1178 "自身不处于能力提升状态则造成的伤害翻倍"：
 //   - 条件 = 1158 计数的精确补集（kinds==0，负等级不算提升）；
-//   - "伤害翻倍" = 通用增伤 +100%（ws.damage_add_pct，AMP 阶段加法通道，1959 同款）；
+//   - "伤害翻倍" = 非通用增伤，独立 ×2（术语一览·九）；
 //     AMP 在 raw_attack_damage 台账之后 → 台账记的是翻倍前的裸伤（场景按 2× 断言）。
 //
 // 场景回归：test/scenario/scenario_220_dihuang_3404_1158_1178.cpp。
@@ -72,7 +73,7 @@ EffectResult effect_1178_no_boost_double(BattleContext* ctx, const EffectArgs& a
     if (count_boost_kinds_3404(ctx, owner) > 0) {
         return EffectResult::kOk;   // 处于任一能力提升：不翻倍
     }
-    ctx->ws.damage_add_pct[owner] += 100.0f;   // 翻倍 = 通用增伤 +100%（AMP 加法通道）
+    amp_extra(ctx, owner, 100);
     return EffectResult::kOk;
 }
 

@@ -1,3 +1,8 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+#include <primitives/heal_scaling.h>
+#include <effects/next_anomaly_conversion.h>
+#include <effects/add11_anomaly.h>
+#include <primitives/add02_skill_heal.h>
 /**
  * battle_primitives.cpp — 原语实现
  *
@@ -11,6 +16,7 @@
 
 #include <cstdint>
 #include <primitives/battle_primitives.h>
+#include <primitives/absorb_hp.h>
 
 #include <abnormal-system/abnormal-types.h>
 #include <effects/continuousEffect.h>
@@ -112,7 +118,12 @@ void write_ability_level(BattleContext* ctx, int target, int stat, int new_level
         return;
     }
     ctx->ability_levels[target][stat] = new_level;
-    ctx->ws.view_levels[target][stat] = new_level;
+    int& view = ctx->ws.view_levels[target][stat];
+    if (ctx->ws.hit_levels_set) {   // 命中后、初伤公式前：留住改动前的等级
+        if (view != ctx->ws.hit_levels_after[target][stat]) ctx->ws.hit_levels[target][stat] = view;
+        ctx->ws.hit_levels_after[target][stat] = new_level;
+    }
+    view = new_level;
     BattleEvent ev{EventType::EVENT_STAT_CHANGED, /*actor=*/-1, target, 0};
     ev.state = static_cast<int>(ctx->currentState);
     ev.stat_index = stat;
@@ -134,7 +145,7 @@ void write_ability_level(BattleContext* ctx, int target, int stat, int new_level
 //   [Step 5] 控场替换 — 已有控场则清除旧控场，施加新控场
 //   [Step 6] 特殊阻止检查（预留：抗性/装备/场地/保护机制）
 //   [Step 7] 执行施加 — 写入 abnormal_status_end_round，成功路径 emit 事件
-// （实际实现里 [3] 免疫 → 弹控反弹 → [4] 抗性 → [5] 魂免 → [6] 转化 → 落地。）
+// （实际实现里 [3] 免疫 → 弹控反弹 → [4] 魂免 → [5] 抗性 → [6] 转化 → 落地。）
 //
 // Ancient 通道（apply_anomaly_ancient，主动毒）：只查 ImmunityTier::Ancient 免疫
 //（次免/魂免两段 + Mark 0），跳过 抗性/转化、不触发弹控，其余同。
@@ -145,11 +156,19 @@ void write_ability_level(BattleContext* ctx, int target, int stat, int new_level
 //   3. 日志/调试在此集中输出
 // ----------------------------------------------------------------
 // 转化异常（单跳）：入→出。免疫异常(21)也可被转化——"让对手抗性抵抗挂上免疫异常图标，
-// 再转化掉"的绕过魂免+抗性 exploit 路径。
+// 再转化掉"的绕过抗性 exploit 路径。
 static int resolve_anomaly_conversion(BattleContext* ctx, int target, int incoming) {
     const auto& conv = ctx->anomaly_conversion[target];
     const auto it = conv.find(incoming);
     return it != conv.end() ? it->second : incoming;
+}
+
+// 没写回合数的异常随机持续 2~3 回合，各占一半；只在真正落地时抽。
+static int roll_anomaly_duration(BattleContext* ctx, int anomaly_id, int actor, int target) {
+    if (ctx->anomaly_duration_cap[target] == 2) return 2;   // 上限 2 时只有一种结果，不抽
+    return ctx->choose_legacy_range(2, 3,
+        engine_chance(EngineChanceRule::AnomalyDuration, anomaly_id, actor, target),
+        ChanceSingleton::ConsumeDraw);
 }
 
 // 内部实现。reflect_depth = 反弹深度（0=原生施加；1=反弹回来：不再反弹、不过抗性）。
@@ -176,16 +195,6 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
     }
     if (!is_valid_abnormal_status_id(anomaly_id)) {
         return ApplyAnomalyResult::INVALID_PARAM;
-    }
-    if (duration_rounds <= 0) {
-        duration_rounds = random_anomaly_duration();
-    }
-    // [1.1] 异常持续时间上限（套装线 2026-09-19 圣芒佑界 476："自身进入的异常状态
-    // 最高为2回合"）。per-side 上限，0 = 无上限；在随机时长落定之后、进入任何
-    // 判定分支之前钳制——[4] 抗性标记（固定 2 回合）、[7] 覆盖、[8] 落地统一生效。
-    // 上限由效果层设置（shengmang_476.cpp 激活时装一次），clearAllEffects 复位。
-    if (ctx->anomaly_duration_cap[target] > 0) {
-        duration_rounds = std::min(duration_rounds, ctx->anomaly_duration_cap[target]);
     }
 
     ElfPet& pet = ctx->getPet(target);
@@ -222,9 +231,18 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
     //    若实测表明**所有附属类**都不算，把这里扩成
     //    `abnormal_status_kind(anomaly_id) == AbnormalStatusKind::Special` 的排除即可（一行）。
     //    当前证据只点名了砥砺，故只排除它。
-    if (channel == AnomalyChannel::Modern && actor >= 0 && actor <= 1 && actor != target
+    if (channel == AnomalyChannel::Modern && reflect_depth == 0 && actor >= 0 && actor <= 1 && actor != target
         && anomaly_id != static_cast<int>(AbnormalStatusId::Resolution)) {
         ctx->ws.anomaly_applied_by_opponent[target] = true;
+    }
+
+    // effect_des 564。只改混沌魔眼方实际发起的诅咒。被免疫也算执行，
+    // 反弹不是另一次执行。资格由 2559 在每次换入、受到技能伤害后重置。
+    if (anomaly_id == static_cast<int>(AbnormalStatusId::Curse)
+        && actor == 1 - target && reflect_depth == 0 && channel == AnomalyChannel::Modern
+        && ctx->plugin_storage.count(2559000 + actor)) {
+        auto& memory = ctx->getPet(actor).soulmark_storage;
+        chance_pct = memory.emplace(255901, true).second ? 100 : 0;
     }
 
     // [2.2] **概率裁定与掷骰**（2026-09-22，概率闸门管道；亮节 = 无极圣武 2436 / 帝皇侠）。
@@ -249,8 +267,9 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
         // 处理发生在裁定阶段，与是否掷中无关。amount = 改写后实际概率，chance_source =
         // 申报来源（永沐按 source_mask 去 Trait 过滤，同亮节票形）。未申报（chance_pct
         // < 0）不发：闸门一概不介入是本管道的结构性契约。
-        if (final_pct <= 50) {
-            BattleEvent low{EventType::EVENT_ANOMALY_ATTACH_LOW_CHANCE, actor, target,
+        if (final_pct < 100) {
+            BattleEvent low{final_pct <= 50 ? EventType::EVENT_ANOMALY_ATTACH_LOW_CHANCE
+                            : EventType::EVENT_ANOMALY_ATTACH_MID_CHANCE, actor, target,
                             final_pct, static_cast<int>(ctx->currentState)};
             low.chance_source = static_cast<int>(source);
             ctx->event_center_.emit(low);
@@ -279,7 +298,7 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
     //   - 排在转化([6]) 之前：先按**原始入参**判类别。若把转化后的形态拿来判，
     //     "凝滞 + 目标预置转化表"会变成绕过凝滞的后门，与"免疫"的口径相反。
     if (check_defense && channel == AnomalyChannel::Modern
-        && ctx->has_active_abnormal_status(target, static_cast<int>(AbnormalStatusId::Stasis))
+        && add11::anomaly_effect(ctx, target, static_cast<int>(AbnormalStatusId::Stasis))
         && is_control_abnormal_status(static_cast<AbnormalStatusId>(anomaly_id))) {
         return ApplyAnomalyResult::TARGET_IMMUNE;
     }
@@ -334,18 +353,34 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
         }
     }
 
-    // [4] 异常抗性 roll（弹回的异常不过抗性——depth>0 跳过；官方必修3/选修7）。
+    // [4] 魂免先于抗性：挡下就不掷抗性、不挂「抵抗异常」；只看命中时点和异常范围，不触发前段的扣次或弹控。
+    // 依据 seer-fight-lab simulator/traits/index.mjs:902（BLOCKS_STATUS 在 applyStatus 掷抗性之前问）。
+    // Mark 0 是古代层魂免兜底，古早施加可被它挡；附加穿透和 [3] 一样跳过本段。
+    if (check_defense && !attach_pierced
+        && (ctx->resolve_immunity(target, ImmunityType::ANOMALY, ctx->currentState, anomaly_id,
+                                  /*soul_filter=*/1, tier_filter)
+            || has_mark(pet.marks, 0))) {
+        emit_immuned();
+        return ApplyAnomalyResult::TARGET_IMMUNE;
+    }
+
+    // [5] 异常抗性 roll（弹回的异常不过抗性——depth>0 跳过；官方必修3/选修7）。
     // ⚠️ 古早施加（主动毒）也**无视异常抗性**（语料主动毒口径）→ Ancient 通道跳过。
-    // 抗性成功：直写附加"免疫异常"异常(21, 2回合)——**击穿魂免**（不走免疫检查）；
+    // 抗性成功：直写附加"免疫异常"异常(21, 2回合)（不走免疫检查）；
     // 先走转化（攻击方可预置 conversion[target][21]=Y 把抵抗结果直接转成 Y）。
     // 低段抗性惩罚（2026-11-06 曝印记线）：目标身上的 `anomaly_resist_low_penalty`
     // 点数只作用于 **>0 且 ≤50%** 的抗性段（含全免%），曝的官方口径「不高于50%的异常
     // 抗性减少10%（包含5%全免）」；>50% 的抗性与未配置抗性不受影响。惩罚由印记插件
     // 维护（挂曝/消逝时刷新），kernel 不认识任何具体印记。
-    if (channel == AnomalyChannel::Modern && reflect_depth == 0
+    // 《异常状态》附属类“不在抗性…内”；参考 statuses.mjs 的 tab 3 不掷全免或单项抗性。
+    // 仅跳过抗性判定，前面的免疫与后面的异常转化照旧。
+    int effective_resistance = 0;
+    if (channel == AnomalyChannel::Modern && reflect_depth == 0 && !attach_pierced
+        && !is_subsidiary_abnormal_status(static_cast<AbnormalStatusId>(anomaly_id))
         && pet.resistance.isResistantTo(
                anomaly_id,
                [&](int id, ResistanceSystem::Trial trial, int percent) {
+                   effective_resistance = percent;
                    const int subsite = id * 2 + static_cast<int>(trial);
                    return ctx->roll_legacy_gate(percent, 100,
                                                 engine_chance(EngineChanceRule::AnomalyResistance,
@@ -357,29 +392,26 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
                    : 0)) {
         const int resolved = resolve_anomaly_conversion(
             ctx, target, static_cast<int>(AbnormalStatusId::AbnormalImmunity));
-        ctx->set_abnormal_status_end_round(target, resolved, ctx->roundCount + 2);
+        // 时点一览 §7③ → §10：自然扣减之后才产生的抵抗，下一轮仍有完整两回合。
+        // 补位完成前 roundCount 尚未推进，按施加时点换算到期轮。
+        const bool after_tick = ctx->currentState > State::BATTLE_ROUND_REDUCTION_ALL_ROUND_MINUS
+                             && ctx->currentState < State::BATTLE_ROUND_COMPLETION;
+        ctx->set_abnormal_status_end_round(target, resolved, ctx->roundCount + 2 + int(after_tick));
         emit_anomaly_events(ctx, target, resolved, actor);
         // 抗性触发专属事件（套装线 2026-09-19 圣芒佑界 476"异常抗性触发时回血"用）：
         // 语义唯一——21 的 APPLIED 事件混有其他来源，判"抗性触发"只认本事件。
+        if (ctx->event_center_.has_watchers(EventType::EVENT_RESISTANCE_TRIGGERED))
+            ctx->event_center_.emit({EventType::EVENT_RESISTANCE_TRIGGERED, actor, target, effective_resistance});
         ctx->event_center_.emit(BattleEvent{EventType::EVENT_ANOMALY_RESISTED, actor, target,
                                             anomaly_id, static_cast<int>(ctx->currentState)});
         return ApplyAnomalyResult::RESISTED_BY_RESISTANCE;
     }
 
-    // [5] 魂免最后查：命中时点和异常范围只挡下，不触发前段的扣次或弹控。
-    // Mark 0 是古代层魂免兜底，古早施加可被它挡；附加穿透和 [3] 一样跳过本段。
-    if (check_defense && !attach_pierced
-        && (ctx->resolve_immunity(target, ImmunityType::ANOMALY, ctx->currentState, anomaly_id,
-                                  /*soul_filter=*/1, tier_filter)
-            || has_mark(pet.marks, 0))) {
-        emit_immuned();
-        return ApplyAnomalyResult::TARGET_IMMUNE;
-    }
-
     // [6] 转化（单跳）：入→出，直接施加（绕过抗性/免疫的转换路径）。
     // ⚠️ 古早施加（主动毒）无视转化异常 → Ancient 通道直通；Raw 同样直通。
     const int resolved = (channel == AnomalyChannel::Modern)
-                             ? resolve_anomaly_conversion(ctx, target, anomaly_id)
+                             ? next_anomaly::consume(pet, anomaly_id, duration_rounds,
+                                   resolve_anomaly_conversion(ctx, target, anomaly_id))
                              : anomaly_id;
     const bool converted = (channel == AnomalyChannel::Modern && resolved != anomaly_id);
 
@@ -396,28 +428,36 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
         ctx->event_center_.emit(ev);
     };
 
-    // [7] 同种异常 — 回合覆盖
+    // [6.5] 没写回合数的到这里才抽 2~3 回合：被免疫、反弹、抗性挡下的都不抽。
+    if (duration_rounds <= 0) {
+        duration_rounds = roll_anomaly_duration(ctx, resolved, actor, target);
+    }
+    // 异常持续时间上限（套装线 2026-09-19 圣芒佑界 476："自身进入的异常状态最高为2回合"）。
+    // per-side 上限，0 = 无上限；由效果层设置（shengmang_476.cpp 激活时装一次），clearAllEffects 复位。
+    if (ctx->anomaly_duration_cap[target] > 0) {
+        duration_rounds = std::min(duration_rounds, ctx->anomaly_duration_cap[target]);
+    }
+
+    // 实测。未击败对手的结算在 1001 扣减之后，
+    // 1002 新挂或刷新的异常从下一轮算完整时长，不能把本轮再扣一次。
+    const int end_round = ctx->roundCount + duration_rounds
+                        + int(ctx->currentState == State::BATTLE_OPPONENT_DEFEAT_STATUS);
+    // [7] 同种异常 — 刷新成最新的回合数，变短也刷新
+    //（seer-fight-lab docs/design/status-catalog.md:55，helper 4002/126）。
     bool already_has_same = ctx->has_active_abnormal_status(target, resolved);
     if (already_has_same) {
-        int current_end = ctx->get_abnormal_status_end_round(target, resolved);
-        int current_remaining = current_end - ctx->roundCount;
-        if (duration_rounds > current_remaining) {
-            ctx->set_abnormal_status_end_round(target, resolved,
-                                               ctx->roundCount + duration_rounds);
-            emit_anomaly_events(ctx, target, resolved, actor);
-            emit_converted();
-            return converted ? ApplyAnomalyResult::CONVERTED
-                             : ApplyAnomalyResult::DURATION_EXTENDED;
-        }
-        // 新回合数不更长，不覆盖，但也不算失败——异常已经存在
+        const bool longer = end_round > ctx->get_abnormal_status_end_round(target, resolved);
+        ctx->set_abnormal_status_end_round(target, resolved, end_round);
+        emit_anomaly_events(ctx, target, resolved, actor);
         emit_converted();
-        return converted ? ApplyAnomalyResult::CONVERTED : ApplyAnomalyResult::SUCCESS;
+        return converted ? ApplyAnomalyResult::CONVERTED
+             : longer    ? ApplyAnomalyResult::DURATION_EXTENDED
+                         : ApplyAnomalyResult::SUCCESS;
     }
 
     // [8] 执行施加
     // abnormal_status_end_round[target][anomaly_id] 是异常状态的唯一权威数据源。
-    ctx->set_abnormal_status_end_round(target, resolved,
-                                       ctx->roundCount + duration_rounds);
+    ctx->set_abnormal_status_end_round(target, resolved, end_round);
     // 狂信(41) 的配套写入（官方 effect_des 515）：「**进入狂信状态时**，**若自身没有信仰对象**，
     // 则**本次狂信状态的来源**成为自身信仰对象」。
     // ⚠️ 三条口径要点：
@@ -445,7 +485,7 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
               << " anomaly=" << abnormal_status_name_cn(resolved)
               << "(" << resolved << ")"
               << " duration=" << duration_rounds
-              << " end_round=" << (ctx->roundCount + duration_rounds)
+              << " end_round=" << end_round
               << (converted ? " [converted]" : "")
               << std::endl;
 #endif
@@ -510,7 +550,16 @@ RandomAnomalyResult attach_random_anomalies(BattleContext* ctx,
         return out;
     }
     // ① 解析池（⊕池改写票，授予序折叠 + 去重保序——都在 resolve_anomaly_pool 里）。
-    const std::vector<int> pool = ctx->rule_center_.resolve_anomaly_pool(ctx, base_pool);
+    auto pool = ctx->rule_center_.resolve_anomaly_pool(ctx, base_pool);
+    // effect_des 565 堕灵神谕，2561 在开战时按方转化。只改含诅咒的己方随机池。
+    if (actor >= 0 && actor < 2 && ctx->plugin_storage.contains(990125610 + actor)
+        && std::ranges::find(pool, static_cast<int>(AbnormalStatusId::Curse)) != pool.end()) {
+        pool = {static_cast<int>(AbnormalStatusId::Curse),
+                static_cast<int>(AbnormalStatusId::FlameCurse),
+                static_cast<int>(AbnormalStatusId::DeathCurse),
+                static_cast<int>(AbnormalStatusId::WeaknessCurse)};
+        if (count < static_cast<int>(pool.size())) ++count;
+    }
     if (pool.empty()) {
         return out;
     }
@@ -524,8 +573,9 @@ RandomAnomalyResult attach_random_anomalies(BattleContext* ctx,
     // 「低概率附加执行」事件面（整子句一次判定路径，与 [2.2] 同口径同注释）：
     // 改写后实际概率 ≤50% 即发，与是否掷中无关（本路径 roll 失败时整子句早退，
     // 事件必须在早退**之前**发）。
-    if (gated_pct <= 50) {
-        BattleEvent low{EventType::EVENT_ANOMALY_ATTACH_LOW_CHANCE, actor, target,
+    if (gated_pct < 100) {
+        BattleEvent low{gated_pct <= 50 ? EventType::EVENT_ANOMALY_ATTACH_LOW_CHANCE
+                            : EventType::EVENT_ANOMALY_ATTACH_MID_CHANCE, actor, target,
                         gated_pct, static_cast<int>(ctx->currentState)};
         low.chance_source = static_cast<int>(source);
         ctx->event_center_.emit(low);
@@ -646,8 +696,10 @@ void derive_anomaly(BattleContext* ctx, int target, const ElfPet& /*pet*/,
         return;
     }
 
-    int rounds = random_anomaly_duration();
-    if (d.derived_rounds_min > 0) {
+    int rounds;
+    if (d.derived_rounds_min <= 0) {
+        rounds = roll_anomaly_duration(ctx, derived_id, actor, target);
+    } else {
         const int hi = std::max(d.derived_rounds_min, d.derived_rounds_max);
         rounds = ctx->choose_legacy_range(d.derived_rounds_min, hi,
             engine_chance(EngineChanceRule::DerivedAnomaly, source_id * 2 + 1, actor, target),
@@ -703,6 +755,9 @@ int tick_abnormal_statuses(BattleContext* ctx, int target) {
             continue;
         }
         const AbnormalDamageProfile p = abnormal_damage_profile(static_cast<AbnormalStatusId>(id));
+        // 《时点一览》§7③ 沉默粉只在对手仍有体力时扣。
+        if (id == static_cast<int>(AbnormalStatusId::Silence) && ctx->getPet(1-target).hp <= 0)
+            continue;
         if (p.timing != AbnormalDamageTiming::RoundReduction) {
             continue;
         }
@@ -719,6 +774,52 @@ int tick_abnormal_statuses(BattleContext* ctx, int target) {
         deal_anomaly_damage(ctx, target, pet, p, /*actor=*/1 - target);
     }
 
+    // ①.2 **附属类异常的回合结束收益**（官方 33/34/38）。时点一览 §7③：星赐先加 PP、
+    //    再自然扣减回合数，故放在扣减之前，最后一个生效回合照常有收益。
+    for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
+        // DES 520 百炼之炎：图标转化前星赐、星哲已经按烧伤生效。
+        if (!add11::anomaly_effect(ctx, target, id)) {
+            continue;
+        }
+        if (id == static_cast<int>(AbnormalStatusId::StarBlessing)) {
+            // 星赐(33)「每回合结束时恢复2点PP值」
+            for (Skills& sk : pet.skills) {
+                if (sk.pp < 0 || sk.maxPP < 0) {
+                    continue;   // -1 = 无限 PP，`min(-1, -1+2) = 1` 会把无限变成 1
+                }
+                sk.pp = std::min(sk.maxPP, sk.pp + 2);
+            }
+        } else if (id == static_cast<int>(AbnormalStatusId::StarWisdom)) {
+            // 星哲(34)「每回合结束时恢复最大体力的1/4」（走 heal_amount → 吃封回血/恢复修正）
+            heal_amount(ctx, target, std::max(1, anomaly_max_hp(pet) / 4));
+        }
+    }
+
+    // 星赎(38)「每回合结束时**所有非限制类异常状态的回合数+1**」（官方 effect_des 38）。
+    //
+    // 语义（用户 2026-09-18 口径）：这是**增加剩余回合数**的手段 —— 回合数每回合被自然扣减 1，
+    // 这里再补 1 → 指定异常的剩余回合数**保持不变**（等效"永久保持"，但**不是**加一个永久字段）。
+    // ⚠️ 为什么必须写成 `end_round += 1` 而不是一个"永久"布尔：
+    //    (a) 加永久字段会在实现上丢掉"剩余回合数"这个概念，而**有的效果正是按剩余异常回合数**办事的
+    //        （如衰弱 11 的"受到的攻击伤害额外提升 25/50/100/250/500%"按剩余回合数分档）；
+    //    (b) `end_round += 1` 天然满足"剩余 = end - roundCount 每回合 +1 再 -1 = 不变"，
+    //        且所有读剩余回合数的地方（含上面那类）自动看到正确值。
+    //
+    // 先 +1 再走下面的自然扣减，净效果是剩余回合数不变；本回合新衍化出的异常不在此列。
+    if (add11::anomaly_effect(ctx, target,
+            static_cast<int>(AbnormalStatusId::StarRedemption))) {
+        for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
+            if (is_restriction_abnormal_status(static_cast<AbnormalStatusId>(id))) {
+                continue;   // 限制类（瘫痪 19 / 凝滞 32）不在"非限制类"之列
+            }
+            if (!ctx->has_active_abnormal_status(target, id)) {
+                continue;
+            }
+            const int end = ctx->get_abnormal_status_end_round(target, id);
+            ctx->set_abnormal_status_end_round(target, id, end + 1);
+        }
+    }
+
     // ①.5 **异常回合数冻结**（宙变之殢族，神谕古王线）：frozen 时对全部**活跃**异常
     //    end_round +1，补偿本回合 roundCount 的推进 → 剩余回合数（end - roundCount）恒定，
     //    永不进入下面的到期集合 → 无到期伤害/衍化/EVENT_ANOMALY_EXPIRED（星盘族冻住）。
@@ -733,6 +834,8 @@ int tick_abnormal_statuses(BattleContext* ctx, int target) {
         }
     }
 
+    // 时点一览 §7③：扣减点先减 1，减到 0 当场结束。end 是首个不再生效的回合，
+    //    故本回合为最后一个生效回合（end == roundCount + 1）的也在这里结束，不空过一回合。
     // ② 到期项：先"…结束时"伤害，再**清槽**，最后衍化。
     //    ⚠️ 次序是刻意的：衍化会往同一个数组写转出异常的 end_round，
     //    若把清槽放在衍化之后，当"转出 id 恰好也在本次到期集合里"（如 感染→中毒 且中毒同时到期）
@@ -744,7 +847,7 @@ int tick_abnormal_statuses(BattleContext* ctx, int target) {
     int expired_count = 0;
     for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
         const int end = ctx->get_abnormal_status_end_round(target, id);
-        if (end > 0 && end <= ctx->roundCount) {
+        if (end > 0 && end <= ctx->roundCount + 1) {
             expired[expired_count++] = id;
         }
     }
@@ -800,56 +903,6 @@ int tick_abnormal_statuses(BattleContext* ctx, int target) {
         ev.amount = id;
         ev.state = static_cast<int>(ctx->currentState);
         ctx->event_center_.emit(ev);
-    }
-
-    // ③ **附属类异常的回合结束收益**（官方 33/34/38）。放在伤害与形态变化**之后**：
-    //    先把本回合该结算的（回合扣减点档伤害 / "结束时"档伤害 / 衍化）走完，再给收益。
-    //    ⚠️ 只处理**仍生效**的异常（`has_active` 严格 `<`）——本回合到期的那些已在 ②b 清 0。
-    for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
-        if (!ctx->has_active_abnormal_status(target, id)) {
-            continue;
-        }
-        if (id == static_cast<int>(AbnormalStatusId::StarBlessing)) {
-            // 星赐(33)「每回合结束时恢复2点PP值」
-            for (Skills& sk : pet.skills) {
-                if (sk.pp < 0 || sk.maxPP < 0) {
-                    continue;   // -1 = 无限 PP，`min(-1, -1+2) = 1` 会把无限变成 1
-                }
-                sk.pp = std::min(sk.maxPP, sk.pp + 2);
-            }
-        } else if (id == static_cast<int>(AbnormalStatusId::StarWisdom)) {
-            // 星哲(34)「每回合结束时恢复最大体力的1/4」（走 heal_amount → 吃封回血/恢复修正）
-            heal_amount(ctx, target, std::max(1, anomaly_max_hp(pet) / 4));
-        }
-    }
-
-    // 星赎(38)「每回合结束时**所有非限制类异常状态的回合数+1**」（官方 effect_des 38）。
-    //
-    // 语义（用户 2026-09-18 口径）：这是**增加剩余回合数**的手段 —— 回合数每回合被自然扣减 1，
-    // 这里再补 1 → 指定异常的剩余回合数**保持不变**（等效"永久保持"，但**不是**加一个永久字段）。
-    // ⚠️ 为什么必须写成 `end_round += 1` 而不是一个"永久"布尔：
-    //    (a) 加永久字段会在实现上丢掉"剩余回合数"这个概念，而**有的效果正是按剩余异常回合数**办事的
-    //        （如衰弱 11 的"受到的攻击伤害额外提升 25/50/100/250/500%"按剩余回合数分档）；
-    //    (b) `end_round += 1` 天然满足"剩余 = end - roundCount 每回合 +1 再 -1 = 不变"，
-    //        且所有读剩余回合数的地方（含上面那类）自动看到正确值。
-    //
-    // ⚠️ 位置必须在 ②b 清槽**之后**：`has_active` 是 `roundCount < end`，本回合该到期的那些
-    //    （`end == roundCount`）已经失效并被清 0；若在清槽前 +1 会把它们写成 `end+1`
-    //    → 复活成一个 active 异常，且**跳过**衍化与"结束时"伤害（②a 用的是清槽前的快照）。
-    // ⚠️ 与 ②c 衍化的先后（**口径待实测**）：当前放在衍化**之后** → 本回合刚衍化出的转出异常
-    //    也会 +1（多一回合）。要避免就挪到 ②a 与 ②b 之间。两种都不能放在 ②b 之前。
-    if (ctx->has_active_abnormal_status(target,
-            static_cast<int>(AbnormalStatusId::StarRedemption))) {
-        for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
-            if (is_restriction_abnormal_status(static_cast<AbnormalStatusId>(id))) {
-                continue;   // 限制类（瘫痪 19 / 凝滞 32）不在"非限制类"之列
-            }
-            if (!ctx->has_active_abnormal_status(target, id)) {
-                continue;
-            }
-            const int end = ctx->get_abnormal_status_end_round(target, id);
-            ctx->set_abnormal_status_end_round(target, id, end + 1);
-        }
     }
 
     return derived;
@@ -983,6 +1036,11 @@ BreakResult break_round_effects(BattleContext* ctx, int target) {
                                                 ctx->roundCount)) {
             ctx->consume_immune(target, ImmunityType::BREAK, ctx->currentState);
         }
+        if (ctx->event_center_.has_watchers(EventType::EVENT_REMOVAL_IMMUNED)
+            && (ctx->has_round_effects(target) || ctx->rule_center_.has_round_type(target))) {
+            ctx->event_center_.emit(BattleEvent{EventType::EVENT_REMOVAL_IMMUNED,
+                ctx->opponent(target), target, static_cast<int>(ImmunityType::BREAK)});
+        }
         return BreakResult::IMMUNE;
     }
 
@@ -999,6 +1057,38 @@ BreakResult break_round_effects(BattleContext* ctx, int target) {
     ctx->rule_center_.clear_round_type(target);
     ctx->event_center_.emit(BattleEvent{EventType::EVENT_BREAK, ctx->opponent(target), target});
     return BreakResult::SUCCESS;
+}
+
+// 致死免疫在落血之前结算。既不制造阵亡，也不先扣血再回血。
+static bool prevent_lethal(BattleContext* ctx,int actor,int target,int damage,DamageKind kind) {
+    if (damage < ctx->getPet(target).hp || ctx->getPet(target).hp <= 0 ||
+        !ctx->is_immune(target, ImmunityType::LETHAL_DAMAGE, ctx->currentState)) return false;
+    ctx->consume_immune(target, ImmunityType::LETHAL_DAMAGE, ctx->currentState);
+    BattleEvent ev{EventType::EVENT_LETHAL_DAMAGE_IMMUNED,actor,target,damage,int(ctx->currentState)};
+    ev.damage_kind = int(kind);
+    ctx->event_center_.emit(ev);
+    return true;
+}
+
+// 统一落血记录写入：保留本回合技能伤害累计，并记下落血当时时点。
+static void record_landed_hit(BattleContext* ctx, int target, int actor, int amount,
+                              DamageKind kind) {
+    if (!ctx || target < 0 || target > 1) {
+        return;
+    }
+    const int slot = ctx->on_stage[target];
+    if (slot < 0 || slot >= 6) {
+        return;
+    }
+    BattleContext::LastLandedHit& hit = ctx->last_landed_hit[target][slot];
+    if (hit.skill_damage_round != ctx->roundCount) hit.round_skill_damage = 0;
+    hit.actor = actor;
+    hit.amount = amount;
+    hit.kind = static_cast<int>(kind);
+    hit.valid = true;
+    hit.actor_slot = ctx->damage_source_slot(actor);
+    hit.state = static_cast<int>(ctx->currentState);
+    hit.round = ctx->roundCount;
 }
 
 // ----------------------------------------------------------------
@@ -1049,6 +1139,7 @@ static void run_pink_damage(BattleContext* ctx, int target, int amount,
     }
 
     // 扣血
+    if (prevent_lethal(ctx,actor,target,r.final,kind)) return;
     const int hp_before = pet.hp;
     pet.hp -= r.final;
     if (pet.hp < 0) {
@@ -1057,8 +1148,10 @@ static void run_pink_damage(BattleContext* ctx, int target, int amount,
     const int actual_damage = hp_before - pet.hp;
 
     // 落血记录（弹伤族数据源）：粉伤档位照实记，读方按 kind 排除（粉伤斩杀不弹）。
-    ctx->last_landed_hit[target][ctx->on_stage[target]] = {actor, actual_damage,
-                                                           static_cast<int>(kind), true};
+    // 粉伤不算「技能伤害」，不改本回合技能伤害累计。
+    // 粉伤也可能先于红伤致死。与普通伤害相同，仅在实际落血时更新击败归因。
+    if (actual_damage > 0) ctx->last_damage_actor[target][ctx->on_stage[target]] = actor;
+    record_landed_hit(ctx, target, actor, actual_damage, kind);
     mark_first_exhaust_flag(ctx, actor, target);
 
     // 粉伤事件：**只有真的结算到本体（体力下降）才发**。
@@ -1076,6 +1169,7 @@ static void run_pink_damage(BattleContext* ctx, int target, int amount,
     BattleEvent take_damage_ev{EventType::EVENT_TAKE_DAMAGE, actor, target,
                                actual_damage, static_cast<int>(ctx->currentState)};
     take_damage_ev.damage_kind = static_cast<int>(kind);
+    take_damage_ev.lethal_damage = actual_damage > 0 && actual_damage == hp_before;
     ctx->event_center_.emit(take_damage_ev);
 }
 
@@ -1097,7 +1191,7 @@ void deal_damage(BattleContext* ctx, int target, int amount,
     //
     // 用户 2026-09-18 口径：**只拦红伤与粉伤** ——「真伤拦不住，属性直伤也拦不住，
     // 身上有臣服也可以给对面附加烧伤然后造成真伤」。
-    // 所以这里是**唯一**该拦红伤的地方（`DamageKind::NORMAL`），而：
+    // 独立红伤在这里拦，管线红伤在克制改写之前拦（时点一览第18、19项）。
     //   · `TRUE`（真伤，含异常扣血的 TruePercent 档）→ **放行**
     //   · `ATTRIBUTE`（属性直伤，之诗 2088 族走的 `deal_attribute_damage`）→ **放行**
     //   · `FIXED / PERCENT / PERCENT_VALUE`（粉伤）→ 在 `deal_pink_damage` 拦，
@@ -1107,10 +1201,15 @@ void deal_damage(BattleContext* ctx, int target, int amount,
     //     `fixed_damage()` 因 actor=-1 无归因而拦不到（已记待办）。
     // ⚠️ 只按"actor 有臣服且 actor != target"判：自伤/无源不受影响。
     if (kind == DamageKind::NORMAL && actor >= 0 && actor <= 1 && actor != target
-        && ctx->has_active_abnormal_status(actor,
+        && add11::anomaly_effect(ctx, actor,
                static_cast<int>(AbnormalStatusId::Submission))) {
         return;
     }
+    land_resolved_attack(ctx, target, amount, kind, actor);
+}
+
+void land_resolved_attack(BattleContext* ctx, int target, int amount, DamageKind kind, int actor) {
+    if (!ctx || target < 0 || target > 1 || amount <= 0) return;
     ElfPet& pet = ctx->getPet(target);
     if (pet.hp <= 0) {
         // 已倒地目标被伤害结算命中：**0 血状态检测**（2026-09-30 死亡模型，②范围即时
@@ -1127,6 +1226,16 @@ void deal_damage(BattleContext* ctx, int target, int amount,
         return;
     }
 
+    // 圣甲·盖亚篇 16、136–139：锁伤、挡伤后，扣盾前累计敌方技能伤害。
+    // 纯粉、纯真和额外行动的属性伤害不入账。击杀归因仍要等实际落血。
+    if (actor == 1 - target && (kind == DamageKind::NORMAL ||
+        (kind == DamageKind::ATTRIBUTE && !ctx->in_extra_action(actor)))) {
+        auto& hit = ctx->last_landed_hit[target][ctx->on_stage[target]];
+        if (hit.skill_damage_round != ctx->roundCount) hit.round_skill_damage = 0;
+        hit.skill_damage_round = ctx->roundCount;
+        hit.round_skill_damage = static_cast<int>(std::min<int64_t>(
+            std::numeric_limits<int>::max(), static_cast<int64_t>(hit.round_skill_damage) + amount));
+    }
     // 护盾吸收：护盾只响应红伤(NORMAL)，真实伤害直通。
     // 攻击方可设 ws.ignore_shield[attacker] 使本次攻击无视护盾/护罩响应（如无极圣武魂印）。
     const bool ignore_bank = (actor >= 0 && actor <= 1 && ctx->ws.ignore_shield[actor]);
@@ -1137,6 +1246,7 @@ void deal_damage(BattleContext* ctx, int target, int amount,
         // ws 每回合 reset，由混地魂印程序按层数重写（damage_add_pct 同套路）。
         remaining = pet.shield_bank_.absorb_with_bonus(
             amount, ctx->ws.shield_absorb_bonus_pct[target], &broken);
+        ctx->ws.shield_damage_absorbed[target][ctx->on_stage[target]] += amount - remaining;
     }
     if (broken > 0) {
         ctx->event_center_.emit(BattleEvent{EventType::EVENT_SHIELD_BROKEN, actor, target});
@@ -1146,6 +1256,7 @@ void deal_damage(BattleContext* ctx, int target, int amount,
     }
 
     // 扣血
+    if (prevent_lethal(ctx,actor,target,remaining,kind)) return;
     const int hp_before = pet.hp;
     pet.hp -= remaining;
     if (pet.hp < 0) {
@@ -1160,11 +1271,7 @@ void deal_damage(BattleContext* ctx, int target, int amount,
         ctx->last_damage_actor[target][ctx->on_stage[target]] = actor;
         // 落血记录（弹伤族数据源）：红伤(NORMAL)/真伤(TRUE)/属性直伤(ATTRIBUTE)档照实记，
         // 读方只认 NORMAL/ATTRIBUTE（粉伤在 run_pink_damage 自己的落血点记）。
-        // 口径（2026-09-24 用户修正，替代 2026-09-20"实际掉血"拍板）：机盖弹伤 = 对手
-        // **造成了多少红伤/属性直伤就全额反弹多少**（致死时以真伤全额反弹），不按剩余
-        // 体力截断——记 remaining（护盾后全额伤害，过量击杀不缩水）。
-        ctx->last_landed_hit[target][ctx->on_stage[target]] = {actor, remaining,
-                                                               static_cast<int>(kind), true};
+        record_landed_hit(ctx, target, actor, remaining, kind);
         mark_first_exhaust_flag(ctx, actor, target);
     }
 
@@ -1177,23 +1284,18 @@ void deal_damage(BattleContext* ctx, int target, int amount,
     // ⚠️ 也不靠事件流事后判：`BattleEvent` **没有 `damage_kind` 字段**，三种档共用同一个
     //    `EVENT_TAKE_DAMAGE` → 从事件里分不出"刚才那次是不是真伤"。就地判 `kind == TRUE` 是唯一可靠口
     //    （同款先例：雷解 42 也在本文件就地判；`damage.isTrueDamage` 那条属技能伤害通道）。
-    // ⚠️ 回血走 `heal_amount` 而非直写 hp：吃封回血 / 恢复效果修正%
-    //    （语料 idx=165「可以被免疫效果响应」）。
-    // ⚠️ 属性伤害(ATTRIBUTE)不是真伤 → 不触发；异常扣血的 TruePercent 档走 TRUE → **会**触发
-    //    （官方"受到真实伤害"字面如此：中毒/烧伤/冻伤/寄生的 1/8 都算）。
-    if (kind == DamageKind::TRUE_DMG && actual_damage > 0
-        && ctx->has_active_abnormal_status(target,
-               static_cast<int>(AbnormalStatusId::Resolution))
-        && !ctx->ws.anomaly_applied_by_opponent[target]) {
-        const int heal_back = actual_damage * 80 / 100;
-        if (heal_back > 0) {
-            heal_amount(ctx, target, heal_back);
-        }
+    // 无极圣武篇 S3-1、术语十:67。看持有者有无对对方执行异常，反弹不算自行发动。
+    // 标志按受术方索引。非致命真伤后增加体力属于直接调整，不走恢复、封疗或增减疗。
+    if (kind == DamageKind::TRUE_DMG && actual_damage > 0 && pet.hp > 0
+        && add11::anomaly_effect(ctx, target, static_cast<int>(AbnormalStatusId::Resolution))
+        && !ctx->ws.anomaly_applied_by_opponent[1 - target]) {
+        pet.hp += static_cast<int>(static_cast<int64_t>(actual_damage) * 80 / 100);
     }
 
     BattleEvent take_damage_ev{EventType::EVENT_TAKE_DAMAGE, actor, target,
                                actual_damage, static_cast<int>(ctx->currentState)};
     take_damage_ev.damage_kind = static_cast<int>(kind);
+    take_damage_ev.lethal_damage = actual_damage > 0 && actual_damage == hp_before;
     ctx->event_center_.emit(take_damage_ev);
     emit_hp_exhausted(ctx, actor, target, kind);
 }
@@ -1331,7 +1433,7 @@ FixedDamageResult deal_pink_damage(BattleContext* ctx, int target, int amount,
     // → 拦这里即可，且**不会**碰到异常自身的粉伤扣血（那些走内部 deal_damage → run_pink_damage）。
     // 真伤不走本函数（`deal_true_damage` 另有入口）→ 天然"拦不住真伤"，与口径一致。
     if (actor >= 0 && actor <= 1 && actor != target
-        && ctx->has_active_abnormal_status(actor,
+        && add11::anomaly_effect(ctx, actor,
                static_cast<int>(AbnormalStatusId::Submission))) {
         return FixedDamageResult::SUCCESS;   // 已"处理"，但不造成伤害
     }
@@ -1349,32 +1451,47 @@ HpZeroResult force_hp_to_zero(BattleContext* ctx, int target, int actor) {
     if (!ctx || target < 0 || target > 1) {
         return HpZeroResult::INVALID_PARAM;
     }
-    ElfPet& pet = ctx->getPet(target);
+    return force_hp_to_zero_at(ctx, target, ctx->on_stage[target], actor);
+}
+
+HpZeroResult force_hp_to_zero_at(BattleContext* ctx, int target, int slot, int actor) {
+    if (!ctx || target < 0 || target > 1 || slot < 0 || slot >= 6)
+        return HpZeroResult::INVALID_PARAM;
+    const bool bench = slot != ctx->on_stage[target];
+    ElfPet& pet = ctx->seerRobot[target].elfPets[slot];
     const int hp_before = pet.hp;
     if (hp_before <= 0) {
         return HpZeroResult::TARGET_DOWN;   // 目标本已倒地：无事发生、不发事件
     }
-    bool short_circuited = ctx->hp_zero_converted[target];
+    bool short_circuited = ctx->hp_zero_converted[target]
+                        || (bench && ctx->off_field_stats_protected(target, slot));
     if (!short_circuited && actor >= 0 && actor <= 1) {
         short_circuited = ctx->is_trait_suppressed(actor, TraitKind::InstantKill);
     }
     // 秒杀免疫票（RuleCenter）：纯查询命中才消费——窗口/永久票（希望态 counts=0）命中不扣。
-    if (!short_circuited
-        && ctx->is_immune(target, ImmunityType::INSTANT_KILL, ctx->currentState)) {
-        ctx->consume_immune(target, ImmunityType::INSTANT_KILL, ctx->currentState);
+    // 在场者专属免疫不外借给后备目标。全队免疫对每个目标单独查询和消费。
+    const int kill = static_cast<int>(ImmunityType::INSTANT_KILL);
+    const auto bit = state_coverage_bit(ctx->currentState);
+    if (!short_circuited && ctx->rule_center_.is_immune(
+            target, kill, bit, ctx->roundCount, 0, -1, -1, ctx, nullptr, bench)) {
+        ctx->rule_center_.consume_immune(target, kill, bit, ctx->roundCount,
+                                         0, -1, -1, ctx, false, ctx, bench);
         short_circuited = true;
     }
-    ctx->event_center_.emit(BattleEvent{EventType::EVENT_HP_TO_ZERO, actor, target,
-                                        hp_before, static_cast<int>(ctx->currentState),
-                                        /*grant_id=*/-1, /*blocked=*/short_circuited});
+    BattleEvent ev{EventType::EVENT_HP_TO_ZERO, actor, target, hp_before,
+                   static_cast<int>(ctx->currentState), -1, short_circuited};
+    ev.slot = slot;
+    ctx->event_center_.emit(ev);
     if (short_circuited) {
         return HpZeroResult::CONVERTED;
     }
     pet.hp = 0;
     // 死亡归因：秒杀也记来源方（actor 由调用点给出）——空元之录"自身击败对手后"要靠它。
     if (actor >= 0 && actor <= 1) {
-        ctx->last_damage_actor[target][ctx->on_stage[target]] = actor;
+        ctx->last_damage_actor[target][slot] = actor;
+        ctx->last_landed_hit[target][slot].actor_slot = ctx->damage_source_slot(actor);
     }
+    if (bench) defeat_pet(ctx, target, slot, actor, DefeatCause::INSTANT_KILL);
     return HpZeroResult::EXECUTED;
 }
 
@@ -1401,6 +1518,8 @@ int seal_skill(BattleContext* ctx, int source, int target, int effect_id, bool a
     if (hit_invalid && attribute && !attack) {
         kind = SealKind::SEAL_ATTRIBUTE_HIT;
     }
+    // 术语三、四：699只无视攻击免疫，不能绕过对所有技能生效的龙威。
+    if (kind == SealKind::SEAL_ALL) penetrable = false;
     // 概率封属（如 effect 695「{0}回合内{1}%令对手使用的属性技能无效」）：
     // 概率**每次响应时**掷（不是授予时掷一次）——官方表现是"每回合都有机会封住"，
     // 而非"授予时决定这几回合封不封"。走 RuleTicket::condition（notify 逐条求值点）。
@@ -1422,7 +1541,12 @@ int seal_skill(BattleContext* ctx, int source, int target, int effect_id, bool a
         return ctx->rule_center_.grant_seal(source, source_slot, effect_id, target, kind,
                                             /*counts=*/0, duration_rounds, penetrable, scope,
                                             std::move(condition), ctx->round_effect_valid_id[source],
-                                            consumed_when_pierced);
+                                            consumed_when_pierced,
+                                            // 登场、回合开始和先手权判定前的延迟登记均锚定本轮。
+                                            // 此时 ws 可能仍保留上一轮的先手方（主动切换）。
+                                            ctx->currentState < State::BATTLE_FIRST_ACTION_START
+                                                ? ctx->roundCount
+                                                : ctx->round_effect_start_round(source, duration_rounds));
     }
     return ctx->rule_center_.grant_seal(source, source_slot, effect_id, target, kind,
                                         count, /*rounds=*/0, penetrable, scope,
@@ -1490,9 +1614,12 @@ StatChangeResult stat_change(BattleContext* ctx, int target, int stat, int delta
         return StatChangeResult::BLOCKED;
     }
     int& level = ctx->ability_levels[target][stat];   // 本体在 context（on-stage 作用域）
-    const int new_level = level + delta;
-    if (new_level > 6 || new_level < -6) {
-        return StatChangeResult::AT_CAP;  // 到上限/下限，不变更
+    // 术语八、stage-pipeline.mjs 的 addStage：只截去超出的部分。
+    // +5 再升两级应到 +6，只有已到上限时才走提升失败的补偿。
+    const int new_level = static_cast<int>(std::clamp<int64_t>(
+        static_cast<int64_t>(level) + delta, -6, 6));
+    if (new_level == level && delta != 0) {
+        return StatChangeResult::AT_CAP;
     }
     // 本体写入 + 视图同步 + emit EVENT_STAT_CHANGED 三合一（见 write_ability_level 注释）。
     write_ability_level(ctx, target, stat, new_level);
@@ -1523,38 +1650,48 @@ static int heal_impl(BattleContext* ctx, int target, int heal_amount) {
         ctx->ws.last_heal_amount[target] = 0;
         return 0;
     }
+    if (skill_heal::Scope::self(ctx, target)) {
+        // 缔结印记只转技能回复。魂印在同一动作中响应真伤，不属于技能自疗。
+        const auto& convert = ctx->ws.skill_heal_conversion[target];
+        if (convert.denominator > 0 && convert.source_epoch == ctx->watcher_valid_id[1-target] &&
+            convert.target_epoch == ctx->watcher_valid_id[target]) {
+            deal_true_damage(ctx, target, heal_amount / convert.denominator, 1-target);
+            ctx->ws.last_heal_amount[target] = 0;
+            return 0;
+        }
+        const int source = 1 - target;
+        const auto& slots = ctx->getPet(source).on_stage_storage;
+        for (int channel : {skill_heal::convert, skill_heal::deny}) {
+            auto it = slots.find(skill_heal::key + channel);
+            if (it == slots.end()) continue;
+            auto* block = std::any_cast<skill_heal::Block>(&it->second);
+            if (!block || block->round != ctx->roundCount ||
+                block->epoch != ctx->round_effect_valid_id[source] ||
+                block->target_epoch != ctx->watcher_valid_id[target]) continue;
+            if (block->denom > 0)
+                deal_pink_damage(ctx, target, heal_amount / block->denom, DamageKind::PERCENT_VALUE, source);
+            ctx->ws.last_heal_amount[target] = 0;
+            return 0;
+        }
+        // 自身技能限定的魂印票与通用封疗分开，1449等转伤仍优先。
+        if (ctx->is_immune(target, ImmunityType::SKILL_HEAL_BLOCK, ctx->currentState)) {
+            ctx->ws.last_heal_amount[target] = 0;
+            return 0;
+        }
+    }
     // 封回血：本时点覆盖内封锁体力回复（位覆盖仿魂免——coverage 全置位=闭环恒封；
     // 只含部分时点=低级，未覆盖时点的恢复有效）。
     if (ctx->is_immune(target, ImmunityType::HEAL_BLOCK, ctx->currentState)) {
+        if (ctx->event_center_.has_watchers(EventType::EVENT_HEAL_BLOCKED)) {
+            ctx->event_center_.emit(BattleEvent{EventType::EVENT_HEAL_BLOCKED, -1, target,
+                                               heal_amount, static_cast<int>(ctx->currentState)});
+        }
         ctx->ws.last_heal_amount[target] = 0;
         return 0;
     }
-    // 恢复效果修正%（正=提升，负=降低；封回血=-100 等价归零）。
-    // 星赎(38)「**体力恢复效果提升30%**」（官方 effect_des 38；2026-09-18 扩表后接入）：
-    // 与本修正**同通道相加**。
-    // ⚠️ 只能在这里**读异常**，不能写成 `ctx->heal_mod_pct[o] += 30` —— 那是 context 级、
-    //    跨回合不清（只在换宠/clearAllEffects 清）→ 会变成 30/60/90… 每回合累加。
-    // ⚠️ 顺带：`heal_impl` 是吸血/吸取与一切恢复的必经点 → 星赎对它们一并生效；
-    //    嗑药不走这里（`seer-robot.cpp` 直写 hp），符合"药是玩家操作"的既有口径。
-    int heal_mod = ctx->heal_mod_pct[target];
-    if (ctx->has_active_abnormal_status(target,
-            static_cast<int>(AbnormalStatusId::StarRedemption))) {
-        heal_mod += 30;
-    }
-    // 溢出响亮报错（2026-10-21 用户口径）：恢复量×(100+修正%) 超出 int 范围即 throw，
-    // 不做静默钳制/归零。实际对局不可能触到（max_hp 本身是 int，恢复最多全额）——
-    // 触到 = 场景为"不被红伤轻易打死"无脑堆了超大 HP，报错逼场景改用 ≤2000 万的
-    // 合理量级（旧实现这里 int 乘法溢出变负、再被 <0 守卫整笔归零，K332 实证：
-    // 20,000,000 放行 / 24,000,000 归零，阈值 INT_MAX/100）。
-    const int64_t scaled = static_cast<int64_t>(heal_amount) * (100 + heal_mod) / 100;
-    if (scaled > std::numeric_limits<int>::max()) {
-        throw std::runtime_error(
-            "heal_impl: 恢复量溢出 —— " + std::to_string(heal_amount) +
-            " ×(100+" + std::to_string(heal_mod) + ")/100 = " +
-            std::to_string(scaled) + " 超 int 上限。实际对局不可能出现；"
-            "多为场景堆了超大 HP，请改用 ≤2000 万量级的合理数值");
-    }
-    heal_amount = scaled < 0 ? 0 : static_cast<int>(scaled);
+    const bool redemption = add11::anomaly_effect(ctx, target,
+        static_cast<int>(AbnormalStatusId::StarRedemption));
+    heal_amount = scaled_heal_amount(heal_amount, ctx->heal_mod_pct[target], redemption);
     const int max_hp = pet.numericalBase[NumericalPropertyIndex::HP];
     const int hp_before = pet.hp;
     pet.hp = std::min(max_hp, pet.hp + heal_amount);
@@ -1565,6 +1702,10 @@ static int heal_impl(BattleContext* ctx, int target, int heal_amount) {
     if (actual > 0) {
         ctx->event_center_.emit(BattleEvent{EventType::EVENT_HEAL_RESTORED, -1, target,
                                             actual, static_cast<int>(ctx->currentState)});
+    } else if (heal_amount > 0 && hp_before > 0 && hp_before == max_hp
+               && ctx->event_center_.has_watchers(EventType::EVENT_HEAL_AT_FULL)) {
+        ctx->event_center_.emit(BattleEvent{EventType::EVENT_HEAL_AT_FULL, -1, target,
+                                            heal_amount, static_cast<int>(ctx->currentState)});
     }
     return actual;
 }
@@ -1612,13 +1753,18 @@ int reset_hp(BattleContext* ctx, int target, int pct) {
     return pet.hp - before;
 }
 
-int clear_stat_boosts(BattleContext* ctx, int target) {
+static int clear_stat_boosts_impl(BattleContext* ctx, int target, int actor) {
     if (!ctx || target < 0 || target > 1) {
         return 0;
     }
     // 免消除强化（能力提升无法被消除或吸取，如希拓神煌炎舞斩 1960）：整次消除失败。
     // 放在最前面——否则"消强成功→后续分支（必先/固伤）"会被误触发。
     if (ctx->is_immune(target, ImmunityType::STAT_CLEAR, ctx->currentState)) {
+        if (ctx->event_center_.has_watchers(EventType::EVENT_REMOVAL_IMMUNED)
+            && std::ranges::any_of(ctx->ability_levels[target], [](int level){ return level > 0; })) {
+            ctx->event_center_.emit(BattleEvent{EventType::EVENT_REMOVAL_IMMUNED,
+                ctx->opponent(target), target, static_cast<int>(ImmunityType::STAT_CLEAR)});
+        }
         return 0;
     }
     int* levels = ctx->ability_levels[target];
@@ -1633,15 +1779,19 @@ int clear_stat_boosts(BattleContext* ctx, int target) {
     }
     // E13：提升被消除成功 → 广播（573"若能力强化状态被消除则…"的消费点）。
     if (cleared > 0) {
-        BattleEvent lost_ev{EventType::EVENT_STAT_BOOSTS_LOST, /*actor=*/-1, target, cleared};
+        BattleEvent lost_ev{EventType::EVENT_STAT_BOOSTS_LOST, actor, target, cleared};
         lost_ev.stat_loss_kind = 0;   // 消除
         ctx->event_center_.emit(lost_ev);
     }
     return cleared;  // 0 = 目标本无提升（消强未成功）
 }
 
+int clear_stat_boosts(BattleContext* ctx, int target) {
+    return clear_stat_boosts_impl(ctx, target, -1);
+}
+
 int clear_stat_boosts_as(BattleContext* ctx, int target, int actor) {
-    const int cleared = clear_stat_boosts(ctx, target);
+    const int cleared = clear_stat_boosts_impl(ctx, target, actor);
     if (cleared > 0) {
         ctx->event_center_.emit(BattleEvent{EventType::EVENT_STAT_REMOVED, actor, target,
                                             cleared, static_cast<int>(ctx->currentState)});
@@ -1737,17 +1887,22 @@ bool crit_defense_break(BattleContext* ctx, int defender, int skill_type) {
 // 转换/吸取能力提升：把 from 的**正等级**整体搬到 to 身上（from 清零，to 等量累加）。
 // 官方 effect 85"使对手的能力提升效果转化到自己身上"；effect 1287"吸取对手能力提升"同一动作，
 // 区别只在吸取成功后额外给的东西（1287 另有"下N次受击减伤"）→ 共用本原语。
-// 返回搬走的属性项数（0 = 无可转化 或 被免消除强化挡下，两者调用方按同一分支处理）。
 // ⚠️ 免消除强化查**from**（要失去提升的那一方）；被挡时 to 也拿不到——"无法被消除或吸取"。
-int transfer_stat_boosts(BattleContext* ctx, int from, int to) {
+// 术语八:57-61。失去强化按被吸者实际清空的项数通知，吸取成功看吸取方是否提升。
+static int transfer_boosts_impl(BattleContext* ctx, int from, int to, int actor) {
     if (!ctx || from < 0 || from > 1 || to < 0 || to > 1 || from == to) {
         return 0;
     }
     if (ctx->is_immune(from, ImmunityType::STAT_CLEAR, ctx->currentState)) {
+        if (ctx->event_center_.has_watchers(EventType::EVENT_REMOVAL_IMMUNED)
+            && std::ranges::any_of(ctx->ability_levels[from], [](int level){ return level > 0; })) {
+            ctx->event_center_.emit(BattleEvent{EventType::EVENT_REMOVAL_IMMUNED,
+                ctx->opponent(from), from, static_cast<int>(ImmunityType::STAT_CLEAR)});
+        }
         return 0;
     }
     int* src_levels = ctx->ability_levels[from];
-    int moved = 0;
+    int moved = 0, increased = 0;
     for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
         const int lv = src_levels[i];
         if (lv <= 0) {
@@ -1765,6 +1920,7 @@ int transfer_stat_boosts(BattleContext* ctx, int from, int to) {
             ++moved;
             continue;
         }
+        if (gained > ctx->ability_levels[to][i]) ++increased;
         write_ability_level(ctx, to, i, gained);
         ++moved;
     }
@@ -1774,16 +1930,19 @@ int transfer_stat_boosts(BattleContext* ctx, int from, int to) {
         lost_ev.stat_loss_kind = 1;   // 被吸取
         ctx->event_center_.emit(lost_ev);
     }
-    return moved;
-}
-
-int transfer_stat_boosts_as(BattleContext* ctx, int from, int to, int actor) {
-    const int moved = transfer_stat_boosts(ctx, from, to);
-    if (moved > 0) {
+    if (actor >= 0 && moved > 0) {
         ctx->event_center_.emit(BattleEvent{EventType::EVENT_STAT_REMOVED, actor, from,
                                             moved, static_cast<int>(ctx->currentState)});
     }
-    return moved;
+    return increased;
+}
+
+int transfer_stat_boosts(BattleContext* ctx, int from, int to) {
+    return transfer_boosts_impl(ctx, from, to, -1);
+}
+
+int transfer_stat_boosts_as(BattleContext* ctx, int from, int to, int actor) {
+    return transfer_boosts_impl(ctx, from, to, actor);
 }
 
 // 弱化原语：把目标的能力等级往下压。规则见头文件（先查免弱、可穿强化保护、钳 -6）。
@@ -1956,18 +2115,18 @@ PpReduceResult pp_zero_slot(BattleContext* ctx, int target, int slot, int actor)
         return PpReduceResult::SUCCESS;  // 已是 0：幂等成功、无变化、不发事件
     }
     // PP 保留（琼华之庇，2026-09-25 语料 idx=94 口径"挂着1层印记可以跳掉帝天战佛"）：
-    // 庇持有侧（pp_retained，豁免槽=莫妮卡自己）的技能对**对手来源**的清除/归零免疫——
-    // 本击不归零，按"被清除但保留"发事件（blocked=true, amount=原值），莫妮卡魂印的
-    // watcher 据此挂对手下回合攻先 ≤0 反应。消耗（自然使用，不经本原语）、调整
-    // （pp_reduce 减 N）、无归属（actor=-1，如己方 1237 双方归零）不保留、也不触发反应。
-    if (ctx->pp_retain_pet[target][slot] && actor == 1 - target) {
+    // effect_des 488：按在场精灵持有的道数留点。普通扣减、使用成本和无归属清空不触发。
+    const int before = skill.pp;
+    const int active = ctx->on_stage[target];
+    const int retain = ctx->pp_retain_pet[target][active];
+    if (actor == 1 - target && retain > 0) {
+        skill.pp = std::min(before, retain);
         ctx->event_center_.emit(BattleEvent{
-            EventType::EVENT_PP_REDUCED, actor, target, skill.pp,
+            EventType::EVENT_PP_REDUCED, actor, target, before,
             static_cast<int>(ctx->currentState),
             /*grant_id=*/-1, /*blocked=*/true, /*slot=*/slot});
-        return PpReduceResult::SUCCESS;  // 保留：PP 不变
+        return PpReduceResult::SUCCESS;
     }
-    const int before = skill.pp;
     skill.pp = 0;
     ctx->event_center_.emit(BattleEvent{
         EventType::EVENT_PP_REDUCED, /*actor=*/-1, target,
@@ -2013,24 +2172,27 @@ RemoveRoundEffectsResult remove_round_effects(BattleContext* ctx, int target) {
     return RemoveRoundEffectsResult::INVALID_PARAM;
 }
 
+// 词条 323：固定吸取走固定伤害，比例吸取走百分比伤害；恢复按应吸的量，见 absorb_hp.h。
+static DrainHpResult absorb_points(BattleContext* ctx, int actor, int target, int amount,
+                                   DamageKind kind) {
+    const auto taken = absorb_hp::settle(ctx, target, amount,
+        [&] { deal_pink_damage(ctx, target, amount, kind, actor); },
+        [&](int n) { heal_impl(ctx, actor, n); });
+    return taken.down ? DrainHpResult::TARGET_DEFEATED : DrainHpResult::SUCCESS;
+}
+
 DrainHpResult drain_hp(BattleContext* ctx, int actor, int target, int fraction_denom) {
     if (!ctx || actor < 0 || actor > 1 || target < 0 || target > 1
         || fraction_denom <= 0 || actor == target) {
         return DrainHpResult::INVALID_PARAM;
     }
-    ElfPet& defender = ctx->getPet(target);
-    if (defender.hp <= 0) {
-        return DrainHpResult::TARGET_DEFEATED;
-    }
+    const ElfPet& defender = ctx->getPet(target);
     // ⚠️ 必须读 numericalBase（体力上限的权威槽）：numericalProperties[HP] 被 `hp` 成员
     //    别名（elf-pet.h 构造处 hp 是它的引用）——读它拿到的是**当前体力**，官方口径
     //    "吸取对手最大体力的1/{denom}"（CoreApi 槽注释同）。2026-09-24 批 9 光螳螂②修正。
     const int max_hp = std::max(1, defender.numericalBase[NumericalPropertyIndex::HP]);
     const int amount = std::max(1, max_hp / fraction_denom);
-    deal_damage(ctx, target, amount, DamageKind::FIXED, actor);
-    // 自身恢复等量——走 heal_impl（封回血/恢复效果修正生效；被封则吸不到血）
-    heal_impl(ctx, actor, amount);
-    return DrainHpResult::SUCCESS;
+    return absorb_points(ctx, actor, target, amount, DamageKind::PERCENT_VALUE);
 }
 
 // drain_hp_amount — 吸取固定伤害（固定量版；恢复同样走 heal_impl）。
@@ -2039,19 +2201,7 @@ DrainHpResult drain_hp_amount(BattleContext* ctx, int actor, int target, int amo
         || amount <= 0 || actor == target) {
         return DrainHpResult::INVALID_PARAM;
     }
-    ElfPet& defender = ctx->getPet(target);
-    if (defender.hp <= 0) {
-        return DrainHpResult::TARGET_DEFEATED;
-    }
-    // 臣服(31)：吸取属"固定伤害 + 回等量体力" → 伤害被拦时**也不该回血**
-    //（拦了伤害却照回血，会变成"臣服吸血流"这种没人想要的组合）。
-    if (ctx->has_active_abnormal_status(actor,
-            static_cast<int>(AbnormalStatusId::Submission))) {
-        return DrainHpResult::SUCCESS;
-    }
-    deal_damage(ctx, target, amount, DamageKind::FIXED, actor);
-    heal_impl(ctx, actor, amount);
-    return DrainHpResult::SUCCESS;
+    return absorb_points(ctx, actor, target, amount, DamageKind::FIXED);
 }
 
 
@@ -2322,7 +2472,10 @@ void register_death_interceptor(BattleContext* ctx, DeathInterceptor interceptor
         return;
     }
     if (interceptor.source_effect_id != 0) {
-        remove_death_interceptors(ctx, interceptor.source_effect_id);   // 同源覆盖：幂等重注册
+        // 幂等只限同席。镜像 2552、2175 等捕获各自的宿主，不能挤掉对方。
+        std::erase_if(ctx->death_interceptors, [&](const DeathInterceptor& old) {
+            return old.source_effect_id == interceptor.source_effect_id && old.owner == interceptor.owner;
+        });
     }
     ctx->death_interceptors.push_back(std::move(interceptor));
 }

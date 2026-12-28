@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J194 · 先手异反/回血压制族 —— 2 宏/18 载体（2026-10-22，worktree ../agents/j194）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -10,9 +11,7 @@
 //   - 1295 = 191 现代弹控直系：grant_immunity(owner, ANOMALY, Modern, rounds={0},
 //     source_id/source_effect_id=1295) + rule_center_.grant_reflect(owner, -1, 1295,
 //     target=owner, rounds={0})。免疫命中时 apply_anomaly 按 REFLECT 条目弹回施放方。
-//   - 2116 = 761/2241 恢复减少窗直系：授予即生效 heal_mod_pct[opp] -= {1}，
-//     并注册 ROUND_START 捕获-还原 tick（窗 [R, R+{0}-1]，过期回写 orig；ws 每回合
-//     reset 会清 heal_mod_pct，故必须每回合重写）。
+//   - 2116 先手即生效，断回合或换下受术者时解除。
 //
 // 载体切片（side_effect.arg_count 顺序切分，2026-10-22 脚本核算）：
 //   1295 [回合]：35704 圣子之威 [3]（纯链，特 120）、36638 远迎 [3]、
@@ -25,37 +24,9 @@
 // 场景回归：test/scenario/scenario_5160_first_anomaly_reverse_healreduce.cpp（5160-5169）。
 
 #include "common.h"
+#include "foe_recovery.h"
 
 namespace {
-
-// ── 2116 的 ROUND_START 捕获-还原 tick（761/2241 同形）──
-// payload = {owner, opp, rounds, pct, orig, arm_round}
-EffectResult j194_heal_reduce_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 6) {
-        return EffectResult::kOk;
-    }
-    const int opp = args.int_args[1];
-    const int rounds = args.int_args[2];
-    const int pct = args.int_args[3];
-    const int orig = args.int_args[4];
-    const int arm = args.int_args[5];
-    if (opp < 0 || opp > 1) {
-        return EffectResult::kOk;
-    }
-    ctx->heal_mod_pct[opp] =
-        (ctx->roundCount <= arm + rounds - 1) ? (orig - pct) : orig;
-    return EffectResult::kOk;
-}
-
-// 授予恢复减少窗（授予即生效 + ROUND_START 捕获-还原；effect_id 只作桶键）。
-void j194_grant_heal_reduce_window(BattleContext* ctx, int owner, int opp, int effect_id,
-                                   int rounds, int pct) {
-    const int orig = ctx->heal_mod_pct[opp];
-    ctx->heal_mod_pct[opp] = orig - pct;
-    register_round_effect(ctx, State::BATTLE_ROUND_START, owner, effect_id, rounds + 1,
-                          {owner, opp, rounds, pct, orig, ctx->roundCount},
-                          &j194_heal_reduce_tick);
-}
 
 // ── 1295 —— 先出手时{0}回合内免疫并反弹异常状态 ──
 // int_args = [owner, target, 回合]（args_num=1）。
@@ -71,11 +42,16 @@ EffectResult effect_1295_first_anomaly_reflect(BattleContext* ctx, const EffectA
     if (!acting_side_is_first(ctx)) {
         return EffectResult::kOk;   // 门：先出手
     }
+    // effect_des 313：反弹与异常免疫同属一个可断的窗口。
+    const int epoch = ctx->round_effect_valid_id[owner];
     ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
                         /*anomaly_mask=*/0, /*duration_rounds=*/rounds,
                         /*source_id=*/1295, /*soul_immunity=*/false, EffectScope::ON_STAGE,
                         /*counts=*/0, /*source_effect_id=*/1295,
-                        /*tier=*/ImmunityTier::Modern);
+                        /*tier=*/ImmunityTier::Modern,
+                        [owner, epoch](const BattleContext* c, int) {
+                            return c->round_effect_valid_id[owner] == epoch;
+                        });
     ctx->rule_center_.grant_reflect(owner, /*source_slot=*/-1, /*source_effect_id=*/1295,
                                     /*target=*/owner, /*rounds=*/rounds);
     return EffectResult::kOk;
@@ -99,7 +75,7 @@ EffectResult effect_2116_first_heal_reduce(BattleContext* ctx, const EffectArgs&
         return EffectResult::kOk;   // 门：先出手
     }
     if (pct > 0) {
-        j194_grant_heal_reduce_window(ctx, owner, opp, 2116, rounds, pct);
+        foe_bound::reduce_recovery(ctx, opp, 2116, rounds, pct);
     }
     return EffectResult::kOk;
 }

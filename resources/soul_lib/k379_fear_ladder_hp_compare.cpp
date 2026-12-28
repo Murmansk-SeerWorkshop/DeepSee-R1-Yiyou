@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K379 概率爬坡害怕+体力对照增伤/回血族 —— effect 1381（1 宏 / 2 行）
 //（天石灵皇·阿洛比斯 3803 row1078 本体 + row1648 伙伴行；号段 7260-7269，
 //  worktree ../agents/k379，2026-10-24）
@@ -35,6 +36,7 @@
 // 场景回归：test/scenario/scenario_7260_fear_ladder_hp_compare.cpp（7260-7269）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 #include <primitives/battle_primitives.h>
@@ -146,9 +148,7 @@ EffectResult k379_1381_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             const ApplyAnomalyResult res = g_core->apply_anomaly_checked(
                 c, opp, kFearId, random_anomaly_duration(), owner, pct,
                 ChanceSource::SoulMark);
-            if (res == ApplyAnomalyResult::SUCCESS ||
-                res == ApplyAnomalyResult::DURATION_EXTENDED ||
-                res == ApplyAnomalyResult::REPLACED_EXISTING) {
+            if (anomaly_triggered(res)) {
                 rt.fear_streak = 0;   // 触发 → 爬坡归零
             } else {
                 ++rt.fear_streak;     // 未触发（含 ROLL_FAILED/免疫/被挡，记档）

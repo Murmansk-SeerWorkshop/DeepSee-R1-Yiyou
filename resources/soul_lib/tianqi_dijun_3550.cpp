@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 天启帝君 3550（effect_icon 1128，2018 年费）—— 登场场下调剂 + 老魂免 + 阵亡数族
 //
 // 官方 tips 全文（effect_icon.pet_id=[3550]；图鉴 816252 同文）：
@@ -36,12 +37,13 @@
 //     hp=0 后走 defeat_pet 死亡漏斗（场下真2命复活照常响应，圣光灵神口径）。
 //   · 援：ENTER_STAGE watcher 给**任何满体力登场的己方宠**打戳（on_stage_storage，
 //     引擎换宠自动清 = "本次上场"生命周期）；MOVE_RIGHT 节点读戳 → preemptive+1。
-//     部署宠由 arm 节点补戳（roundCount==0 幂等）。
+//     部署宠由 arm 节点补戳（只在开场桶执行）。
 //   · 生命周期：ROSTER 节点随宿主阵亡停刷新（更新器兜底）；御的票在宿主消逝时由
 //     EVENT_VANISH 推送撤销（武心婵同款）。
 #include "common.h"
 
 #include "../tianqi_dijun_runtime.h"
+#include "../add04_light.h"
 
 namespace {
 
@@ -60,15 +62,49 @@ inline bool used_skill_this_round_local(BattleContext* ctx, int owner) {
         && ctx->roundChoice[owner][0] == kActionSelectSkill;
 }
 
-// 某方当前存活精灵数（6 槽，剔消逝；阵亡 hp<=0 不算存活）。
-inline int alive_count(BattleContext* ctx, int side) {
+// 某方当前存活精灵数（6 槽 + 额外精灵存活档，剔除消逝；阵亡 hp<=0 不算存活）。
+// 官方空间口径（idx=149）：未限定词的“存活精灵”含额外精灵。
+inline int alive_count(const BattleContext* ctx, int side) {
     int n = 0;
     for (int slot = 0; slot < 6; ++slot) {
         if (!ctx->is_vanished(side, slot) && ctx->seerRobot[side].elfPets[slot].hp > 0) {
             ++n;
         }
     }
+    n += ctx->count_extra_spirits(side, ExtraSpiritState::ALIVE);
     return n;
+}
+
+inline bool dijun_host_alive(const BattleContext* ctx, int owner, int host_slot) {
+    if (!ctx || owner < 0 || owner > 1 || host_slot < 0 || host_slot >= 6) {
+        return false;
+    }
+    const ElfPet& host = ctx->seerRobot[owner].elfPets[host_slot];
+    return !ctx->is_vanished(owner, host_slot) && host.hp > 0;
+}
+
+// “自行动开始至行动结束”窗口：当前状态属于某方行动段，且行动方就是该方。
+// DES 405：行动开始至行动结束时，所有体力恢复效果减少 100%。
+// 《时点一览》370–372：行动结束后先关封疗，再结算星皇之赐。
+inline bool in_side_action_window(const BattleContext* ctx, int side) {
+    if (!ctx || side < 0 || side > 1) {
+        return false;
+    }
+    const State st = ctx->currentState;
+    const bool first_phase = st >= State::BATTLE_FIRST_ACTION_START
+        && st <= State::BATTLE_FIRST_ACTION_END;
+    const bool second_phase = st >= State::BATTLE_SECOND_ACTION_START
+        && st <= State::BATTLE_SECOND_ACTION_END;
+    if (!first_phase && !second_phase) {
+        return false;
+    }
+    if (ctx->ws.preemptive_right == PreemptiveRight::NONE) {
+        return false;
+    }
+    if (first_phase) {
+        return !ctx->is_second_mover(side);
+    }
+    return ctx->is_second_mover(side);
 }
 
 // ── 罚/赐 主体（entry_count 已 ++，削弱档按次数与 1308 标志定）──────────────
@@ -136,16 +172,41 @@ EffectResult soulmark_1128_arm(BattleContext* ctx, const EffectArgs& args) {
     TianqiDijunRuntime& rt = dijun_rt(host.soulmark_storage);
 
     // 御：免固定/百分比伤害 + 免异常（全 mask）。老魂免 → Ancient 层（连主动毒一起挡）。
-    // （抗性 100% 的两槽改写已迁到战前魂印补丁，见文件尾 SOUL_PRE_BATTLE——"天生"面板
-    //   事实在游戏开始前落笔，不随登场触发；用户 2026-09-20 口径。）
+    // 原文只写“天启帝君免疫受到的……”：挂在本侧票上时用现场条件限定为帝君本人当前
+    // 在场且存活——后台队友、帝君换下或被击败后都不再享受。
+    auto dijun_self_active = [owner, host_slot](const BattleContext* c, int) {
+        return c && c->on_stage[owner] == host_slot && dijun_host_alive(c, owner, host_slot);
+    };
     ctx->grant_immunity(owner, ImmunityType::PINK_DAMAGE, coverage_all(),
                         /*anomaly_mask=*/0, /*duration_rounds=*/0, kHandleYuPink,
                         /*soul_immunity=*/true, EffectScope::TEAM, /*counts=*/0,
-                        /*source_effect_id=*/kDijunMarkId, ImmunityTier::Ancient);
+                        /*source_effect_id=*/kDijunMarkId, ImmunityTier::Ancient,
+                        dijun_self_active);
     ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
                         /*anomaly_mask=*/0, /*duration_rounds=*/0, kHandleYuAnomaly,
                         /*soul_immunity=*/true, EffectScope::TEAM, /*counts=*/0,
-                        /*source_effect_id=*/kDijunMarkId, ImmunityTier::Ancient);
+                        /*source_effect_id=*/kDijunMarkId, ImmunityTier::Ancient,
+                        dijun_self_active);
+
+    // 阵/威动态票：条件现场求值（开场单人、复活、帝君阵亡立即生效，不依赖死亡事件重算）。
+    const int opp = 1 - owner;
+    ctx->grant_immunity(owner, ImmunityType::BREAK, coverage_all(), 0, 0,
+                        kHandleZhenBreak, /*soul=*/true, EffectScope::TEAM, 0,
+                        kDijunMarkId, ImmunityTier::Modern,
+                        [owner, host_slot](const BattleContext* c, int) {
+                            return c && dijun_host_alive(c, owner, host_slot)
+                                && alive_count(c, owner) == 1;
+                        });
+    ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(), 0, 0,
+                        kHandleZhenHealBlock, /*soul=*/false, EffectScope::TEAM, 0,
+                        kDijunMarkId, ImmunityTier::Modern,
+                        [owner, host_slot, opp](const BattleContext* c, int) {
+                            // 《天启帝君》S6：帝君本人在场才封。
+                            return c && c->on_stage[owner] == host_slot
+                                && dijun_host_alive(c, owner, host_slot)
+                                && alive_count(c, opp) == 1
+                                && in_side_action_window(c, opp);
+                        });
 
     if (!rt.watchers_registered) {
         rt.watchers_registered = true;
@@ -195,35 +256,31 @@ EffectResult soulmark_1128_arm(BattleContext* ctx, const EffectArgs& args) {
                         if (pet.hp <= 0 || wctx->is_vanished(opp, slot)) {
                             continue;
                         }
-                        if (wctx->off_field_stats_protected(opp, slot)) {
-                            continue;
+                        candidates.push_back({slot, 1});   // 《天启帝君》S7：无视武心婵保护
+                    }
+                    // 额外精灵属“不在场”（官方 idx=149）：编码为 6+index。
+                    for (int i = 0; i < static_cast<int>(wctx->extra_spirits[opp].size()); ++i) {
+                        if (wctx->extra_spirits[opp][i].state == ExtraSpiritState::ALIVE) {
+                            candidates.push_back({6 + i, 1});
                         }
-                        candidates.push_back({slot, 1});
                     }
                     if (!candidates.empty()) {
-                        const int slot = choose_soul_slot(*wctx, kDijunMarkId, 1, owner, opp, candidates);
-                        wctx->seerRobot[opp].elfPets[slot].hp = 0;
-                        // 走死亡漏斗：场下真2命复活（圣光灵神族）照常响应
-                        g_core->defeat_pet(wctx, opp, slot, owner, DefeatCause::EFFECT);
+                        const int picked = choose_soul_slot(*wctx, kDijunMarkId, 1, owner, opp, candidates);
+                        if (picked >= 6 && picked - 6 < static_cast<int>(wctx->extra_spirits[opp].size())) {
+                            wctx->extra_spirits[opp][picked - 6].state = ExtraSpiritState::DEAD;
+                        } else if (picked >= 0 && picked < 6) {
+                            ElfPet& victim = wctx->seerRobot[opp].elfPets[picked];
+                            victim.hp = 0;
+                            // S7：锁死圣光灵神的魂印复活，之后再被救活也不再重生。
+                            if (victim.soulMark.id == 922) {
+                                victim.soulmark_storage[light04::revived] = 1;
+                            }
+                            g_core->defeat_pet(wctx, opp, picked, owner, DefeatCause::EFFECT);
+                        }
                     }
                 }
-                // 阵（己方最后存活 → 免断）：每次死亡后重判（幂等授/撤）
-                if (alive_count(wctx, owner) == 1
-                    && wctx->seerRobot[owner].elfPets[host_slot].hp > 0) {
-                    wctx->grant_immunity(owner, ImmunityType::BREAK, coverage_all(),
-                                         0, 0, kHandleZhenBreak, /*soul=*/true,
-                                         EffectScope::TEAM, 0, kDijunMarkId);
-                } else {
-                    wctx->revoke_immunity(owner, kHandleZhenBreak);
-                }
-                // 阵（对手最后存活 → 封回血）
-                if (alive_count(wctx, 1 - owner) == 1) {
-                    wctx->grant_immunity(1 - owner, ImmunityType::HEAL_BLOCK, coverage_all(),
-                                         0, 0, kHandleZhenHealBlock, /*soul=*/false,
-                                         EffectScope::TEAM, 0, kDijunMarkId);
-                } else {
-                    wctx->revoke_immunity(1 - owner, kHandleZhenHealBlock);
-                }
+                // 阵/威两张票已在 arm 授予并挂现场条件（存活数/帝君存活/行动窗口），
+                // 死亡事件无需再重授或撤票；EVENT_VANISH 时统一撤销兜底。
             },
             WatcherScope::TEAM);
 
@@ -250,7 +307,7 @@ EffectResult soulmark_1128_arm(BattleContext* ctx, const EffectArgs& args) {
         rt.entry_count = 1;
         dijun_punish_bless(ctx, owner, host_slot);
     }
-    if (!rt.deploy_stamped && ctx->roundCount == 0) {
+    if (!rt.deploy_stamped && ctx->currentState == State::OPERATION_ENTER_EXIT_STAGE) {
         rt.deploy_stamped = true;
         ElfPet& deploy = ctx->seerRobot[owner].elfPets[ctx->on_stage[owner]];
         dijun_stamp_entry(deploy.on_stage_storage, 0,
@@ -334,11 +391,12 @@ EffectResult soulmark_1128_array_after_action(BattleContext* ctx, const EffectAr
             ++off_field_alive;
         }
     }
+    off_field_alive += ctx->count_extra_spirits(opp, ExtraSpiritState::ALIVE);
     if (off_field_alive <= 0) {
         return EffectResult::kOk;
     }
     const int max_hp = resolve_pet_max_hp(host);
-    const int amount = max_hp / 10 * off_field_alive;
+    const int amount = max_hp * off_field_alive / 10;
     if (amount <= 0) {
         return EffectResult::kOk;
     }
@@ -377,7 +435,7 @@ EffectResult dijun_1128_resist_boost_round_start(BattleContext* ctx, const Effec
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    const int holder = ctx->find_mark_in_roster(owner, kDijunMarkId);
+    const int holder = ctx->find_pet_with_soulmark(owner, kDijunMarkId);
     if (holder < 0) {
         return EffectResult::kOk;   // 存活于出战背包前提（阵亡/消逝不提供）
     }

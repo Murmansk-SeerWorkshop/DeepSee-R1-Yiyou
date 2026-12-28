@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K465 · 多段攻击两族 —— 1863×7 + 1627×7（2026-11-13，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k465，分支 feat/k465；
 // 场景 test/scenario/scenario_8520_k465.cpp，号段 8520-8529，基点 e5c341b1）
@@ -65,7 +66,7 @@
 //     与 484（基数+已命中×步长）/1685（条件上限）同构（j_combo_face.cpp 直系）。
 //   · PP 非满项数读面（SKILL_EFFECT 时点安装 resolver 时计一次，闭包捕获）：
 //     自身 5 槽逐槽 `pp >= 0 && maxPP > 0 && pp < maxPP`（pp==-1 无限槽=恒满不计、
-//     maxPP<=0 空位垫底槽不计）；载体自身本回合 PP 消耗在 AFTER_ACTION
+//     maxPP<=0 空位垫底槽不计）；载体自身本回合 PP 消耗在 ACTION_END
 //     （battleFsm.cpp:432 consume_selected_skill_pp），晚于安装时点 → 本回合
 //     自槽恒满，计数只反映施放前的真实面。
 //   · {0}/{1} 行参守卫：{0}>0（"做0次攻击"官方无此档，EFFECT_ARG_GUARD 响亮拒）；

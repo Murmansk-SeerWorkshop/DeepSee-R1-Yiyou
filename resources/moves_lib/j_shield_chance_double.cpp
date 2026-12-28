@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J246 · 护盾概率翻倍族 —— 1 宏/8 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -7,8 +8,8 @@
 //   - 有效概率：自身 `shield_bank_.total() > 0` → min(100, {0}×2)，否则 {0}。
 //     `{0}` 在位即消费：<=0 显式关闸（不回退默认值）。
 //   - 掷点 = roll_percent(有效概率)（0/100 短路不消耗 rand）；命中 →
-//     `ws.damage_add_pct[owner] += 100`（"伤害翻倍"= 通用增伤 +100%，890/858 同通道；
-//     SKILL_EFFECT 写入，AMP 阶段读取）。
+//     `amp_extra(ctx, owner, 100)`（"伤害翻倍"= 非通用增伤，独立 ×2；
+//     SKILL_EFFECT 写入，AMP_EXTRA 阶段读取）。
 //   - 审计槽：991486100+owner = 本次有效概率（百分点）；991486200+owner = 本次掷点结果
 //     （1=翻倍/0=未翻）。场景据此做无随机精确断言 + 统计带侧证。
 //
@@ -61,7 +62,7 @@ EffectResult effect_1486_shield_chance_double(BattleContext* ctx, const EffectAr
     const bool doubled = roll_skill_percent(*ctx, 1486, 0, owner, opp, chance);
     set_storage_int(ctx, k1486OutcomeBase + owner, doubled ? 1 : 0);
     if (doubled) {
-        ctx->ws.damage_add_pct[owner] += 100.0f;   // "伤害翻倍"= 通用增伤 +100%
+        amp_extra(ctx, owner, 100);
     }
     return EffectResult::kOk;
 }

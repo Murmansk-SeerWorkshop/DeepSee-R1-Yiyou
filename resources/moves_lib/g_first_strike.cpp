@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // G2 · 先手压制族三批 —— 792×37 / 1284×27 / 836×28（2026-09-29，worktree ../agents/g2）
 //
 // 792/1284 共同判据 = **先手门槛**：SKILL_EFFECT 桶被镜像 FIRST/SECOND 双侧（skills.cpp
@@ -35,6 +36,7 @@
 //
 // 场景回归：test/scenario/scenario_720_first_strike.cpp（场景段 720/722-729，721 已占用）。
 
+#include "foe_bound.h"
 #include "common.h"
 
 namespace {
@@ -48,16 +50,11 @@ EffectResult effect_792_first_strike_seal_attack(BattleContext* ctx, const Effec
     const int opp = args.int_args[1];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1 && opp != owner,
                      792, args, "需要 owner/target ∈ {0,1} 且不同侧");
-    EFFECT_ARG_GUARD(g_core && g_core->seal_skill, 792, args, "需要内核原语 seal_skill");
     if (!acting_side_is_first(ctx)) {
         return EffectResult::kOk;   // "先出手时"门槛：后手方桶在 SECOND_SKILL_EFFECT
     }
-    // 当回合封攻：duration=1 授即生效、当回合末 tick 递减到 0 失效（见文件头时点论证）。
-    g_core->seal_skill(ctx, /*source=*/owner, /*target=*/opp, /*effect_id=*/792,
-                       /*attribute=*/false, /*attack=*/true,
-                       /*count=*/0, /*duration_rounds=*/1, /*penetrable=*/true,
-                       /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                       /*chance_pct=*/100, /*consumed_when_pierced=*/false);
+    // 奥斯卡 M2-3、M3-2：先手令攻击技能无效，699 不能穿。
+    foe_bound::seal(ctx, owner, 792, SealKind::SEAL_ATTACK, 1, false, ctx->roundCount);
     return EffectResult::kOk;
 }
 

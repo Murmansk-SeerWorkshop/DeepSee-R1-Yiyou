@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J111 · 切换追击/伤害反馈族 —— 1779×15 / 855×13（2026-10-03，worktree ../agents/j111）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -6,12 +7,8 @@
 //   855（arg_count=1）"将下次受到的伤害{0}%反馈给对手"
 //
 // 实现口径：
-//   - 1779 = 单 EVENT_ENTER_STAGE watcher（perform_switch 统一漏斗：主动中切与死亡
-//     换宠**都 emit**（battleFsm.cpp:626），ev.actor=登场方——恰好覆盖"主动或死亡
-//     切换"两语义，无需 SWAP）；ev.actor==对手 → 计数 ≤{0} → drain_hp(对手,
-//     1/{1})（"在场精灵"=己方在场位吸取新登场的对手）。计数耗尽即止。
-//   - 855 = EVENT_TAKE_DAMAGE watcher（红伤 NORMAL、一次性旗）→
-//     fixed_damage(ev.actor, amount×{0}/100)（反噬给攻击者，J95 1073 变体）。
+//   - 1779 只计对手主动或死亡切换，同方重施刷新次数与分母。
+//   - 855：本次在场下次受攻击伤害，以未截断的伤害值按比例反真伤。见 13636。
 //
 // 载体切片（unity 库 json_each 精确匹配 15/13=28；顺序切分 side_effect.arg_count
 // 全载体自洽、零剩余，脚本核算 2026-10-03）：
@@ -25,6 +22,8 @@
 // 场景回归：test/scenario/scenario_2050_switch_drain_reflect.cpp（2050 号段，一文件两宏）。
 
 #include "common.h"
+#include "ratio_absorb.h"
+#include "next_attack_36.h"
 
 namespace {
 
@@ -43,30 +42,23 @@ EffectResult effect_1779_switch_drain(BattleContext* ctx, const EffectArgs& args
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1 && owner != opp,
                      1779, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(count > 0 && denom > 0, 1779, args, "需要 次数/分母 > 0");
-    if (!g_core || !g_core->drain_hp) {
+    if (!g_core || !g_core->deal_pink_damage || !g_core->heal_amount) {
         return EffectResult::kOk;
     }
     ctx->plugin_storage[k1779CntBase + owner] = count;
-    // ENTER_STAGE：主动中切与死亡换宠都 emit（battleFsm:626 统一漏斗）→ 恰好覆盖
-    // "主动或死亡切换"。ev.actor==对手 = 对手侧有精灵登场。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
-        [owner, opp, count, denom](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.actor != opp || !g_core || !g_core->drain_hp) {
-                return;
-            }
-            const int key = k1779CntBase + owner;
-            const auto it = c->plugin_storage.find(key);
-            if (it == c->plugin_storage.end() || any_int_or(it->second) <= 0) {
-                return;   // 次数耗尽
-            }
-            it->second = any_int_or(it->second) - 1;
-            const auto dr = g_core->drain_hp(c, owner, opp, denom);
-            fprintf(stderr, "[PROBE-1779] drain rc=%d target_hp=%d rc_now=%d\n",
-                    static_cast<int>(dr), c->getPet(opp).hp, c->roundCount);
-        },
-        WatcherScope::TEAM);
+    limited_skill::watch(ctx, owner, 1779, EventType::EVENT_ENTER_STAGE, WatcherScope::TEAM, 0,
+        [owner, opp, denom](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != opp || (ev.switch_cause != int(SwitchCause::ACTIVE) &&
+                                    ev.switch_cause != int(SwitchCause::DEATH))) return false;
+            auto& storage = c->plugin_storage;
+            auto it = storage.find(k1779CntBase + owner);
+            if (it == storage.end()) return true;
+            const int left = any_int_or(it->second);
+            if (left <= 1) storage.erase(it);
+            else it->second = left - 1;
+            if (left > 0) ratio_absorb::apply(c, owner, opp, denom);
+            return left <= 1;
+        });
     return EffectResult::kOk;
 }
 
@@ -81,33 +73,8 @@ EffectResult effect_855_damage_reflect(BattleContext* ctx, const EffectArgs& arg
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && args.int_args[1] >= 0 && args.int_args[1] <= 1,
                      855, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(pct > 0, 855, args, "需要 反馈% > 0");
-    if (!g_core || !g_core->fixed_damage) {
-        return EffectResult::kOk;
-    }
-    constexpr int k855ArmBase = 990855000;   // +owner：下次受击一次性旗
-    ctx->plugin_storage[k855ArmBase + owner] = 1;
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
-        [owner, pct](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != owner || !g_core || !g_core->fixed_damage) {
-                return;
-            }
-            constexpr int k855Arm = k855ArmBase;   // （编译期常量别名）
-            const int key = k855Arm + owner;
-            const auto it = c->plugin_storage.find(key);
-            if (it == c->plugin_storage.end() || any_int_or(it->second) != 1) {
-                return;   // 已触发（一次性）
-            }
-            // "受到的伤害"= 对手打来的红伤（535/817 判据族）。
-            if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL) || ev.amount <= 0
-                || ev.actor < 0 || ev.actor > 1 || ev.actor == owner) {
-                return;
-            }
-            c->plugin_storage.erase(it);
-            (void)g_core->fixed_damage(c, ev.actor, ev.amount * pct / 100);
-        },
-        WatcherScope::TEAM);
+    EFFECT_ARG_GUARD(g_core && g_core->deal_true_damage, 855, args, "需要真伤原语");
+    next_attack::arm_reflect(ctx, owner, pct);
     return EffectResult::kOk;
 }
 
@@ -115,3 +82,6 @@ EffectResult effect_855_damage_reflect(BattleContext* ctx, const EffectArgs& arg
 
 SKILL_EFFECT(1779, effect_1779_switch_drain)
 SKILL_EFFECT(855, effect_855_damage_reflect)
+
+STATE_DISPLAY(990177900, "切换吸取剩余次数（方0）", "int")
+STATE_DISPLAY(990177901, "切换吸取剩余次数（方1）", "int")

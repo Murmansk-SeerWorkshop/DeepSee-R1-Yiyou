@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J33 · 条件弱化/状态强化族 —— 414×5 / 175×9 / 690×11（2026-10-02，worktree ../agents/j33）
 //
 // 家族语义（effect_info 官方模板），三条都以"对手异常状态"为条件轴：
@@ -116,12 +117,9 @@ EffectResult effect_690_boost_lost_seal_window(BattleContext* ctx, const EffectA
             }
             // 封属时长 = 窗剩余回合（官方未给时长，随窗截止——文件头记档）。
             const int seal_rounds = expire - c->roundCount;
-            (void)g_core->seal_skill(c, /*source=*/self, /*target=*/1 - self,
-                                     /*effect_id=*/690, /*attribute=*/true, /*attack=*/false,
-                                     /*count=*/0, /*duration_rounds=*/seal_rounds,
-                                     /*penetrable=*/true, /*source_slot=*/-1,
-                                     EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                                     /*chance_pct=*/100, /*consumed_when_pierced=*/false);
+            c->rule_center_.grant_seal(self, -1, 690, 1 - self, SealKind::SEAL_ATTRIBUTE,
+                                         0, seal_rounds, true, EffectScope::ON_STAGE, nullptr,
+                                         c->round_effect_valid_id[self], false, c->roundCount);
         },
         WatcherScope::TEAM);
     return EffectResult::kOk;

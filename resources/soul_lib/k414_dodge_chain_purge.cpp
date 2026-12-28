@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K414 闪避触发链/业火涤尘族 —— effect 791/821/1195（3 宏 / 6 行，行≠宏 双行档位差）
 //（看板 K414「闪避涤尘族 2026-11-04」，a01-k414，worktree ../agents/k414；
 //  号段 7740-7749；S5 调研二期 族 B/C 混合批次）
@@ -562,7 +563,7 @@ EffectResult k1195_purge(BattleContext* ctx, const SoulNodeArgs& a) {
     const int opp = 1 - owner;
     // 双向四清（消除不掷骰，K400 1151 直执行形）：任一成功即焚烬（M8 判据）。
     bool any_success = false;
-    const int own_cleared = g_core->clear_stat_boosts(ctx, owner);
+    const int own_cleared = g_core->clear_stat_boosts_as(ctx, owner, owner);
     const int opp_cleared = g_core->clear_stat_boosts(ctx, opp);
     if (own_cleared > 0 || opp_cleared > 0) {
         any_success = true;

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K422 · 效果 917「命中后{0}%使对手{1}，未触发则附加自身最大体力值1/{2}的百分比伤害」
 // ——概率参数化施加 + 未触发粉伤兜底（场景 test/scenario/scenario_8050_prob_anomaly_pink.cpp；
 //  号段 8050-8059，2026-11-07，基线 main-local cc5f6ab1）
@@ -90,6 +91,7 @@
 //   slot 8  兜底次数累计
 //   slot 9  最近拒绝原因（0 无 / 1 目标已倒整条跳过）
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 #include <utils/sbs_rand.h>
@@ -113,13 +115,6 @@ int storage_int_local(BattleContext* ctx, int key, int def = 0) {
 
 void set_storage_int_local(BattleContext* ctx, int key, int value) {
     ctx->plugin_storage[key] = value;
-}
-
-// 申报制"落地"三档（j165_anomaly_landed / j129_landed 同口径；匿名空间不跨 TU，就地重写）。
-bool k422_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
 }
 
 }  // namespace
@@ -169,7 +164,7 @@ EffectResult effect_917_prob_anomaly_pink(BattleContext* ctx, const EffectArgs& 
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
     set_storage_int_local(ctx, key917(owner, 4), static_cast<int>(r));
-    if (k422_landed(r)) {
+    if (anomaly_triggered(r)) {
         set_storage_int_local(ctx, key917(owner, 5), 1);
         set_storage_int_local(ctx, key917(owner, 6), 0);   // 互斥：触发侧兜底量置 0
         set_storage_int_local(ctx, key917(owner, 7),

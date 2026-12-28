@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K439 · K438 头注留档候选直接落地五宏 —— 1498「随机附加烧伤，冻伤，失明，失神中的
 // {0}种异常状态，未触发则自身下{1}回合造成的伤害提升{2}%」×5 + 1134「将自身能力下降
 // 状态反馈给对手，反馈失败则令自身全属性+{0}」×6 + 1359「将自身能力下降状态反馈给对手，
@@ -67,15 +68,9 @@
 //     reset 天然清空」，「下N回合」起点显式 NextRounds R+1 起算 = 827/407 同式
 //     j_purge_success2.cpp:553 / j_cond_heal2.cpp:126）。damage_add_pct 只由红伤管线
 //     AMP 相消费（粉伤不消费——套路目录 §2.1/K289 头注口径）。
-//   · 【1134/1359】反馈 = 63/1876 双直系：快照自身负槽 → 镜像 stat_drop(opp, 槽,
-//     -负等级) → clear_stat_drops(自身)。成功判定 = 镜像落地 ≥1 槽 SUCCESS
-//     （2026-10-25 口径：AT_FLOOR 与 IMMUNE 同入未触发档，crawford_skills.cpp:214
-//     1876 注 + 坑集 §1②）。自身被 STAT_DROP_LOCK 锁 → 反馈整体失败、镜像不尝试、
-//     自身不清（63 batch_b_skills.cpp:317 原子裁定同款；1359 失败分支的显式「解除」
-//     照发——锁下 clear_stat_drops 返 0 天然 no-op）。分支装配：
-//     1134 失败 → all_stats_up({0})（common.h:145 六槽含命中，成功分支无附加动作、
-//     清下降随反馈完成）；1359 成功 → 清下降（随反馈）+ all_stats_up({0})，
-//     失败 → 显式 clear_stat_drops（模板语序：失败分支只解除、不提升）。
+//   · 1134/1359 共用反馈判定：镜像至少一项实际下降才算成功。
+//     1134 保持原有未配置路径。1359 见术语八「锁弱」「弹弱」及终末大天使 M4-1：
+//     成功先重置再全属性提升，锁弱不挡反馈。失败显式解除，仍受锁弱限制。
 //     「全属性+{0}」 = 1001（stat_dispel.cpp:457）all_stats_up 同式。
 //   · 【1771】反转 = stat_boost_reversal(ctx, opp)（battle_primitives.h:660；970
 //     j_reversal_misc_gates.cpp:104 快照同式），REVERSED（≥1 正槽翻负）= 成功 →
@@ -298,12 +293,11 @@ EffectResult effect_1134_feedback_fail_allstats(BattleContext* ctx, const Effect
         ctx->is_immune(owner, ImmunityType::STAT_DROP_LOCK, ctx->currentState);
     const int landed = k439_mirror_drops(ctx, owner, opp, k1134AuditBase, locked);
     if (landed > 0) {
-        // 成功：清自身随反馈完成（反馈的解除半边）。
-        g_core->clear_stat_drops(ctx, owner);
+        // 原文只写反馈、没写解除，成功不清自己（effect_des 813、922，与 1359、1876 同口径）。
         set_storage_int_local(ctx, audit_key(k1134AuditBase, owner, 3), 1);
         set_storage_int_local(ctx, audit_key(k1134AuditBase, owner, 5), 1);
         set_storage_int_local(ctx, audit_key(k1134AuditBase, owner, 6), 0);
-        set_storage_int_local(ctx, audit_key(k1134AuditBase, owner, 7), 1);
+        set_storage_int_local(ctx, audit_key(k1134AuditBase, owner, 7), 0);
     } else {
         // 失败（无可反馈/全 AT_FLOOR/免疫/被锁）：自身不清（63 原子）、全属性+{0}。
         set_storage_int_local(ctx, audit_key(k1134AuditBase, owner, 3), 2);
@@ -321,7 +315,7 @@ EffectResult effect_1134_feedback_fail_allstats(BattleContext* ctx, const Effect
 // ═══════════════════════════════════════════════════════════════════════════
 // 1359 —— 将自身能力下降状态反馈给对手，反馈成功则自身全属性+{0}，反馈失败则解除
 //         自身能力下降状态
-// 行参布局 [owner, opp, n]。反馈判定同 1134；成功 = 清自身 + all_stats_up({0})；
+// 行参布局 [owner, opp, n]。成功 = 调整自身下降至零 + all_stats_up({0})；
 // 失败 = 显式 clear_stat_drops（模板语序：失败分支只解除、不提升——锁下天然 no-op）。
 // ═══════════════════════════════════════════════════════════════════════════
 EffectResult effect_1359_feedback_success_allstats(BattleContext* ctx,
@@ -344,15 +338,22 @@ EffectResult effect_1359_feedback_success_allstats(BattleContext* ctx,
         return EffectResult::kOk;
     }
     set_storage_int_local(ctx, audit_key(k1359AuditBase, owner, 0), n);
-    const bool locked =
-        ctx->is_immune(owner, ImmunityType::STAT_DROP_LOCK, ctx->currentState);
-    const int landed = k439_mirror_drops(ctx, owner, opp, k1359AuditBase, locked);
+    // 2075 等只锁解除、反转。反馈属于调整，先以原来的下降量作用于对手。
+    const int landed = k439_mirror_drops(ctx, owner, opp, k1359AuditBase, false);
     if (landed > 0) {
-        g_core->clear_stat_drops(ctx, owner);
+        // 反馈重置和失败时的显式解除是不同操作。重置只回到零，不动已有强化。
+        if (ctx->is_immune(owner, ImmunityType::STAT_DROP_LOCK, ctx->currentState)) {
+            for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
+                const int level = ctx->ability_level(owner, i);
+                if (level < 0) g_core->stat_change(ctx, owner, i, -level);
+            }
+        } else {
+            g_core->clear_stat_drops(ctx, owner);
+        }
         set_storage_int_local(ctx, audit_key(k1359AuditBase, owner, 3), 1);
         set_storage_int_local(ctx, audit_key(k1359AuditBase, owner, 5), 1);
         set_storage_int_local(ctx, audit_key(k1359AuditBase, owner, 6), 0);
-        set_storage_int_local(ctx, audit_key(k1359AuditBase, owner, 7), 1);
+        set_storage_int_local(ctx, audit_key(k1359AuditBase, owner, 7), 0);
         all_stats_up(ctx, owner, n);
     } else {
         // 失败：显式解除自身下降（成功时不重复解除；锁下 clear_stat_drops 返 0）。

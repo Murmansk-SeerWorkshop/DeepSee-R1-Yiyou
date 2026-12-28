@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 #ifndef SKILLS_H
 #define SKILLS_H
@@ -208,9 +209,9 @@ private:
     void apply_arg_overrides();
 
     // 把某结果分支下的效果节点注册到对应时点桶。
-    // filter_hit_invalid=true 时按效果元数据 nullify.hit_effect_invalidatable 逐节点过滤（③层）。
+    // 保留原始使用判定，供节点区分未命中、封锁与命中效果失效。
     void register_branch(BattleContext* ctx, int owner, SkillExecResult result,
-                         const SkillResolutionFlags& flags, bool filter_hit_invalid = false);
+                         const SkillResolutionFlags& flags, SkillUsageResult usage);
 
 public:
     bool is_locked = false;

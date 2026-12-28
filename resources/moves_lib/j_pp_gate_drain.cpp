@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J68 · PP 门吸取族 —— 1450×16 / 1632×8（2026-10-03，worktree ../agents/j68）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -5,7 +6,7 @@
 //   1632（arg_count=3）"吸取对手{0}点体力，若对手任意1项技能PP值小于{1}点则额外吸取{2}点体力"
 //
 // 实现口径：
-//   - 吸取 = drain_points 定点吸取（1022 J4 同款：fixed_damage 落点 + 按实际扣血
+//   - 吸取 = drain_points 定点吸取（1022 J4 同款：fixed_damage 落点 + 按应吸的量
 //     heal 回吸——护罩/锁血场合按 dealt 回，不凭空回）。两模板均**无吸取成功门**
 //     （模板无"吸取成功"字样，直吸；区别于 1022 的消强门）。
 //   - PP 门 = 遍历对手技能槽 `s.pp >= 0 && s.pp < {1}` 任一成立（pp=-1 无限 PP
@@ -28,20 +29,13 @@
 // 场景回归：test/scenario/scenario_1550_pp_drain.cpp（1550 号段，一文件两宏）。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
-// 定点吸取（1022 同款本文件自备份）：fixed_damage 落点 + 按实际扣血回吸。
+// 定点吸取（1022 同款本文件自备份）。
 void j68_drain_points(BattleContext* ctx, int owner, int opp, int points) {
-    if (!g_core || !g_core->fixed_damage || !g_core->heal_amount || !ctx) {
-        return;
-    }
-    const int before = ctx->getPet(opp).hp;
-    (void)g_core->fixed_damage(ctx, opp, points);
-    const int dealt = before - ctx->getPet(opp).hp;
-    if (dealt > 0) {
-        (void)g_core->heal_amount(ctx, owner, dealt);
-    }
+    (void)absorb_hp::take(ctx, owner, opp, points, DamageKind::FIXED);
 }
 
 // PP 门：对手任一技能槽当前 PP < threshold（pp=-1 无限 PP 不算"小于"）。
@@ -50,7 +44,7 @@ bool j68_any_pp_below(BattleContext* ctx, int opp, int threshold) {
         return false;
     }
     for (const Skills& s : ctx->getPet(opp).skills) {
-        if (s.pp >= 0 && s.pp < threshold) {
+        if (s.id > 0 && s.pp >= 0 && s.pp < threshold) {
             return true;
         }
     }

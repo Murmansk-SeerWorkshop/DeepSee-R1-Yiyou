@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J15 · 伤害阈值门族 —— 3 宏/71 载体（2026-10-02，worktree ../agents/j15）
 //
 // 家族语义（effect_info 模板即权威）：全部"伤害阈值门"——伤害量跨过门槛才触发后缀。
@@ -17,9 +18,8 @@
 //     量判 = ev.amount > {1}（严格大于）；伤害类别不设限（模板无"攻击"字样——21 的
 //     NORMAL 窄口径系其"受攻击"字面，此处按宽口径记档）；门槛 200~400 段下小粉伤 tick
 //     自然够不着。回满 = heal_max_hp_fraction(ctx, owner, 1)（1361 同款，吃封回血/修正）。
-//   - 1088 = DETECT 攻方桶恒久回调（模板无窗口）：红伤 final > {0} →
-//     drain_hp(actor=owner, target=防御方, denom={1})——597 吸取口径：对手掉
-//     最大体力 1/{1} 固定伤、自身回等量。
+//   - 1088 = 行动后检查本次攻击：红伤 final > {0} →
+//     同 597，按对手最大体力比例吸取，按应吸的量恢复。
 //
 // 载体切片（unity 库 json_each 精确匹配 22+24+25=71；side_effect.arg_count 切分全载体
 // 自洽、零剩余，脚本核算 2026-10-02）：
@@ -34,6 +34,7 @@
 // 场景回归：test/scenario/scenario_1000_damage_threshold.cpp（号段 1000-1009）。
 
 #include "common.h"
+#include "ratio_absorb.h"
 
 namespace {
 
@@ -107,7 +108,16 @@ EffectResult effect_775_taken_threshold_heal_full(BattleContext* ctx, const Effe
 }
 
 // ── 1088 —— 造成的攻击伤害高于{0}则吸取对手最大体力的1/{1} ──
-// int_args = [owner, target, threshold, denom]（args_num=2）；恒久（模板无窗口）。
+// int_args = [owner, target, threshold, denom]（args_num=2）；仅本次技能。
+// 混元天尊 M4-1 与时点一览「通用攻击后」：晨曦受击回血先算，主动吸取随后结算。
+EffectResult drain_after_attack(BattleContext* ctx, const EffectArgs& args) {
+    const int owner = args.int_args[0], target = args.int_args[1];
+    const auto& d = ctx->resolvedDamage;
+    if (d.attackerId == owner && d.defenderId == target && d.isRed && d.final > args.int_args[2])
+        ratio_absorb::apply(ctx, owner, target, args.int_args[3]);
+    return EffectResult::kOk;
+}
+
 EffectResult effect_1088_dealt_threshold_drain(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1088, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 4, 1088, args,
@@ -118,23 +128,14 @@ EffectResult effect_1088_dealt_threshold_drain(BattleContext* ctx, const EffectA
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && args.int_args[1] >= 0 && args.int_args[1] <= 1,
                      1088, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(threshold > 0 && denom > 0, 1088, args, "需要 阈值/分母 > 0");
-    ctx->register_damage_effect(
-        DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
-        [owner, threshold, denom](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner != owner) {
-                return;
-            }
-            const DamageSnapshot& d = c->resolvedDamage;
-            if (d.attackerId != owner || d.defenderId < 0 || d.defenderId > 1) {
-                return;
-            }
-            if (!d.isRed || d.final <= threshold) {
-                return;   // "造成的攻击伤害高于{0}"（严格大于）
-            }
-            if (g_core && g_core->drain_hp) {
-                g_core->drain_hp(c, /*actor=*/owner, /*target=*/d.defenderId, denom);
-            }
-        });
+    // 同 1106。只在本次行动结算，未命中不登记，避免跨技能沿用前次伤害。
+    const State trigger = ctx->is_second_mover(owner)
+        ? State::BATTLE_SECOND_AFTER_ACTION : State::BATTLE_FIRST_AFTER_ACTION;
+    Effect e(1088, 0, owner, 1, EffectArgs({owner, args.int_args[1], threshold, denom}),
+             &drain_after_attack);
+    auto node = std::make_unique<ContinuousEffect>(e, trigger, owner, 1, ctx->roundCount);
+    node->source_id_ = 1088;
+    ctx->register_skill_effect(trigger, owner, std::move(node));
     return EffectResult::kOk;
 }
 

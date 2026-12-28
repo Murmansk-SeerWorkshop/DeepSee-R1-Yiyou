@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K237 周期吸取族 —— effect 665（1 宏 / 1 行）
 //（奥德迪尔 2929；author k-prod-6 2026-10-08 立单，号段 3810-3819）
 //
@@ -19,6 +20,7 @@
 // 场景回归：test/scenario/scenario_3810_periodic_drain.cpp（号段 3810-3819）。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -69,11 +71,7 @@ EffectResult k237_665_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
         return EffectResult::kOk;
     }
     const int drain = resolve_pet_max_hp(foe) / row.drain_denom;
-    if (drain <= 0) {
-        return EffectResult::kOk;
-    }
-    (void)g_core->deal_pink_damage(ctx, opp, drain, DamageKind::PERCENT_VALUE, owner);
-    (void)g_core->heal_amount(ctx, owner, drain);
+    (void)absorb_hp::take(ctx, owner, opp, drain, DamageKind::PERCENT_VALUE);
     return EffectResult::kOk;
 }
 

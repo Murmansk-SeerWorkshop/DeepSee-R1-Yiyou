@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+// 实测：未消除不补，消除后异常未生效才补。
 #include <utils/sbs_rand.h>
 // 场景 158：不灭地威·萨瑞卡 3637 技能组（2026-09-27）
 //
@@ -8,7 +10,7 @@
 //   不动神威 24300 [502]     直接攻击降对手 1/4 HP
 //   憾地之力 26194 [1154]    每回合附加 200 固伤（体力低于对手翻倍）
 //   斗志激昂 26195 [1351]    350 护罩，消失时封对手 1 次攻击技
-//   尖角突袭 32175 [1138]    消回合成功 50% 害怕 / 未成功 100% 疲惫
+//   尖角突袭 32175 [1138]    消回合成功 50% 害怕 / 消除成功但害怕未落地才补疲惫
 //   流沙封魂阵 32177 [871+540+723]  下2回合伤害≥280；后手必暴+对手先制-3
 #include <cstdlib>
 #include <iostream>
@@ -153,40 +155,24 @@ int main() {
 
     //========== T6 憾地之力 1154：每回合附加 200 固伤（低血翻倍）==========
     {
-        // 非低血：附加 200（自身满血 4000 > 守方 3000 → 不翻倍）
-        {
-            ScenarioBattle b(scenario::make_party(sarika(kHanDi)),
-                             scenario::make_party(foe_pet(/*hp=*/3000)));
+        // 萨瑞卡 M2-2、M2-3。1154 在红伤前已经落地。双方用属性技，隔离红伤，
+        // 实测窗口内对方用属性技，无受攻补吸。第二轮比较体力时仍分别处于原来的高低档。
+        for (bool low : {false, true}) {
+            auto p = sarika(kHanDi);
+            p.skills[1] = Skills(kBuff);
+            if (low) p.hp = 500;
+            const int max_hp = low ? 6000 : 3000;
+            ScenarioBattle b(scenario::make_party(p), scenario::make_party(foe_pet(max_hp)));
             b.start();
-            BattleContext& ctx = b.ctx();
             use0(b);
+            const int extra = low ? 400 : 200;
+            CHECK_EQ(b.pet(1).hp, max_hp - extra, "T6 施放当轮已附伤一次");
+            const int before = b.pet(1).hp;
+            CHECK((b.pet(0).hp < before) == low, "T6 第二轮高低档未变");
             b.submit_operation(0, BattleFsm::ActionType::SELECT_SKILL, 1);
-            ctx.debug_step_mode = true;
-            b.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 1);
-            b.step_past(State::BATTLE_FIRST_ATTACK_DAMAGE);
-            ctx.debug_step_mode = false;
-            const int red_only = ctx.getPet(1).hp;
+            b.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 0);
             b.drive();
-            CHECK_EQ(ctx.getPet(1).hp, red_only - 200,
-                     "T6 体力不低于对手：附加 200 固伤");
-        }
-        // 低血：翻倍 400
-        {
-            ScenarioBattle b(scenario::make_party(sarika(kHanDi)),
-                             scenario::make_party(foe_pet()));
-            b.start();
-            BattleContext& ctx = b.ctx();
-            ctx.getPet(0).hp = 500;   // 低于对手（6000）
-            use0(b);
-            b.submit_operation(0, BattleFsm::ActionType::SELECT_SKILL, 1);
-            ctx.debug_step_mode = true;
-            b.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 1);
-            b.step_past(State::BATTLE_FIRST_ATTACK_DAMAGE);
-            ctx.debug_step_mode = false;
-            const int red_only2 = ctx.getPet(1).hp;
-            b.drive();
-            CHECK_EQ(ctx.getPet(1).hp, red_only2 - 400,
-                     "T6 体力低于对手：固伤翻倍 400");
+            CHECK_EQ(before - b.pet(1).hp, extra, "T6 再用技能附加 200，低血翻倍为 400");
         }
         std::cout << "  [T6] 憾地之力 1154 通过\n";
     }
@@ -231,15 +217,15 @@ int main() {
                   "T8 成功分支：50% 害怕（未中不叠加疲惫，本分支二者相容观察）");
             std::cout << "  [T8a] 尖角突袭 消除成功分支 通过\n";
         }
-        // 不挂回合类 → 消除失败 → 100% 疲惫
+        // 不挂回合类 → 消除失败 → 不疲惫
         {
             ScenarioBattle b(scenario::make_party(sarika(kJianJiao)),
                              scenario::make_party(foe_pet()));
             b.start();
             BattleContext& ctx = b.ctx();
             use0(b, /*foe_slot=*/2);
-            CHECK(ctx.has_active_abnormal_status(1, kFatigue),
-                  "T8 消除失败：100% 疲惫");
+            CHECK(!ctx.has_active_abnormal_status(1, kFatigue),
+                  "T8 消除失败：不疲惫");
             std::cout << "  [T8b] 尖角突袭 消除失败分支 通过\n";
         }
     }

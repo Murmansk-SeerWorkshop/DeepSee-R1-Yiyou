@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J269 · 击败后下只登场族 —— 2 宏/18 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -38,6 +39,7 @@
 // 场景回归：test/scenario/scenario_6000_defeat_next_entry.cpp（号段 6000-6009）。
 
 #include "common.h"
+#include "add18_next.h"
 
 #include <vector>
 
@@ -49,9 +51,6 @@ constexpr int kStatMap[6] = {0, 2, 1, 3, 4, 5};
 constexpr int k601PendingBase = 996010100;   // +opp*10 + i：六槽待生效增量
 constexpr int k601ArmedBase = 996010200;     // +opp：pending 已武装
 constexpr int k601AuditBase = 996012200;     // +opp：实际施加槽数
-constexpr int k2162PendingBase = 992162100;  // +opp：待生效异常码（-1/0=无）
-constexpr int k2162ConsumedBase = 992162200; // +self：本次施放的"下次"已消费
-constexpr int k2162AuditBase = 992162300;    // +opp：异常落地(1/0)
 
 bool anomaly_landed(ApplyAnomalyResult r) {
     switch (r) {
@@ -92,7 +91,7 @@ EffectResult effect_601_defeat_next_stats(BattleContext* ctx, const EffectArgs& 
             }
             c->plugin_storage[k601ArmedBase + opp] = 1;
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[self], 2162);
 
     // ② 下只登场：actor=登场方（不是 target）。
     ctx->event_center_.register_watcher(
@@ -149,47 +148,7 @@ EffectResult effect_2162_defeat_next_anomaly(BattleContext* ctx, const EffectArg
                      args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 2162, args, "异常码越界");
 
-    // 每次施放重置"本次施放的 next-kill 已消费"标记。
-    ctx->plugin_storage[k2162ConsumedBase + self] = 0;
-
-    // ① 持久击败探针：只认自身归因；消费标记防"每次击败都触发"。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_DEATH, self, /*start=*/0, /*rounds=*/0, /*once=*/false,
-        [self, opp, anomaly](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != opp || ev.actor != self) {
-                return;
-            }
-            const auto consumed = c->plugin_storage.find(k2162ConsumedBase + self);
-            if (consumed != c->plugin_storage.end() && any_int_or(consumed->second) != 0) {
-                return;   // "下次"已用
-            }
-            c->plugin_storage[k2162ConsumedBase + self] = 1;
-            c->plugin_storage[k2162PendingBase + opp] = anomaly;
-        },
-        WatcherScope::TEAM);
-
-    // ② 下只登场：actor=登场方。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_ENTER_STAGE, self, ctx->roundCount, /*rounds=*/0, /*once=*/false,
-        [self, opp](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.actor != opp) {
-                return;
-            }
-            const auto it = c->plugin_storage.find(k2162PendingBase + opp);
-            if (it == c->plugin_storage.end()) {
-                return;
-            }
-            const int anomaly = any_int_or(it->second, -1);
-            c->plugin_storage[k2162PendingBase + opp] = 0;   // 只作用于"下只"
-            if (anomaly < 0 || !g_core || !g_core->apply_anomaly_checked) {
-                return;
-            }
-            const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
-                c, opp, anomaly, random_anomaly_duration(), self, /*chance=*/100,
-                ChanceSource::Skill);
-            c->plugin_storage[k2162AuditBase + opp] = anomaly_landed(r) ? 1 : 0;
-        },
-        WatcherScope::TEAM);
+    add18_next::arm(ctx, self, anomaly);
     return EffectResult::kOk;
 }
 

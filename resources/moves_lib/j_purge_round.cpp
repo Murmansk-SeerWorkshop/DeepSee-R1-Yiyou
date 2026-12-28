@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J1 · 消回合成功族四批 —— 24 宏/181 载体（2026-10-01，worktree ../agents/j1）
 //
 // E2（e_break_round.cpp）/ F1（f_break_round2.cpp）/ G1（g_break_round3.cpp）直系后续批，
@@ -13,7 +14,7 @@
 //   1370×9  令对手{0}，未触发则{1}回合封回血 → 797 HEAL_BLOCK 票（4399：6=害怕/5=冻伤/20=失明 ✓）
 //   1381×15 {0}回合免疫并反弹异常 → 191 同款（Modern 层 ANOMALY 票 + grant_reflect）
 //   1423×23 {0}%令对手{1}，未触发则回 1/{2} → checked 申报 + heal_max_hp_fraction
-//   1523×20 吸取对手{0}点体力 → 870 同款点数吸取（直写 hp + 按实际扣减回血）
+//   1523×20 吸取对手{0}点体力 → 870 同款点数吸取（直写 hp + 按应吸的量回血）
 //   1817×1  下回合必定先手    → grant_guaranteed_first（内核"下一回合必先"正道）
 //   2195×5  对手下{0}回合先制-{1} → 979 窗口同款（MOVE_RIGHT 单桶 + 共享先制 tick，bonus 取负、挂对手）
 //   2299×3  对手攻击技能 PP 归零 → pp_zero_slot 逐槽（只打非属性槽；pp<=0/无限槽跳过）
@@ -42,6 +43,9 @@
 // 场景回归：test/scenario/scenario_890_purge_round4.cpp（场景段 890-894）。
 
 #include "common.h"
+#include "damage_conversion.h"
+#include "add02_heal.h"
+#include "add09_carrier.h"
 
 #include <memory>
 
@@ -163,9 +167,7 @@ EffectResult effect_1332_break_then_random_anomalies(BattleContext* ctx,
 }
 
 // ── 1343 —— 消除对手回合类效果，消除成功则下{0}次受到的伤害转化为自身体力 ──
-// 计次版 1219：EVENT_TAKE_DAMAGE watcher（窗口 9 回合防泄漏，1036 同款；"下{0}次"无回合
-// 限定 → 不做 1219 的当回合过滤——SKILL_EFFECT 桶晚于本次伤害管线，watcher 天然不含当次）。
-// 1:1 全额 heal_amount（1219 转化口径）。全库切片 {0} 恒 1，参数驱动实现不特判。
+// 计次版。下场解除，不受断回合影响。
 EffectResult effect_1343_break_then_damage_to_heal(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1343, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1343, args,
@@ -181,20 +183,7 @@ EffectResult effect_1343_break_then_damage_to_heal(BattleContext* ctx, const Eff
     if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
         return EffectResult::kOk;   // 消除失败 → 无转化
     }
-    auto remaining = std::make_shared<int>(times);
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/9,
-        /*once=*/false,
-        [owner, remaining](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != owner || *remaining <= 0 || !g_core || !g_core->heal_amount) {
-                return;
-            }
-            if (ev.amount > 0) {
-                g_core->heal_amount(c, owner, ev.amount);   // 1:1 全额转化（1219 口径）
-                --*remaining;
-            }
-        },
-        WatcherScope::TEAM);   // 跨回合窗口必须 TEAM（1219 同款选型）
+    damage_conversion::install(ctx, owner, ctx->roundCount, 0, 1343180, times);
     return EffectResult::kOk;
 }
 
@@ -215,17 +204,14 @@ EffectResult effect_1370_break_then_anomaly_or_heal_block(BattleContext* ctx,
     if (!g_core || !g_core->break_round_effects) {
         return EffectResult::kOk;
     }
-    if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
-        return EffectResult::kOk;   // 消除失败 → 两个子句都不走
-    }
     // chance=100 申报（模板无概率子句；闸门管道统一管辖，实际概率以申报值为准）
-    if (anomaly_landed(checked_apply(ctx, opp, anomaly, owner, 100))) {
+    // 实测：消除成功才判异常和补偿。
+    if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) return EffectResult::kOk;
+    if (anomaly_triggered(checked_apply(ctx, opp, anomaly, owner, 100))) {
         return EffectResult::kOk;   // 触发：无补偿
     }
-    ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/rounds, /*source_id=*/1370,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/1370);
+    // 只封对手自身技能的恢复。
+    skill_heal::block(ctx, owner, 1370, rounds, 0);
     return EffectResult::kOk;
 }
 
@@ -246,13 +232,20 @@ EffectResult effect_1381_break_then_anomaly_reflect(BattleContext* ctx, const Ef
     if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
         return EffectResult::kOk;   // 消除失败 → 不授予
     }
+    // effect_des 313: the immunity and reflection are the same dispellable window.
+    // The reflect rule is already removed by a round break. Bind immunity to its epoch too.
+    const int epoch = ctx->round_effect_valid_id[owner];
     ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(), /*anomaly_mask=*/0,
                         /*duration_rounds=*/rounds, /*source_id=*/1381,
                         /*soul_immunity=*/false, EffectScope::ON_STAGE,
                         /*counts=*/0, /*source_effect_id=*/1381,
-                        /*tier=*/ImmunityTier::Modern);
+                        /*tier=*/ImmunityTier::Modern,
+                        [owner, epoch](const BattleContext* c, int) {
+                            return c->round_effect_valid_id[owner] == epoch;
+                        });
     ctx->rule_center_.grant_reflect(owner, /*source_slot=*/-1, /*source_effect_id=*/1381,
-                                    /*target=*/owner, /*rounds=*/rounds);
+                                    /*target=*/owner, rounds, EffectScope::ON_STAGE, 0,
+                                    ctx->round_effect_start_round(owner, rounds));
     return EffectResult::kOk;
 }
 
@@ -270,20 +263,19 @@ EffectResult effect_1423_break_then_anomaly_or_heal(BattleContext* ctx, const Ef
                      "需要双方侧位合法且 denom>0");
     EFFECT_ARG_GUARD(chance >= 0 && chance <= 100, 1423, args, "需要 0 ≤ 概率 ≤ 100");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1423, args, "异常码非法");
-    if (!g_core || !g_core->break_round_effects || chance <= 0) {
+    if (!g_core || !g_core->break_round_effects) {
         return EffectResult::kOk;
     }
-    if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
-        return EffectResult::kOk;   // 消除失败 → 两个子句都不走
-    }
-    if (!anomaly_landed(checked_apply(ctx, opp, anomaly, owner, chance))) {
+    // 实测：消除成功才判异常和补偿。
+    if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) return EffectResult::kOk;
+    if (chance == 0 || !anomaly_triggered(checked_apply(ctx, opp, anomaly, owner, chance))) {
         (void)heal_max_hp_fraction(ctx, owner, denom);   // 未触发补偿（吃封回血）
     }
     return EffectResult::kOk;
 }
 
 // ── 1523 —— 消除对手回合类效果，消除成功则吸取对手{0}点体力 ──
-// 870 同款点数吸取（引擎无平吸原语：直写 hp + 按实际扣减回血，吃封回血）。
+// 870 同款点数吸取（引擎无平吸原语：直写 hp + 按应吸的量回血，吃封回血）。
 EffectResult effect_1523_break_then_drain_fixed(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1523, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1523, args,
@@ -299,15 +291,7 @@ EffectResult effect_1523_break_then_drain_fixed(BattleContext* ctx, const Effect
     if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
         return EffectResult::kOk;   // 消除失败 → 不吸取
     }
-    ElfPet& foe = ctx->getPet(opp);
-    if (foe.hp <= 0) {
-        return EffectResult::kOk;
-    }
-    const int drained = std::min(amount, foe.hp);
-    foe.hp -= drained;
-    if (drained > 0) {
-        (void)g_core->heal_amount(ctx, owner, drained);
-    }
+    (void)g_core->drain_hp_amount(ctx, owner, opp, amount);
     return EffectResult::kOk;
 }
 
@@ -426,17 +410,15 @@ EffectResult effect_2390_break_then_attack_fullnull(BattleContext* ctx, const Ef
     if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
         return EffectResult::kOk;   // 消除失败 → 不挂窗
     }
-    // rounds={0}+2 / register=下回合：票被两条生命周期规则复合计账（授予回合的
-    // tick_rounds 先扣 1 + window_expired 按 register 偏移比较），实测 {0}+2 恰好
-    // 覆盖"下{0}回合"（R2..R{0}+1 nullified、R{0}+2 过期，场景 890 T16 实证）。
     (void)ctx->rule_center_.grant_attack_nullify(
         /*bearer=*/owner, /*source_effect_id=*/2390, /*suppress=*/opp,
-        /*rounds=*/rounds + 2, /*register_round=*/ctx->roundCount + 1, EffectScope::ON_STAGE);
+        rounds, ctx->round_effect_start_round(owner, rounds, EffectWindowKind::NextRounds),
+        EffectScope::ON_STAGE);
     return EffectResult::kOk;
 }
 
 // ── 2034 —— 消除对手回合类效果，消除成功则{0}%令对手{1}，未触发则{2}回合内自身受到的攻击伤害减少{3}% ──
-// 未触发补偿 = REDUCE_PCT 回合窗（1287 计次减伤同通道，计次改回合界 [r0, r0+{2}-1]，InRounds）。
+// 未触发补偿 = 通用减伤加算的回合窗（[r0, r0+{2}-1]，InRounds）。
 EffectResult effect_2034_break_then_anomaly_or_mitigate(BattleContext* ctx,
                                                         const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 2034, args, "需要 ctx");
@@ -453,27 +435,24 @@ EffectResult effect_2034_break_then_anomaly_or_mitigate(BattleContext* ctx,
     EFFECT_ARG_GUARD(chance >= 0 && chance <= 100 && pct > 0 && pct < 100, 2034, args,
                      "需要 0 ≤ 概率 ≤ 100 且 0 < 减伤 < 100");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 2034, args, "异常码非法");
-    if (!g_core || !g_core->break_round_effects || chance <= 0) {
-        return EffectResult::kOk;
+    if (!g_core || !g_core->break_round_effects) return EffectResult::kOk;
+    // 实测：消除成功才判异常和补偿。
+    if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) return EffectResult::kOk;
+    if (chance > 0) {
+        const ApplyAnomalyResult r = checked_apply(ctx, opp, anomaly, owner, chance);
+        if (anomaly_triggered(r)) return EffectResult::kOk;
     }
-    if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
-        return EffectResult::kOk;   // 消除失败 → 两个子句都不走
-    }
-    if (anomaly_landed(checked_apply(ctx, opp, anomaly, owner, chance))) {
-        return EffectResult::kOk;   // 触发：无补偿
-    }
-    const int r0 = ctx->roundCount;
+    const int start = ctx->round_effect_start_round(owner, rounds);
+    const int epoch = ctx->round_effect_valid_id[owner];
+    register_round_effect(ctx, State::BATTLE_ROUND_START, owner, 2034, rounds, {owner},
+        [](BattleContext*, const EffectArgs&) { return EffectResult::kOk; });
     ctx->register_damage_effect(
         DamagePhase::REDUCE_PCT, owner, DamageEffectCategory::MITIGATE,
-        [owner, pct, r0, rounds](BattleContext* c, int) {
-            if (!c || c->roundCount > r0 + rounds - 1) {
-                return;   // "{2}回合内"含当回合（InRounds 窗口，950/766 同款口径）
-            }
-            if (c->resolvedDamage.defenderId != owner) {
-                return;   // 只减自身受击（1287 同款判定）
-            }
-            c->resolvedDamage.final = c->resolvedDamage.final * (100 - pct) / 100;
-        });
+        [owner, pct, start, rounds, epoch](BattleContext* c, int) {
+            if (c->roundCount < start || c->roundCount >= start+rounds ||
+                c->round_effect_valid_id[owner] != epoch || c->resolvedDamage.defenderId != owner) return;
+            c->resolvedDamage.reduce_general(pct);
+        }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
     return EffectResult::kOk;
 }
 
@@ -577,10 +556,9 @@ EffectResult effect_2452_break_then_anomaly_or_all_down(BattleContext* ctx,
     if (!g_core || !g_core->break_round_effects || !g_core->stat_drop) {
         return EffectResult::kOk;
     }
-    if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
-        return EffectResult::kOk;   // 消除失败 → 两个子句都不走
-    }
-    if (anomaly_landed(checked_apply(ctx, opp, anomaly, owner, 100))) {
+    // 实测：消除成功才判异常和补偿。
+    if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) return EffectResult::kOk;
+    if (anomaly_triggered(checked_apply(ctx, opp, anomaly, owner, 100))) {
         return EffectResult::kOk;   // 触发：无补偿
     }
     for (int slot = 0; slot < BattleContext::kAbilityLevelSlotCount; ++slot) {

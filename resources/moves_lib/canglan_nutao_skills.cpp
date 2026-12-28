@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 怒涛·沧岚（神谕 3740）技能组（精灵王线批 A，2026-09-24）
 //
 // 官方效果文本 = effect_info 表（args_num 为参数个数）。本组效果 id：
@@ -19,7 +20,12 @@
 //
 // 时点选择：默认 BATTLE_FIRST_SKILL_EFFECT（skills.cpp effect_register_state 缺省），
 // 伤害结算后才能判定的（1019/1082）走 AFTER_ACTION —— 需要内核 switch 收录（已加）。
+#include "foe_bound.h"
 #include "common.h"
+#include "../absorb.h"
+#include "add09_carrier.h"
+#include "add07_shields.h"
+#include "limited_skill.h"
 #include "../nutao_runtime.h"
 
 #include <any>
@@ -61,9 +67,10 @@ EffectResult effect_581_same_element(BattleContext* ctx, const EffectArgs& args)
     return EffectResult::kOk;
 }
 
-// ── 901 —— 消除对手回合类效果，消除成功则{0}（6 参：2=异常id 3=回合 …）──
+// ── 901 —— 消除对手回合类效果，消除成功则{0}（六参=官方能力序六项变化）──
+// 官方序 0攻/1防/2特攻/3特防/4速/5命中 → 引擎槽 0攻/1特攻/2防/3特防/4速/5命中。
 EffectResult effect_901_break_then(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4) {
+    if (!ctx || !args.int_args || args.int_count < 8) {
         return EffectResult::kOk;
     }
     const int owner = args.int_args[0];
@@ -78,11 +85,22 @@ EffectResult effect_901_break_then(BattleContext* ctx, const EffectArgs& args) {
     if (br != BreakResult::SUCCESS) {
         return EffectResult::kOk;
     }
-    // 成功分支：{0}={1}回合{2}（异常施加）… 官方 901 参数排布随技能而异，
-    // 沧岚 901 行 = 「消除成功则对手冰封」两参 —— args[2]=异常id。
-    if (args.int_count >= 3 && args.int_args[2] > 0 && g_core->apply_anomaly) {
-        g_core->apply_anomaly(ctx, target, args.int_args[2],
-                              args.int_count >= 4 ? args.int_args[3] : 1, owner);
+    // 901 六参 = 消除成功后自身的六项能力等级变化（官方语义序，须换到引擎槽）。
+    // 不是异常 id/回合；0 表示该项不变。
+    static constexpr int kOfficialToEngine[6] = {0, 2, 1, 3, 4, 5};
+    for (int i = 0; i < 6; ++i) {
+        const int delta = args.int_args[2 + i];
+        if (delta == 0) {
+            continue;
+        }
+        const int slot = kOfficialToEngine[i];
+        if (delta > 0) {
+            if (g_core->stat_change) {
+                g_core->stat_change(ctx, owner, slot, delta);
+            }
+        } else if (g_core->stat_drop) {
+            (void)g_core->stat_drop(ctx, owner, slot, -delta, owner);
+        }
     }
     return EffectResult::kOk;
 }
@@ -96,22 +114,18 @@ EffectResult effect_1019_high_damage_seal(BattleContext* ctx, const EffectArgs& 
     const int target = args.int_args[1];
     const int threshold = args.int_args[2];
     const int rounds = args.int_args[3];
-    if (ctx->ws.raw_attack_damage[owner] <= threshold) {
+    if (ctx->resolvedDamage.attackerId != owner || ctx->resolvedDamage.final <= threshold) {
         return EffectResult::kOk;
     }
     if (g_core && g_core->seal_skill) {
-        // 属性技能封（HIT_INVALID_ATTRIBUTE 语义走封属票 attribute=true, attack=false）
-        g_core->seal_skill(ctx, owner, target, /*effect_id=*/1019, /*attribute=*/true,
-                           /*attack=*/false, /*count=*/0, rounds, /*penetrable=*/false,
-                           /*source_slot=*/ctx->on_stage[owner], EffectScope::ON_STAGE,
-                           /*hit_invalid=*/true, /*chance_pct=*/100,
-                           /*consumed_when_pierced=*/false);
+        // effect_info 1019 是属性技能无效，触发无效补偿。
+        foe_bound::in_rounds(ctx, owner, 1019, SealKind::SEAL_ATTRIBUTE, rounds, false);
     }
     return EffectResult::kOk;
 }
 
 // ── 1082 —— 造成的伤害低于{0}：附加自身最大体力{1}%百分比伤害（伤害落地后判）──
-EffectResult effect_1082_low_damage_pink(BattleContext* ctx, const EffectArgs& args) {
+EffectResult settle_1082_low_damage_pink(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 4) {
         return EffectResult::kOk;
     }
@@ -119,13 +133,27 @@ EffectResult effect_1082_low_damage_pink(BattleContext* ctx, const EffectArgs& a
     const int target = args.int_args[1];
     const int threshold = args.int_args[2];
     const int pct = args.int_args[3];
-    if (ctx->ws.raw_attack_damage[owner] >= threshold) {
+    if (ctx->resolvedDamage.final >= threshold) {   // 打出去的伤害（含永恒之水等增伤），与 1019、1256 同口径
         return EffectResult::kOk;
     }
     if (g_core && g_core->deal_pink_damage) {
         const int max_hp = nutao_max_hp(ctx->getPet(owner));
         g_core->deal_pink_damage(ctx, target, max_hp * pct / 100, DamageKind::PERCENT_VALUE, owner);
     }
+    return EffectResult::kOk;
+}
+
+// 红伤结算后才比较门槛。
+EffectResult effect_1082_low_damage_pink(BattleContext* ctx, const EffectArgs& args) {
+    if (!ctx || !args.int_args || args.int_count < 4)
+        return EffectResult::kOk;
+    const int side = args.int_args[0];
+    const State st = ctx->is_second_mover(side) ? State::BATTLE_SECOND_AFTER_ACTION
+                                                : State::BATTLE_FIRST_AFTER_ACTION;
+    Effect e(1082, 0, side, -1, args, &settle_1082_low_damage_pink);
+    auto ce = std::make_unique<ContinuousEffect>(e, st, side, 1, ctx->roundCount);
+    ce->source_id_ = 1082;
+    ctx->register_skill_effect(st, side, std::move(ce));
     return EffectResult::kOk;
 }
 
@@ -139,10 +167,14 @@ EffectResult effect_1155_scaling_pink(BattleContext* ctx, const EffectArgs& args
     const int base_pct = args.int_args[2];
     const int step = args.int_args[3];
     const int cap_pct = args.int_args[4];
-    // 连用计数（per-pet storage，按技能 id 分槽；"连续使用"官方口径跨下场保留）
+    const int slot = ctx->executing_skill_slot(owner);
+    if (slot < 0 || slot >= 5) return EffectResult::kOk;
     auto& store = ctx->getPet(owner).soulmark_storage;
-    const int key = 1155000 + owner;
-    const int uses = store.count(key) ? any_int_or(store[key]) : 0;
+    const int key = 1155000 + 2 * slot;
+    const int seq = ctx->skill_use_seq[owner];
+    const int uses = store.count(key+1) && any_int_or(store[key+1]) + 1 == seq
+        ? any_int_or(store[key]) : 0;
+    store[key+1] = seq;
     store[key] = uses + 1;
     int pct = base_pct + step * uses;   // 本次为第 uses+1 次 → 增幅按已用次数
     if (pct > cap_pct) {
@@ -219,7 +251,7 @@ EffectResult effect_1326_buff_shield_double(BattleContext* ctx, const EffectArgs
     if (!g_core || !g_core->stat_change) {
         return EffectResult::kOk;
     }
-    for (int stat = 0; stat < 5; ++stat) {   // 攻/特攻/防/特防/速
+    for (int stat = 0; stat < BattleContext::kAbilityLevelSlotCount; ++stat) {   // 全属性含命中
         g_core->stat_change(ctx, owner, stat, boost);
     }
     return EffectResult::kOk;
@@ -235,11 +267,13 @@ EffectResult effect_1399_break_or_immune(BattleContext* ctx, const EffectArgs& a
     if (!g_core || !g_core->break_round_effects) {
         return EffectResult::kOk;
     }
-    if (g_core->break_round_effects(ctx, target) == BreakResult::SUCCESS) {
-        if (args.int_args[2] > 0 && g_core->apply_anomaly) {
-            g_core->apply_anomaly(ctx, target, args.int_args[2], 1, owner);
-        }
-        return EffectResult::kOk;
+    // 实测：消除成功才判异常和补偿。
+    if (g_core->break_round_effects(ctx, target) != BreakResult::SUCCESS) return EffectResult::kOk;
+    {
+        // 词条 319：异常没落地（免疫、转化）同样算未触发，走次免分支。
+        const auto r = g_core->apply_anomaly_checked(ctx, target, args.int_args[2],
+            random_anomaly_duration(), owner, 100, ChanceSource::Skill);
+        if (anomaly_triggered(r)) return EffectResult::kOk;
     }
     ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
                         /*anomaly_mask=*/0, /*duration_rounds=*/0, /*source_id=*/0,
@@ -264,61 +298,56 @@ EffectResult effect_1751_shield_with_deathrattle(BattleContext* ctx, const Effec
     }
     const int source = 175100 + owner;
     ctx->getPet(owner).shield_bank_.add(/*priority=*/0, shield, source, /*duration=*/0);
+    self_shield::expire_on_leave(ctx, owner, 1751, source);
     if (g_core) {
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_SHIELD_BROKEN, owner, ctx->roundCount, 0, /*once=*/false,
+        limited_skill::watch(ctx, owner, 1751, EventType::EVENT_SHIELD_BROKEN,
+            WatcherScope::ON_STAGE, 0,
             [owner, dmg, chance, anomaly, source](BattleContext* wctx, const BattleEvent& ev) {
-                (void)ev;
+                if (ev.target != owner) return false;
                 if (!wctx) {
-                    return;
+                    return false;
                 }
-                // 只认自己 source 的盾没了才结算亡语（护盾被击破即从 bank 移除，
-                // 亡语在移除事件后触发——查不到自己 source 即"破的是我这笔"之前已结算完，
-                // 故用 once 一次性标记防重入）。
+                // 只认本来源的盾清空，结算后由 watch 注销。
                 if (wctx->getPet(owner).shield_bank_.quantity_of(source) > 0
                     && wctx->getPet(owner).shield_bank_.total() > 0) {
-                    return;   // 还有别的盾在（含自己的没破）→ 不结算
+                    return false;   // 还有别的盾在（含自己的没破）→ 不结算
                 }
                 if (!g_core || !g_core->fixed_damage) {
-                    return;
+                    return false;
                 }
                 g_core->fixed_damage(wctx, 1 - owner, dmg);
-                if (anomaly > 0 && g_core->apply_anomaly
-                    && roll_skill_percent(*wctx, 1751, 0, owner, 1 - owner, chance)) {
-                    g_core->apply_anomaly(wctx, 1 - owner, anomaly, 1, owner);
+                // 0 也是有效异常（34075 麻痹）。概率交给施加原语，保留抗性与反弹。
+                if (is_valid_abnormal_status_id(anomaly) && g_core->apply_anomaly_checked) {
+                    g_core->apply_anomaly_checked(wctx, 1 - owner, anomaly, random_anomaly_duration(),
+                                                  owner, chance, ChanceSource::Skill);
                 }
-            },
-            WatcherScope::TEAM);
+                return true;
+            });
     }
     return EffectResult::kOk;
 }
 
-// ── 2117 —— 将对手所处的{0}转化为{1}（异常转化；解异常+施加新异常的连招语义）──
+// effect_des 310，极渊 M5-2、沧岚 实测：已有异常转化，沿用截止轮，
+// 不重新施加，不再过免疫、反弹或抗性。已存在更长的同类状态时不缩短。
 EffectResult effect_2117_convert_anomaly(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4) {
+    if (!ctx || !args.int_args || args.int_count < 4 || !g_core) {
         return EffectResult::kOk;
     }
-    const int owner = args.int_args[0];
     const int target = args.int_args[1];
-    const int from = args.int_args[2];
-    const int to = args.int_args[3];
-    if (!g_core || !g_core->has_active_anomaly || from <= 0 || to <= 0) {
+    const int from = args.int_args[2], to = args.int_args[3];
+    if (!is_valid_abnormal_status_id(from) || !is_valid_abnormal_status_id(to) || from == to) {
         return EffectResult::kOk;
     }
-    if (!g_core->has_active_anomaly(ctx, target, from)) {
-        return EffectResult::kOk;
-    }
-    if (g_core->cure_anomalies) {
-        const int one = from;
-        g_core->cure_anomalies(ctx, target, &one, 1);
-    }
-    if (g_core->apply_anomaly) {
-        g_core->apply_anomaly(ctx, target, to, 2, owner);
+    const int end = g_core->get_abnormal_status_end_round(ctx, target, from);
+    if (end > ctx->roundCount) {
+        const int prior = g_core->get_abnormal_status_end_round(ctx, target, to);
+        g_core->set_abnormal_status_end_round(ctx, target, from, 0);
+        g_core->set_abnormal_status_end_round(ctx, target, to, std::max(prior, end));
     }
     return EffectResult::kOk;
 }
 
-// ── 2262 —— 对手泪 > 自身水：补齐永恒之水（水月幽溟）──
+// ── 2262 —— 对手泪 > 自身水：再获得等于泪数的永恒之水（水月幽溟）──
 EffectResult effect_2262_sync_water(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 1) {
         return EffectResult::kOk;
@@ -327,21 +356,16 @@ EffectResult effect_2262_sync_water(BattleContext* ctx, const EffectArgs& args) 
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    const int tears = nutao_pub_get(ctx->plugin_storage, kNutaoPubTears + owner);
+    const int tears = nutao_tears(ctx, owner);
     const int water = nutao_pub_get(ctx->plugin_storage, kNutaoPubWater + owner);
     if (tears <= water) {
         return EffectResult::kOk;
     }
-    int gained = tears - water;
-    const int cur = water;
-    if (cur + gained > 8) {
-        gained = 8 - cur;
-    }
-    if (gained > 0) {
-        nutao_pub_set(ctx->plugin_storage, kNutaoPubWater + owner, cur + gained);
-        if (cur + gained >= 8) {
-            nutao_pub_set(ctx->plugin_storage, kNutaoPubWaterLock + owner, 8);
-        }
+    // 沧岚 M2-4：1 水、3 泪加到 4 水，DES 353 满 8 锁定。
+    const int total = std::min(8, water + tears);
+    nutao_pub_set(ctx->plugin_storage, kNutaoPubWater + owner, total);
+    if (total == 8) {
+        nutao_pub_set(ctx->plugin_storage, kNutaoPubWaterLock + owner, total);
     }
     return EffectResult::kOk;
 }
@@ -377,14 +401,7 @@ EffectResult effect_2263_consume_shield(BattleContext* ctx, const EffectArgs& ar
                                   static_cast<int>(AbnormalStatusId::Frostbite), 2, owner);
         }
     }
-    const int tears = nutao_pub_get(ctx->plugin_storage, kNutaoPubTears + owner);
-    int add = stacks;
-    if (tears + add > 4) {
-        add = 4 - tears;
-    }
-    if (add > 0) {
-        nutao_pub_set(ctx->plugin_storage, kNutaoPubTears + owner, tears + add);
-    }
+    nutao_add_tears(ctx, owner, stacks);
     return EffectResult::kOk;
 }
 
@@ -402,30 +419,21 @@ EffectResult effect_2264_haolou_qingtian(BattleContext* ctx, const EffectArgs& a
         return EffectResult::kOk;
     }
     const int water = nutao_effective_water(ctx->plugin_storage, owner);
-    const int tears = nutao_pub_get(ctx->plugin_storage, kNutaoPubTears + owner);
+    const int tears = nutao_tears(ctx, owner);
 
-    int true_part = base / 8 * water;         // 每道水将其中的 1/8 改为真实伤害
-    if (true_part > base) {
-        true_part = base;
+    // 每道水将其中的 1/8 改为真实伤害；每滴泪再把两份各 1/4 从附加改为吸取。
+    const int true_part = base * water / 8;
+    const int true_drain = true_part * tears / 4;
+    const int pink_part = base - true_part;
+    const int pink_drain = pink_part * tears / 4;
+    if (pink_part > pink_drain && g_core->deal_pink_damage) {
+        g_core->deal_pink_damage(ctx, target, pink_part - pink_drain, DamageKind::PERCENT_VALUE, owner);
     }
-    const int drain_part = base / 4 * tears;  // 每滴泪将其中的 1/4 从附加改为吸取
-    const int pink_part = base - true_part - drain_part;
-    if (pink_part > 0 && g_core->deal_pink_damage) {
-        g_core->deal_pink_damage(ctx, target, pink_part, DamageKind::PERCENT_VALUE, owner);
+    if (true_part > true_drain && g_core->deal_true_damage) {
+        g_core->deal_true_damage(ctx, target, true_part - true_drain, owner);
     }
-    if (true_part > 0 && g_core->deal_true_damage) {
-        g_core->deal_true_damage(ctx, target, true_part, owner);
-    }
-    if (drain_part > 0 && g_core->fixed_damage) {
-        // "吸取"（drain_hp_amount 未暴露）：固伤落地后按实际扣血回（封回血生效）。
-        ElfPet& tgt = ctx->getPet(target);
-        const int before = tgt.hp;
-        g_core->fixed_damage(ctx, target, drain_part);
-        const int dealt = before - tgt.hp;
-        if (dealt > 0 && g_core->heal_amount) {
-            g_core->heal_amount(ctx, owner, dealt);
-        }
-    }
+    (void)absorb_hp::take(ctx, owner, target, pink_drain, DamageKind::PERCENT_VALUE);
+    (void)absorb_hp::take(ctx, owner, target, true_drain, DamageKind::TRUE_DMG);
     return EffectResult::kOk;
 }
 

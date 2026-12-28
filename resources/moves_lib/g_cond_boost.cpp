@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // G 组 G3 · 条件增伤族：999×36 / 1360×27 / 609×28（2026-09-29，worktree ../agents/g3）
 //
 // 效果与载体（看板 G3 行；DB 切片 moves.side_effect/side_effect_arg，side_effect.arg_count
@@ -31,12 +32,8 @@
 //   - 1360 "体力高于对手" = **严格 >**（F8 132 "低于"同判据的镜像；相等不算高于）。
 //     模板无"额外" → 通用增伤加算通道 ws.damage_add_pct[owner]（1472 同款；
 //     SKILL_EFFECT 直写、ws 每回合 reset，本效果只管本次攻击，无窗口）。
-//   - 609 条件成立 → ws.skill_power_view[owner] = 现值×2（F8 132 同款物化：赋值自动置
-//     rewritten → 标准变威力重算管线在伤害开跑前以双倍威力重算并覆盖第一次）。
-//     视图在 SKILL_EFFECT 时点已由 resolve_skill_execution materialize 成 skill.power，
-//     value>0 才翻倍（132 同守卫；威力 0 的属性技无红伤可翻，跳过）。
-//   - ⚠️ 通道方向纪律（F6 817 教训）：三条都是**己方造成**侧——999/1360 写
-//     damage_*_mul/pct[owner]、609 写 skill_power_view[owner]，不碰受击侧槽。
+//   - 609 见 《术语一览·六①》:165–167 与圣光灵神（觉）篇 57。仅把既有红伤翻倍。
+//     继承的技能若另有 2468 变威力，按该段重算后的红伤乘二。
 //
 // 动工前三查（2026-09-29）：①内核 grep 无 999/1360/609 硬编码（仅 -999 哨兵等噪声）
 // ②custom_effect_overrides 无这三个 effect_id 行（默认窗口族判定不牵连；三者均
@@ -46,6 +43,7 @@
 // 场景回归：test/scenario/scenario_730_cond_boost.cpp（730 号段，一文件覆盖三效果）。
 
 #include "common.h"
+#include "../damage_amp.h"
 
 namespace {
 
@@ -116,7 +114,7 @@ EffectResult effect_1360_higher_hp_damage_up(BattleContext* ctx, const EffectArg
 // ── 609 —— 若对手{0}，技能威力翻倍 ──
 // int_args = [owner, target, {0}=官方异常码]（切片 [1]=中毒；4399 双载体逐字佐证）。
 // 条件 = 对手处于**指定**异常（has_active_anomaly，671 同查询面、带 K6 虚拟异常视图）；
-// 成立 → skill_power_view[owner] ×2（132 同款：赋值自动置 rewritten → 变威力重算）。
+// 条件成立后红伤独立乘二，保留原威力。
 EffectResult effect_609_foe_status_power_double(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 609, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 609, args,
@@ -134,10 +132,7 @@ EffectResult effect_609_foe_status_power_double(BattleContext* ctx, const Effect
     if (!g_core->has_active_anomaly(ctx, opp, status_id)) {
         return EffectResult::kOk;   // 对手不处于指定异常：威力不翻
     }
-    auto& view = ctx->ws.skill_power_view[owner];
-    if (view.value > 0) {
-        view = view.value * 2;   // 置 rewritten → 标准变威力重算管线（132/1443 同路）
-    }
+    amp_extra(ctx, owner, 100);
     return EffectResult::kOk;
 }
 

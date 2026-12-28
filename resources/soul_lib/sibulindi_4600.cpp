@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 斯布林蒂 4600 —— 魂印 2197「未来链接」（完整版）
 //
 // 官方魂印（DB effect_icon id=1806 / effect_id=2197，pet_id=4600）：
@@ -32,17 +33,18 @@
 //     出口 allowAttackDamagePipeline=false 不写不扣——没有伤害计算就没有"触发"）。
 //   - ③的"主动下场"判定：perform_switch 统一发 EVENT_ENTER_STAGE（主动中切与死亡
 //     换宠都走它），用 plugin_storage 在场快照定位**离场者**；离场者是本人且
-//     pet_death_notified=false（非死亡换宠）才算"主动下场"。同步按登场者层级累计：
+//     switch_cause=ACTIVE（排除死亡与驱逐）才算"主动下场"。同步按登场者层级累计：
 //     ≥3 上限（走 raise/reduce_max_hp_flat 原语）→ ≥2 当前体力 → ≥1 全技能 PP。
 //   - ④死亡账：EVENT_DEATH watcher——队友死清自己全部层级；本人被击败清全队层级，
 //     每清 1 级该精灵回 300 体力（在场走 heal_amount 原语，场下直写、不设复活）+
 //     所有技能 +1 PP（-1 无限制跳过，clamp maxPP）。回补是**增益**，不吃
 //     off_field_stats_protect（那道门只护"减少"）。
-//   - ①的"视为未来奇点/未来指令"互认**待做**（2198/2041 尚未实现；键位已预留）。
+//   - 244 的档位读取在 add18_star.h 与 add16_orders.h，实体层数分账。
 // 待做：②的"受克制最低者"并列口径官方观察；强制离场（驱逐类）是否算"主动下场"。
 #include <effects/future_link.h>
 
 #include "common.h"
+#include <effects/spirit_lifecycle.h>
 
 namespace {
 
@@ -53,7 +55,7 @@ constexpr int kOnStageSnapKey = 990219711;    // plugin_storage[+side]：在场�
 
 EffectResult sibulindi_2197_link_restraint(BattleContext* ctx, const EffectArgs& args);
 
-// ── ③ 主动下场同步（离场者=本人、非死亡换宠）──────────────────────
+// ── ③ 主动下场同步（离场者=本人、主动切换）──────────────────────
 void sync_stats_to_incoming(BattleContext* ctx, int side, int sib_slot, int incoming_slot) {
     const int lv = future_link_level(ctx, side, incoming_slot);
     if (lv <= 0) {
@@ -214,8 +216,8 @@ void on_death(BattleContext* wctx, const BattleEvent& ev, int sib_side, int sib_
 
 void on_enter_stage(BattleContext* wctx, const BattleEvent& ev, int sib_side, int sib_slot) {
     const int actor = ev.actor;
-    if (actor < 0 || actor > 1) {
-        return;
+    if (actor < 0 || actor > 1 || actor != sib_side) {
+        return;   // 只处理己方换宠；对手换宠由对手自己的 watcher 处理
     }
     const int snap_key = kOnStageSnapKey + actor;
     int departer = -1;
@@ -224,8 +226,8 @@ void on_enter_stage(BattleContext* wctx, const BattleEvent& ev, int sib_side, in
     }
     const int entering = wctx->on_stage[actor];
     if (departer >= 0 && departer <= 5 && departer != entering) {
-        // 离场者是本人、且不是死亡换宠 → "主动下场"，按登场者层级做 ③ 同步。
-        if (departer == sib_slot && !wctx->pet_death_notified[actor][departer]) {
+        // effect_icon 1806 只同步主动下场。存活也可能是玄武改判的驱逐。
+        if (departer == sib_slot && ev.switch_cause == static_cast<int>(SwitchCause::ACTIVE)) {
             sync_stats_to_incoming(wctx, actor, sib_slot, entering);
         }
     }

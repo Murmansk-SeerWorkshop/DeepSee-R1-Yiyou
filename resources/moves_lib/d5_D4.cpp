@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D4 · 瀚宇星皇 3291 第五技「万皇宗魄决 30381」缺失效果 1098（夜跑 night-2，2026-09-28）
 //
 // 1098 官方模板（effect_info，args_num=0，全部数字写死在文本里）：
@@ -31,6 +32,7 @@
 // 场景回归：test/scenario/scenario_200_hanyu_3291_1098.cpp。
 
 #include "common.h"
+#include "../add05_star.h"
 
 namespace {
 
@@ -151,6 +153,17 @@ EffectResult effect_1098_wanhuang_arm(BattleContext* ctx, const EffectArgs& args
     }
     const int owner = args.int_args[0];
     if (owner < 0 || owner > 1) {
+        return EffectResult::kOk;
+    }
+    // 完整 903 的梯度、额外行动和先制由站场程序管理，避免双掷。
+    if (ctx->getPet(owner).soulMark.id == 903) {
+        for (State st : {State::BATTLE_FIRST_AFTER_ACTION_END,State::BATTLE_SECOND_AFTER_ACTION_END}) {
+            Effect e(1098,0,owner,0,EffectArgs({owner}),[](BattleContext* b,const EffectArgs& p){
+                star05::arm(b,p.int_args[0],30381);
+                return EffectResult::kOk;
+            });
+            ctx->register_skill_effect(st,owner,std::make_unique<ContinuousEffect>(e,st,owner,1,ctx->roundCount));
+        }
         return EffectResult::kOk;
     }
     // ① 梯度记账（本次掷点已过——首用偏差见文件头）。

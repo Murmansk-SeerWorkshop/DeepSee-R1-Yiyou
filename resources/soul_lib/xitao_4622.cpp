@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 希拓 4622 魂印 —— 战意 / 命运庇护 / 烧伤闭环封锁
 //
 // 官方魂印（effect_icon 2217，4399 问答 992139）：
@@ -22,6 +23,7 @@
 //     概念，待 boss 标记落地后再补例外）。
 //   ★ 回合结束定序：先用**当前**层数结算真伤，再获得新层数（文案顺序：真伤子句在前）。
 #include "common.h"
+#include "../gaia_runtime.h"
 #include <effects/burn_perception.h>
 #include "../burn_trio_runtime.h"
 
@@ -54,7 +56,13 @@ void grant_heal_block_ticket(BattleContext* ctx, int owner) {
         /*duration_rounds=*/0, ctx->roundCount, sid, /*soul=*/false,
         EffectScope::TEAM, /*source_slot=*/-1, /*counts=*/0, /*source_effect_id=*/kXitaoMarkId,
         static_cast<int>(ImmunityTier::Modern),
-        [opp](const BattleContext* c, int) { return is_burn_effective(c, opp); });
+        // 希拓在场存活才封（Fight Lab S2）。机盖反同归待决时例外：希拓刚被弹到 0，机盖那 1 点
+        // 仍要被封，希拓才拉得回来（用户推演定稿，场景 123 E）。
+        [opp, owner](const BattleContext* c, int) {
+            return (c->seerRobot[owner].elfPets[c->on_stage[owner]].hp > 0
+                    || c->plugin_storage.count(kGaiaPubReflectBase + owner))
+                && is_burn_effective(c, opp);
+        });
     ctx->plugin_storage[key] = sid;
 }
 
@@ -65,20 +73,19 @@ void ensure_zhanyi_wiring(BattleContext* ctx) {
     }
     ctx->plugin_storage[kXitaoPipelineWiredKey] = true;
     for (int owner = 0; owner < 2; ++owner) {
-        // 造成的攻击伤害 +5%/层（通用增伤·加法）。
-        ctx->register_default_damage_effect(
-            DamagePhase::AMP, owner, DamageEffectCategory::AMP,
-            [](BattleContext* c, int bucket_owner) {
-                DamageSnapshot& d = c->resolvedDamage;
-                if (d.attackerId != bucket_owner || !d.isRed || d.final <= 0) {
-                    return;
-                }
-                const int n = xitao_zhanyi_stacks(c->getPet(bucket_owner));
-                if (n > 0) {
-                    d.addPct += n * 5;
-                    d.final = d.final * (100 + n * 5) / 100;
-                }
-            });
+        // 造成的攻击伤害 +5%/层：进通用增伤加算槽，进管线时加、算完撤。
+        for (const auto& [phase, sign] : {std::pair{DamagePhase::GUARD_DETECT, 1},
+                                          std::pair{DamagePhase::DETECT, -1}}) {
+            ctx->register_default_damage_effect(
+                phase, owner, DamageEffectCategory::AMP,
+                [sign = sign](BattleContext* c, int bucket_owner) {
+                    const DamageSnapshot& d = c->resolvedDamage;
+                    if (d.attackerId == bucket_owner && d.isRed) {
+                        c->ws.damage_add_pct[bucket_owner] +=
+                            sign * xitao_zhanyi_stacks(c->getPet(bucket_owner)) * 5;
+                    }
+                });
+        }
         // 受到的固定伤害、百分比伤害 -4%/层（粉伤 REDUCE_PCT；真伤不走粉伤管线天然免掉）。
         ctx->register_default_pink_effect(
             PinkDamagePhase::REDUCE_EXTRA, owner,
@@ -135,8 +142,8 @@ EffectResult xitao_round_end(BattleContext* ctx, const EffectArgs& args) {
             g_core->deal_true_damage(ctx, opp, stacks * 10, side);
         }
     }
-    // ② 获得战意：+2，己方场下每有 1 只系别带火系的精灵再 +1（存活、不在场；
-    //    消逝（上限归零）的剔掉）。
+    // ② 获得战意：+2，己方场下每有 1 只系别带火系的精灵再 +1（不在场；
+    //    阵亡但未消逝的仍算，已消逝（上限归零）的剔掉）。
     ElfPet& host = ctx->getPet(side);
     int fire_off_field = 0;
     for (int slot = 0; slot < 6; ++slot) {
@@ -144,7 +151,7 @@ EffectResult xitao_round_end(BattleContext* ctx, const EffectArgs& args) {
             continue;
         }
         const ElfPet& pet = ctx->seerRobot[side].elfPets[slot];
-        if (pet.hp > 0 && pet.numericalBase[NumericalPropertyIndex::HP] > 0
+        if (!ctx->is_vanished(side, slot)
             && (pet.elementalAttributes[0] == kElementFire
                 || pet.elementalAttributes[1] == kElementFire)) {
             ++fire_off_field;
@@ -180,6 +187,7 @@ SOUL_PROGRAM(kXitaoMarkId,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_ROUND_START, &xitao_round_start,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_ROUND_END, &xitao_round_end,
+              // 《时点一览》7④：希拓的附加真伤在新版回合结束后，晚于回合数扣减。
+              SoulMarkNodeRef(State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END, &xitao_round_end,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE)});
 SOUL_MARK_HOOKS(kXitaoMarkId, nullptr, &xitao_exit);

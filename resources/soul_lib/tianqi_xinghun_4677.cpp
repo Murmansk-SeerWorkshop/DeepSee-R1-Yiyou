@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 星盘族（星辰万象·天启星魂 4677：星启 + 条件免疫 + 星盘 12 刻 + 覆宙星回）
 //
 // 官方魂印（4399 图鉴 996676，机制解析=语料 idx=300）：
@@ -19,15 +20,14 @@
 //     但解除后异常已不在身上，同样不发到期事件（不会误转星盘）。
 //   ★ 时序：到期发生在回合扣减点（roundCount=N，第 N+1 回合的收尾段）→ 立即转 1 刻；
 //     "转动星盘"的 ⑤（受伤-99% + 回合结束PP归零）与"下回合结束后再次星启"都落在
-//     **下一回合**（roundCount+1）：shield_round / re_star_at 都记 roundCount+1。
+//     **下一回合**（roundCount+1）：shield_round 记下轮，扣减点锁定本轮再星启。
 //   ★ "期间自身免疫受到的攻击"= 满盘期（dial==12 到回返至 0）：红伤免疫票 +
 //     每回合声明一次额外行动（覆宙星回：120 点神秘·轮回系固定伤害 + dial-1）。
-//   ★ ①的双攻之和是**伤害计算视图**（ws.battle_attrs，登场+每回合重断言，每回合被
-//     sync_workspace_from_on_stage 重基所以必须重写）——不写面板，星启的攻特攻比较、
-//     其他"攻击值高于"类效果仍读原始面板。
+//   ★ ①仅在攻击伤害公式中把两项当前值求和，不改星启比较的面板。
 //   ★ 星赐/星哲"2回合"用 apply_anomaly 的引擎口径（施加时 roundCount 起算），
 //     登场早于首回合 → 恰好覆盖第 1、2 回合，第 3 回合收尾段自然到期 → 转盘。
 #include "common.h"
+#include "../absorb.h"
 #include "../tianqi_runtime.h"
 
 namespace {
@@ -52,7 +52,7 @@ int host_slot(BattleContext* ctx, int side) {
 
 // ── 星启（②）：解除自身异常 → 按攻特攻比较附加星赐/星哲（2回合）──
 // 登场时点调用（ENTER_EXIT_STAGE early 节点：战斗开始 + 每次切换上场都会跑）。
-void star_awaken(BattleContext* ctx, int side) {
+void star_awaken(BattleContext* ctx, int side, int rounds) {
     if (!ctx || side < 0 || side > 1) {
         return;
     }
@@ -68,10 +68,9 @@ void star_awaken(BattleContext* ctx, int side) {
     // ② 攻击值 vs 特攻值（**原始面板**——双攻视图只作用于伤害计算）。
     const int atk = host.numericalProperties[NumericalPropertyIndex::PHYSICAL_ATTACK];
     const int spatk = host.numericalProperties[NumericalPropertyIndex::SPECIAL_ATTACK];
-    if (atk > spatk && g_core && g_core->apply_anomaly) {
-        g_core->apply_anomaly(ctx, side, kStarBlessing, /*duration=*/2, /*actor=*/side);
-    } else if (atk < spatk && g_core && g_core->apply_anomaly) {
-        g_core->apply_anomaly(ctx, side, kStarWisdom, /*duration=*/2, /*actor=*/side);
+    // 星魂篇 42–47、实测：星启的白框附属状态不掷异常抗性。
+    if (atk != spatk && g_core && g_core->apply_anomaly_raw) {
+        g_core->apply_anomaly_raw(ctx, side, atk > spatk ? kStarBlessing : kStarWisdom, rounds, side);
     }
     // 相等：魂印原文只写"高于/低于"，两不满足 → 不附加（字面口径）。
 }
@@ -102,19 +101,6 @@ void grant_star_conditional_immunity(BattleContext* ctx, int side) {
                                    /*soul=*/false, EffectScope::ON_STAGE, /*source_slot=*/-1,
                                    /*counts=*/0, /*source_effect_id=*/kTianqiMarkId,
                                    static_cast<int>(ImmunityTier::Modern), std::move(cond));
-}
-
-// ── ① 双攻之和伤害视图（不写面板；每回合被 sync 重基 → ROUND_START 重断言）──
-void assert_dual_attack_view(BattleContext* ctx, int side) {
-    const int slot = host_slot(ctx, side);
-    if (slot < 0 || ctx->on_stage[side] != slot) {
-        return;   // 只有魂印宿主在场时才改本方视图
-    }
-    ElfPet& host = ctx->seerRobot[side].elfPets[slot];
-    const int sum = host.numericalProperties[NumericalPropertyIndex::PHYSICAL_ATTACK]
-                  + host.numericalProperties[NumericalPropertyIndex::SPECIAL_ATTACK];
-    ctx->ws.battle_attrs[side][NumericalPropertyIndex::PHYSICAL_ATTACK] = sum;
-    ctx->ws.battle_attrs[side][NumericalPropertyIndex::SPECIAL_ATTACK] = sum;
 }
 
 // ── 满盘/回返期"免疫受到的攻击"票的授/刷/撤 ──
@@ -153,12 +139,12 @@ void zero_random_pp(BattleContext* ctx, int actor, int victim) {
         return;
     }
     const int slot = choose_soul_slot(*ctx, kTianqiMarkId, 0, actor, victim, candidates);
-    pet.skills[slot].pp = 0;
+    (void)g_core->pp_zero_slot(ctx, victim, slot, actor);
 }
 
 // ── 到期事件监听（④）：自然到期 → 转盘（满盘不再转）──
 void on_anomaly_expired(BattleContext* ctx, int side, const BattleEvent& ev) {
-    if (ev.target != side) {
+    if (ev.target != side || !onstage_has_soul_mark(ctx, side, kTianqiMarkId)) {
         return;
     }
     TianqiRuntime& state = tianqi_rt(ctx->plugin_storage, side);
@@ -173,7 +159,6 @@ void on_anomaly_expired(BattleContext* ctx, int side, const BattleEvent& ev) {
     tianqi_publish(ctx->plugin_storage, side, state.dial, state.returning);
     // 转盘效果（⑤）与再星启都落在下一回合（tick 时 roundCount 尚未 advance）。
     state.shield_round = ctx->roundCount + 1;
-    state.re_star_at = ctx->roundCount + 1;
     if (state.dial >= kFullDial) {
         state.returning = true;   // 进入回返期间（2208/2209 翻倍档 + 满盘机制开闸）
     }
@@ -182,6 +167,15 @@ void on_anomaly_expired(BattleContext* ctx, int side, const BattleEvent& ev) {
 }
 
 // ── 节点①：ENTER_EXIT_STAGE（early, STAGE）—— 每次登场：星启 + 票 + 监听 + 粉伤管线 ──
+// 主动换宠先完成双方操作，再按登场顺序结算星启与其他登场效果（时点一览 §2）。
+constexpr int kPendingAwaken = 2272001;
+EffectResult finish_star_entry(BattleContext* ctx, const EffectArgs& args) {
+    const int side = resolve_owner_from_args(ctx, args);
+    if (side >= 0 && side < 2 && ctx->getPet(side).on_stage_storage.erase(kPendingAwaken))
+        star_awaken(ctx, side, 2);
+    return EffectResult::kOk;
+}
+
 EffectResult tianqi_enter(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -191,9 +185,11 @@ EffectResult tianqi_enter(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     TianqiRuntime& state = tianqi_rt(ctx->plugin_storage, side);
-    star_awaken(ctx, side);
+    if (ctx->currentState == State::OPERATION_CHOOSE_SKILL_MEDICAMENT)
+        ctx->getPet(side).on_stage_storage[kPendingAwaken] = true;
+    else
+        star_awaken(ctx, side, 2);
     grant_star_conditional_immunity(ctx, side);
-    assert_dual_attack_view(ctx, side);
     sync_attack_immunity(ctx, side, state);
 
     tianqi_publish(ctx->plugin_storage, side, state.dial, state.returning);
@@ -215,13 +211,14 @@ EffectResult tianqi_enter(BattleContext* ctx, const EffectArgs& args) {
         ctx->register_pink_damage_effect(
             PinkDamagePhase::REDUCE_EXTRA, side,
             [side](BattleContext* c, int bucket_owner) {
-                if (!c || bucket_owner != side || c->resolvedPink.target != side) {
+                if (!c || bucket_owner != side || c->resolvedPink.target != side
+                    || !onstage_has_soul_mark(c, side, kTianqiMarkId)) {
                     return;
                 }
                 if (tianqi_rt(c->plugin_storage, side).shield_round != c->roundCount || c->resolvedPink.final <= 0) {
                     return;
                 }
-                c->resolvedPink.final -= c->resolvedPink.final * 99 / 100;
+                c->resolvedPink.final /= 100;
             },
             EffectScope::TEAM);
     }
@@ -238,7 +235,8 @@ EffectResult tianqi_round_start(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     TianqiRuntime& state = tianqi_rt(ctx->plugin_storage, side);
-    assert_dual_attack_view(ctx, side);
+    // 1879「计算攻击伤害时」：分别应用当时的能力等级后求和。
+    ctx->ws.sum_attack_values[side] = onstage_has_soul_mark(ctx, side, kTianqiMarkId);
     // 转盘 shield 红伤半边：-99%（加算槽钳 ±100，单独一条 99 合规）。
     if (state.shield_round == ctx->roundCount && ctx->on_stage[side] == host_slot(ctx, side)) {
         ctx->ws.damage_reduce_mul[side][3] = 99;
@@ -287,7 +285,7 @@ EffectResult tianqi_move_right(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 节点④：ATTACK_DAMAGE（STAGE）—— 物理攻击使用后吸取对手双防和 30% ──
+// ── 节点④：AFTER_ACTION（STAGE）—— 物理攻击使用后吸取对手双防和 30% ──
 // 桶只跑 mover 侧 → 天然只在"她自己攻击"时结算。物理判据读 skill_type_view
 // （28810 转化成物理后也吃本条，与官方"转化为物理攻击"一致）。
 EffectResult tianqi_physical_drain(BattleContext* ctx, const EffectArgs& args) {
@@ -298,48 +296,50 @@ EffectResult tianqi_physical_drain(BattleContext* ctx, const EffectArgs& args) {
     if (side < 0 || side > 1) {
         return EffectResult::kOk;
     }
-    if (ctx->ws.skill_exec_result[side] == SkillExecResult::SKILL_INVALID) {
-        return EffectResult::kOk;   // 未命中不结算
-    }
-    if (ctx->ws.skill_type_view[side] != static_cast<int>(SkillType::Physical)) {
+    // DES 432：使用后不要求命中。控制、空过和换人不经过技能使用。
+    if (!ctx->ws.skill_resolution_ready[side]
+        || ctx->ws.skill_type_view[side] != static_cast<int>(SkillType::Physical)) {
         return EffectResult::kOk;
     }
-    ElfPet& opp = ctx->seerRobot[1 - side].elfPets[ctx->on_stage[1 - side]];
-    if (opp.hp <= 0) {
+    const int target = 1 - side;
+    ElfPet& opp = ctx->getPet(target);
+    // 天启星魂 S1-3 按双防面板；术语一：红伤归零但未判死，仍按应吸量回复。
+    if (!g_core || !g_core->deal_pink_damage || !g_core->heal_amount) {
         return EffectResult::kOk;
     }
-    int amount = (opp.numericalProperties[NumericalPropertyIndex::DEFENSE]
-                  + opp.numericalProperties[NumericalPropertyIndex::SPECIAL_DEFENSE])
-                 * 30 / 100;
-    if (amount > opp.hp) {
-        amount = opp.hp;
-    }
-    if (amount <= 0) {
-        return EffectResult::kOk;
-    }
-    opp.hp -= amount;
-    if (g_core && g_core->heal_amount) {
-        g_core->heal_amount(ctx, side, amount);   // 吸取 = 回自身（吃封回血/恢复修正）
+    const int defenses = opp.numericalBase[NumericalPropertyIndex::DEFENSE]
+                       + opp.numericalBase[NumericalPropertyIndex::SPECIAL_DEFENSE];
+    const int amount = static_cast<int>(static_cast<int64_t>(defenses) * 30 / 100);
+    // DES 323：按比例吸取走百分比档。双防已换算为点数，不能再乘最大体力。
+    (void)absorb_hp::take(ctx, side, target, amount, DamageKind::PERCENT_VALUE);
+    return EffectResult::kOk;
+}
+
+// DES 278、330：回合扣减时清 PP。先记下本轮需要再星启，再让异常自然到期。
+// 若又转一刻，shield_round 会改指下一轮，不能覆盖这次已经排定的星启。
+EffectResult tianqi_round_tick(BattleContext* ctx, const EffectArgs& args) {
+    if (!ctx) return EffectResult::kOk;
+    const int side = resolve_owner_from_args(ctx, args);
+    if (!onstage_has_soul_mark(ctx, side, kTianqiMarkId)) return EffectResult::kOk;
+    auto& state = tianqi_rt(ctx->plugin_storage, side);
+    if (state.shield_round == ctx->roundCount) {
+        state.re_star_at = ctx->roundCount;
+        zero_random_pp(ctx, side, 1 - side);
     }
     return EffectResult::kOk;
 }
 
-// ── 节点⑤：ROUND_END（STAGE）—— 转盘次回合收尾：PP归零 + 再次星启 ──
+// DES 329：回合结束后才星启，新星哲/星赐不领取刚结束那轮的收益。
 EffectResult tianqi_round_end(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx) {
-        return EffectResult::kOk;
-    }
+    if (!ctx) return EffectResult::kOk;
     const int side = resolve_owner_from_args(ctx, args);
-    if (side < 0 || side > 1) {
-        return EffectResult::kOk;
+    if (!onstage_has_soul_mark(ctx, side, kTianqiMarkId)) return EffectResult::kOk;
+    auto& state = tianqi_rt(ctx->plugin_storage, side);
+    if (state.re_star_at == ctx->roundCount) {
+        state.re_star_at = -1;
+        // 在扣减之后附加，当回合不扣，下回合仍是满 2 回合（天启星魂篇 L32、L194）。has_active 按 round < end 算，故多记 1。
+        star_awaken(ctx, side, 2 + 1);
     }
-    TianqiRuntime& state = tianqi_rt(ctx->plugin_storage, side);
-    if (state.re_star_at != ctx->roundCount) {
-        return EffectResult::kOk;
-    }
-    state.re_star_at = -1;
-    zero_random_pp(ctx, side, 1 - side);
-    star_awaken(ctx, side);
     return EffectResult::kOk;
 }
 
@@ -393,15 +393,19 @@ EffectResult tianqi_extra_second(BattleContext* ctx, const EffectArgs& args) {
 SOUL_PROGRAM(kTianqiMarkId,
              {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &tianqi_enter,
                               /*once=*/false, /*early=*/true, SoulScope::STAGE),
+              SoulMarkNodeRef(State::OPERATION_ENTER_STAGE, &finish_star_entry,
+                              false, false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_ROUND_START, &tianqi_round_start,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_FIRST_MOVE_RIGHT, &tianqi_move_right,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_FIRST_ATTACK_DAMAGE, &tianqi_physical_drain,
+              SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION, &tianqi_physical_drain,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_SECOND_ATTACK_DAMAGE, &tianqi_physical_drain,
+              SoulMarkNodeRef(State::BATTLE_SECOND_AFTER_ACTION, &tianqi_physical_drain,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_ROUND_END, &tianqi_round_end,
+              SoulMarkNodeRef(State::BATTLE_ROUND_REDUCTION_ALL_ROUND_MINUS, &tianqi_round_tick,
+                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
+              SoulMarkNodeRef(State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END, &tianqi_round_end,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_FIRST_EXTRA_ACTION, &tianqi_extra_first,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),

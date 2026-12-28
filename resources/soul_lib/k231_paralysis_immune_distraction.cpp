@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K231 · 登场免麻痹+失神+属技无效/反击窗族 —— effect 1396（1 宏 2 行）
 //                                                            （2026-10-08，夜跑 k-prod-6，worktree ../agents/k231）
 //
@@ -40,6 +41,7 @@
 // 场景回归：test/scenario/scenario_3750_para_immune_distraction_1396.cpp（号段 3750-3759）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 #include <entities/skills.h>
@@ -54,13 +56,6 @@ constexpr int kLastRedBase = 991428000;       // +owner：上次受到的攻击�
 constexpr int kFearChanceBase = 991429000;    // +owner：害怕当前概率（爬坡账本）
 constexpr int kFearAuditBase = 991430000;     // +owner：本次害怕申报%（审计槽，只读）
 constexpr int kDistractAuditBase = 991431000; // +owner：本次失神申报%（审计槽，只读）
-
-bool anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::CONVERTED;
-}
 
 // ── 宿主行参数（"行≠宏"：全量 DB args + monster_id，K226 同款私副本）──────────
 
@@ -209,7 +204,7 @@ EffectResult soulmark_1396_on_hit(BattleContext* ctx, const EffectArgs& args) {
     ctx->plugin_storage[kFearAuditBase + owner] = chance;   // F9 审计槽
     bool landed = false;
     if (g_core && g_core->apply_anomaly_checked) {
-        landed = anomaly_landed(g_core->apply_anomaly_checked(
+        landed = anomaly_triggered(g_core->apply_anomaly_checked(
             ctx, opp, static_cast<int>(AbnormalStatusId::Fear),
             random_anomaly_duration(), owner, chance, ChanceSource::SoulMark));
     }

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 圣甲·盖亚 3056 技能组 —— 缺口效果族（DB 模板已核对 effect_info，2026-09-20）
 //
 // 套件 20 技中 13 个效果号引擎已有实现（4/5/31/33/43/48/58/60/191/408/478/481/521/585/776），
@@ -14,25 +15,15 @@
 // 口径备注：
 //   ★ 459 是"**百分比伤害**"档（吃百分比抗性/护罩）——数值 = 对手防御值×{0}%，
 //     走 PERCENT_VALUE（值已算好、档位仍属百分比）。防御值读本体 DEF（等级变动场景待实测）。
-//   ★ 806 的"对手使用攻击技能"按**对手行动结束**结算：窗口节点镜像在双方 AFTER_ACTION，
-//     节点内用 currentState × is_second_mover 判定当前出手方是不是对手（出手位施放时未知）。
-//   ★ 826 的"当回合击败"用 MOVER_DEATH 桶节点探测（对手 0 血 + last_damage_actor=自己），
-//     命中则立旗；"下回合开始后"由 NextRounds 的 ROUND_START 节点消费旗并随机附加。
+//   ★ 806 的三轮挂在施放者名下，对手用技后才安排本次行动后的强化。
+//   ★ 826 仅当本回合收到己方击败对手的事件才登记下回合效果。
 //   ★ 859 的"吸收"= 把对手的**正等级**转移给自己（stat_change 双向写，本体/视图同步）；
 //     吸收总量 > 0 才算成功。894 的吸取回血按**结果口径**（实际落到体力的量，同 1892 修正）。
 #include "common.h"
+#include "../absorb.h"
+#include "limited_skill.h"
 
 namespace {
-
-// 826 的击败旗（plugin_storage int：值=施放回合数；ROUND_START 消费后清除）。
-// ⚠️ 键段 3056300 = **826 独占**（2026-10-22 修跨 dylib 撞键）。
-//    原用 3056200 = gaia_runtime.h 的 kGaiaResolvingKey（魂印侧"死亡判定求解中守卫"，
-//    用法 `kGaiaResolvingKey + side` → 占 3056200/3056201）。两边都是 int 但**同一个
-//    map 的同一个键** → 魂印侧写守卫会把这边的旗值盖成 1、再 erase 掉 → 826 的
-//    "击败旗"凭空消失（技能不触发）；反过来魂印侧读
-//    `count(kGaiaResolvingKey + gaia_side)` 会把这边的旗当成"还在求解中" → 误判反同归。
-//    这处是 tools/check_storage_keys.py 抓到的真实跨 dylib 撞键。
-constexpr int kGaia826ArmKey = 3056300;
 
 // ── 402 —— 后出手时，额外附加{0}点固定伤害 ──
 EffectResult effect_402_second_mover_extra(BattleContext* ctx, const EffectArgs& args) {
@@ -109,25 +100,13 @@ EffectResult effect_544_cure_triple(BattleContext* ctx, const EffectArgs& args) 
 
 // ── 806 的窗口节点：本时点是**对手**的行动结束、且对手这回合用了攻击技能 → 自身全属性+{1} ──
 EffectResult effect_806_watch(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2) {
-        return EffectResult::kOk;
-    }
+    if (!ctx || !args.int_args || args.int_count < 3) return EffectResult::kOk;
     const int owner = args.int_args[0];
-    const int boost = args.int_args[1];
-    if (owner < 0 || owner > 1 || boost == 0) {
+    // 断回合的那一击先消除窗口，再到行动后，不应再获强化。
+    if (owner < 0 || owner > 1 || ctx->round_effect_valid_id[owner] != args.int_args[2])
         return EffectResult::kOk;
-    }
-    const int opp = 1 - owner;
-    // 当前 AFTER_ACTION 时点属于谁：FIRST ↔ 先手方。is_second_mover 给出 0 是否后手。
-    const bool first_flow = ctx->currentState == State::BATTLE_FIRST_AFTER_ACTION;
-    const int acting = (first_flow != ctx->is_second_mover(0)) ? 0 : 1;
-    if (acting != opp) {
-        return EffectResult::kOk;   // 自己的行动结束：不触发
-    }
-    if (!executed_skill_this_round(ctx, opp) || !executed_skill_is_attack(ctx, opp)) {
-        return EffectResult::kOk;   // 对手没用攻击技能（属性技/嗑药/被控不算）
-    }
-    all_stats_up(ctx, owner, boost);
+    if (executed_skill_this_round(ctx, 1 - owner) && executed_skill_is_attack(ctx, 1 - owner))
+        all_stats_up(ctx, owner, args.int_args[1]);
     return EffectResult::kOk;
 }
 
@@ -142,18 +121,23 @@ EffectResult effect_806_window(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    // ⚠️ AFTER_ACTION 时点桶按**行动方 robotId** 执行（execute_registered_actions(side, state)）
-    // → "对手行动后"的节点必须挂**对手名下**；出手位施放时未知 → 两个时点都挂对手名下，
-    //   只有对手真正行动的那个时点会执行（tick 内再按 acting==opp 把一道关）。
-    const std::vector<int> tick_args{owner, boost};
-    register_round_effect(ctx, State::BATTLE_FIRST_AFTER_ACTION, 1 - owner, 806, rounds,
-                          tick_args, &effect_806_watch);
-    register_round_effect(ctx, State::BATTLE_SECOND_AFTER_ACTION, 1 - owner, 806, rounds,
-                          tick_args, &effect_806_watch);
+    // 词条313：起算、换下和消回合跟随施放者；敌方只持有本次行动的结算节点。
+    limited_skill::during(ctx, owner, 806, EventType::EVENT_SKILL_USED, rounds,
+        [owner, boost](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != 1 - owner) return;
+            const State when = c->is_second_mover(ev.actor)
+                ? State::BATTLE_SECOND_AFTER_ACTION : State::BATTLE_FIRST_AFTER_ACTION;
+            Effect e(806, 0, ev.actor, 0,
+                     EffectArgs(std::vector<int>{owner, boost, c->round_effect_valid_id[owner]}),
+                     &effect_806_watch);
+            auto node = std::make_unique<ContinuousEffect>(e, when, ev.actor, 1, c->roundCount);
+            node->once_ = true;
+            node->source_id_ = 806;
+            c->register_skill_effect(when, ev.actor, std::move(node));
+        });
     return EffectResult::kOk;
 }
 
-// ── 826 的 ROUND_START 消费节点：旗在 → 给对手随机附加{count}种异常 ──
 EffectResult effect_826_apply(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 2 || !g_core
         || !g_core->attach_random_anomalies) {
@@ -161,31 +145,8 @@ EffectResult effect_826_apply(BattleContext* ctx, const EffectArgs& args) {
     }
     const int owner = args.int_args[0];
     const int count = args.int_args[1];
-    auto it = ctx->plugin_storage.find(kGaia826ArmKey);
-    if (it == ctx->plugin_storage.end() || any_int_or(it->second) == 0) {
-        return EffectResult::kOk;   // 上回合没击败对手：旗不在
-    }
-    ctx->plugin_storage.erase(kGaia826ArmKey);
     g_core->attach_random_anomalies(ctx, 1 - owner, anomaly_pool_all(), count, 100, owner,
                                     ChanceSource::Skill);
-    return EffectResult::kOk;
-}
-
-// ── 826 的 MOVER_DEATH 探测节点：对手 0 血且被自己击败 → 立旗 ──
-EffectResult effect_826_arm(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 1) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    const int opp = 1 - owner;
-    const int slot = ctx->on_stage[opp];
-    if (slot < 0 || slot >= 6 || ctx->seerRobot[opp].elfPets[slot].hp > 0) {
-        return EffectResult::kOk;
-    }
-    if (ctx->last_damage_actor[opp][slot] != owner) {
-        return EffectResult::kOk;   // 不是自己击败的
-    }
-    ctx->plugin_storage[kGaia826ArmKey] = 1;
     return EffectResult::kOk;
 }
 
@@ -199,22 +160,20 @@ EffectResult effect_826_window(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || count <= 0) {
         return EffectResult::kOk;
     }
-    // 本回合的死亡探测（两个 MOVER_DEATH 时点都挂——击败发生在哪个出手位都算）
-    const std::vector<int> arm_args{owner};
-    register_round_effect(ctx, State::BATTLE_FIRST_MOVER_DEATH, owner, 826, 1,
-                          arm_args, &effect_826_arm);
-    register_round_effect(ctx, State::BATTLE_SECOND_MOVER_DEATH, owner, 826, 1,
-                          arm_args, &effect_826_arm);
-    // 下回合开始后消费（NextRounds：本回合不算）
-    const std::vector<int> apply_args{owner, count};
-    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, owner, 826, 1,
-                                apply_args, &effect_826_apply);
+    // 只观察本回合的真实击败。未击败就没有下回合可断的效果（17506、17509、17510）。
+    limited_skill::watch(ctx, owner, 826, EventType::EVENT_OPPONENT_DEFEATED, WatcherScope::ON_STAGE, 1,
+        [owner, count](BattleContext* battle, const BattleEvent& event) {
+            if (event.actor != owner || event.target != 1 - owner) return false;
+            register_next_rounds_effect(battle, State::BATTLE_ROUND_START, owner, 826, 1,
+                                        {owner, count}, &effect_826_apply);
+            return true;
+        });
     return EffectResult::kOk;
 }
 
 // ── 859 —— 吸收对手能力提升，吸收成功减少对手1/{0}最大体力 ──
 EffectResult effect_859_absorb_boosts(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3 || !g_core || !g_core->stat_change
+    if (!ctx || !args.int_args || args.int_count < 3 || !g_core || !g_core->transfer_stat_boosts
         || !g_core->deal_pink_damage) {
         return EffectResult::kOk;
     }
@@ -224,22 +183,16 @@ EffectResult effect_859_absorb_boosts(BattleContext* ctx, const EffectArgs& args
     if (owner < 0 || owner > 1 || target < 0 || target > 1 || denom <= 0) {
         return EffectResult::kOk;
     }
-    int absorbed = 0;
-    for (int slot = 0; slot < BattleContext::kAbilityLevelSlotCount; ++slot) {
-        const int lvl = ctx->ability_levels[target][slot];
-        if (lvl <= 0) {
-            continue;   // 只吸正等级（弱化不吸）
-        }
-        g_core->stat_change(ctx, target, slot, -lvl);
-        g_core->stat_change(ctx, owner, slot, +lvl);
-        absorbed += lvl;
-    }
-    if (absorbed <= 0) {
+    // 吸收走 transfer_stat_boosts 真原语（只搬正等级、对手免疫清除时失败）。
+    if (g_core->transfer_stat_boosts(ctx, target, owner) <= 0) {
         return EffectResult::kOk;   // 吸收失败：不扣血
     }
-    // "减少对手1/{denom}最大体力"：走百分比档（amount = 100/denom，PERCENT 档按
-    // max_hp×amount/100 换算，1/3 → 33% 向下取整）。
-    g_core->deal_pink_damage(ctx, target, 100 / denom, DamageKind::PERCENT, owner);
+    // "减少对手1/{denom}最大体力"：直接算 max/denom 的具体值走百分比档，
+    // 避免 100/3 先截成 33% 的取整误差。
+    const int value = max_hp_of(ctx, target) / denom;
+    if (value > 0) {
+        g_core->deal_pink_damage(ctx, target, value, DamageKind::PERCENT_VALUE, owner);
+    }
     return EffectResult::kOk;
 }
 
@@ -259,12 +212,7 @@ EffectResult effect_894_drain(BattleContext* ctx, const EffectArgs& args) {
     if (ctx->getPet(owner).hp < ctx->getPet(target).hp) {
         drain *= 2;   // 体力低于对手 → 翻倍
     }
-    const int hp_before = ctx->getPet(target).hp;
-    g_core->deal_pink_damage(ctx, target, drain, DamageKind::FIXED, owner);
-    const int received = hp_before - ctx->getPet(target).hp;
-    if (received > 0) {
-        g_core->heal_amount(ctx, owner, received);   // 按实际落到体力的量回（结果口径）
-    }
+    (void)absorb_hp::take(ctx, owner, target, drain, DamageKind::FIXED);
     return EffectResult::kOk;
 }
 

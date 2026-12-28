@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 光之惩戒·英卡洛斯 3577（光螳螂）—— 魂印 1164 完整版
 //
 // 官方魂印（DB effect_icon id=881 / effect_id=1164，pet_id=3577）：
@@ -15,22 +16,21 @@
 //     免降 = 登场 grant STAT_DROP 免疫票（ON_STAGE epoch，离场自动失效）；
 //     锁 = SKILL_EFFECT 直写 restraint_view=max(自然,2)——免疫(0)/微弱(0.5)都抬 2，抬完
 //     结算的是**正常红伤**（吃护盾/减伤，只是违背无效——用户 2026-09-24 更正，场景 121 A2 盾断言）。
-//   - ②伤害读数 = ws.raw_attack_damage（"造成伤害"裸伤台账，422 族同源）；**严格**大于/小于：
-//     恰好 ==280 两个分支都不触发（用户口径，"很多针对措施"的卡阈值打法）。miss/被盔
-//     （无伤害公式）与属性技能不触发；raw==0 不算"低于280"。
+//   - ②伤害读数 = ws.round_taken_attack_damage（红伤实扣，护盾和招式附加伤害不算）；**严格**
+//     大于/小于：恰好 ==280 两个分支都不触发。未命中、被挡算低于 280；属性技能不触发。
 //     >280 → 附加 1/3 百分比粉伤 + 记"下回合封属"标记；<280 → 吸取 1/3 + 记"下回合必暴"标记。
 //   - ②封属**不是回合类效果**（用户口径）：出手流程结束时（ACTION_END）只记标记，真注册
-//     发生在**下回合对手命中前桶**的镜像节点里——对手切走（槽位不符）或英卡洛斯自己
-//     切走（在场守卫）都不生效。注册动作 = seal_skill(attribute, count=1) 即时插票，被
+//     发生在**下回合对手命中前桶**的镜像节点里——对手切走（槽位不符）不生效。封属绑在
+//     对手身上，英卡洛斯自己切走照样生效（篇目 S2）。注册动作 = seal_skill(attribute, count=1) 即时插票，被
 //     本次属性技能的 query_usage 消费。
 //   - ②必暴同理：标记在，下回合自己命中前桶读 → ws.must_crit=1（回合内整回合有效，v1）。
 //   - ③免死属**第二类（范围即时检测）**：引擎的死亡漏斗本来就是即时检测——走
-//     DeathInterceptor，sees_hp_consume=false（残留体力档：消耗体力穿它，idx=149 晨曦套
+//     伤害事件即时残留，死亡漏斗兜底，sees_hp_consume=false（残留体力档：消耗体力穿它，idx=149 晨曦套
 //     穿螳螂实证）。首次限定（soulmark_storage 次数位）；拦下后 hp=1 + 记解控回合 +
 //     下3次攻击增伤（3 层存 **on_stage_storage**——切走即清，用户口径"切走了下次就没有了"）。
 //   - ③解控是**回合结束档**（非实时，105 C' 组口径）：被带控制的技能先手击杀 → 当回合
 //     行动期控制还在身上，不能出手；BATTLE_ROUND_END 才解除。增伤 150%/次经
-//     grant_attack_boost（次数型通用增伤通道，命中前桶注入、本次攻击消费）。
+//     ON_SKILL_HIT 写入本回合伤害加成，无效攻击不提前消费。
 // 待做：boss 无效门（PVE 标记位）；必暴"整回合 vs 一次"的官方观察。
 #include "common.h"
 
@@ -43,17 +43,16 @@ constexpr int kMirrorSealNodeId = kMarkId * 100 + 90;   // 对手桶镜像节点
 
 // plugin_storage[+side] 键段 9901164xx（grep 无冲突，2026-09-24）。
 constexpr int kArmGuardKey = 990116401;   // watcher/镜像接线守卫
-constexpr int kSealRoundKey = 990116403;  // 封属生效回合（=出手回合+1）
-constexpr int kSealSlotKey = 990116405;   // 封属目标槽（对手切走即失配）
+// 连续高伤时，本回合应消费的封属与本次新记的下回合封属不能互相覆盖：
+// 按目标回合奇偶分槽（同一次在场至多存当前/下一两轮，奇偶必不同）。
+constexpr int kSealRoundParityKey = 990116421;   // + owner*2 + (target_round&1)
+constexpr int kSealSlotParityKey = 990116431;    // + owner*2 + (target_round&1)
 constexpr int kCritRoundKey = 990116407;  // 必暴回合
 constexpr int kCureRoundKey = 990116409;  // 圣光祝福解控回合
 // soulmark_storage（下场保留）：首次死次数位。
 constexpr int kBlessUsedKey = 990116402;
 // on_stage_storage（下场即清）：增伤剩余次数——"切走了下次就没有了"。
 constexpr int kBoostChargeKey = 990116404;
-// plugin_storage[+side]：攻击前对手体力快照——②"造成的伤害"读**终伤红伤实际落地值**
-// （用户 2026-09-24 口径：被护盾挡住的部分不算、Miss/被盔=0 也算低于280）。
-constexpr int kHpSnapKey = 990116411;
 
 EffectResult encarlos_1164_restraint_lock(BattleContext* ctx, const EffectArgs& args);
 
@@ -64,11 +63,13 @@ int flow_mover(BattleContext* ctx) {
     }
     if (ctx->currentState == State::BATTLE_FIRST_SKILL_EFFECT
         || ctx->currentState == State::BATTLE_FIRST_BEFORE_SKILL_HIT
+        || ctx->currentState == State::BATTLE_FIRST_ON_SKILL_HIT
         || ctx->currentState == State::BATTLE_FIRST_ACTION_END) {
         return ctx->is_second_mover(0) ? 1 : 0;
     }
     if (ctx->currentState == State::BATTLE_SECOND_SKILL_EFFECT
         || ctx->currentState == State::BATTLE_SECOND_BEFORE_SKILL_HIT
+        || ctx->currentState == State::BATTLE_SECOND_ON_SKILL_HIT
         || ctx->currentState == State::BATTLE_SECOND_ACTION_END) {
         if (ctx->is_second_mover(0) == ctx->is_second_mover(1)) {
             return -1;
@@ -155,25 +156,20 @@ EffectResult encarlos_1164_threshold_branch(BattleContext* ctx, const EffectArgs
     if (!used_attack_skill(ctx, mover)) {
         return EffectResult::kOk;
     }
-    // "本次攻击造成的伤害" = **终伤红伤实际落地值**（用户 2026-09-24 口径）：攻击前
-    // 快照 - 当前体力——被护盾挡住的部分不算；Miss/被盔 = 0，也算**低于280**（走吸取档）。
+    // “本次攻击造成的伤害”只算红伤实际扣掉的体力：护盾吸收的不算，招式附带的吸取和
+    // 附加伤害也不算（璨星断刃的吸取发生在红伤之前）。未命中、被挡为 0，走低于 280 的一支。
     const int foe = 1 - owner;
-    int dealt = 0;
-    auto snap = ctx->plugin_storage.find(kHpSnapKey + owner);
-    if (snap != ctx->plugin_storage.end()) {
-        dealt = any_int_or(snap->second) - ctx->getPet(foe).hp;
-        if (dealt < 0) {
-            dealt = 0;
-        }
-    }
+    const int dealt = ctx->ws.round_taken_attack_damage[foe];
     if (dealt > kDamageThreshold) {
         // >280：附加对手最大体力 1/3 的百分比伤害 + 记"下回合封属"标记。
         if (g_core && g_core->deal_pink_damage) {
             const int max_hp = resolve_pet_max_hp(ctx->getPet(foe));
             g_core->deal_pink_damage(ctx, foe, max_hp / 3, DamageKind::PERCENT_VALUE, owner);
         }
-        ctx->plugin_storage[kSealRoundKey + owner] = ctx->roundCount + 1;
-        ctx->plugin_storage[kSealSlotKey + owner] = ctx->on_stage[foe];
+        const int seal_round = ctx->roundCount + 1;
+        const int parity = seal_round & 1;
+        ctx->plugin_storage[kSealRoundParityKey + owner * 2 + parity] = seal_round;
+        ctx->plugin_storage[kSealSlotParityKey + owner * 2 + parity] = ctx->on_stage[foe];
     } else if (dealt < kDamageThreshold) {
         // <280：吸取对手最大体力 1/3 + 记"下回合必暴"标记。恰好 ==280 两个分支都不触发。
         if (g_core && g_core->drain_hp) {
@@ -202,19 +198,16 @@ EffectResult encarlos_1164_seal_gate(BattleContext* ctx, const EffectArgs& args)
     if (mover != bucket_owner) {
         return EffectResult::kOk;
     }
-    auto rd = ctx->plugin_storage.find(kSealRoundKey + owner);
+    const int parity = ctx->roundCount & 1;
+    auto rd = ctx->plugin_storage.find(kSealRoundParityKey + owner * 2 + parity);
     if (rd == ctx->plugin_storage.end()
         || any_int_or(rd->second) != ctx->roundCount) {
         return EffectResult::kOk;   // 不是"下回合"
     }
-    auto sl = ctx->plugin_storage.find(kSealSlotKey + owner);
+    auto sl = ctx->plugin_storage.find(kSealSlotParityKey + owner * 2 + parity);
     if (sl == ctx->plugin_storage.end()
         || any_int_or(sl->second) != ctx->on_stage[mover]) {
         return EffectResult::kOk;   // 对手切走：登场者不受封属（"切走也不会生效"）
-    }
-    const int sealer = ctx->find_pet_with_soulmark(owner, kMarkId);
-    if (sealer < 0 || ctx->on_stage[owner] != sealer) {
-        return EffectResult::kOk;   // 英卡洛斯自己切走：同样不生效
     }
     // 只在 mover **确实选了技能**时判（CHOOSE_PET/嗑药行动 roundChoice[1] 是目标槽/
     // 药剂索引，不是技能槽——不设此门会把"切到槽1"误判成 1 号槽技能）。且对手既然没
@@ -259,7 +252,8 @@ EffectResult encarlos_1164_crit_gate(BattleContext* ctx, const EffectArgs& args)
     return EffectResult::kOk;
 }
 
-// ── ③下3次攻击增伤（自己命中前桶，STAGE；次数存 on_stage_storage）──
+// ── ③下3次攻击增伤（ON_SKILL_HIT：技能已过 query_usage 且确实为攻击技能才消耗一次，
+//    直接写本回合 AMP 加算槽；miss/被封属/被盔（SKILL_INVALID）不扣次数不增伤）──
 EffectResult encarlos_1164_blessing_boost(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -272,8 +266,9 @@ EffectResult encarlos_1164_blessing_boost(BattleContext* ctx, const EffectArgs& 
     if (!used_attack_skill(ctx, mover)) {
         return EffectResult::kOk;   // "下3次攻击技能"
     }
-    // ②的落地伤害快照（攻击前对手体力；miss/被盾后按差值=0/剩余计）。
-    ctx->plugin_storage[kHpSnapKey + owner] = ctx->getPet(1 - owner).hp;
+    if (ctx->ws.skill_exec_result[owner] == SkillExecResult::SKILL_INVALID) {
+        return EffectResult::kOk;   // miss/封属/被盔：不算一次有效攻击
+    }
     ElfPet& self = ctx->seerRobot[owner].elfPets[ctx->on_stage[owner]];
     auto it = self.on_stage_storage.find(kBoostChargeKey);
     if (it == self.on_stage_storage.end()) {
@@ -283,16 +278,14 @@ EffectResult encarlos_1164_blessing_boost(BattleContext* ctx, const EffectArgs& 
     if (left <= 0) {
         return EffectResult::kOk;
     }
-    ctx->grant_attack_boost(owner, kMarkId, /*count=*/1, /*pct=*/150);
+    ctx->ws.damage_add_pct[owner] += 150;
     self.on_stage_storage[kBoostChargeKey] = left - 1;
     return EffectResult::kOk;
 }
 
-// ── ③回合结束解控（DEATH_TIMING，回合结束段、死亡漏斗之后；被击杀当回合
-//    行动期控制还在身上 → 当回合不能出手 = 低级档，105 C' 组口径）。
-//    ⚠️ 不挂 ROUND_END：第二手死亡（BATTLE_SECOND_MOVER_DEATH）的漏斗在 ROUND_END
-//    **之后**才走（state 序：ROUND_END → SECOND_MOVER_DEATH → … → DEATH_TIMING），
-//    挂 ROUND END 会在拦截器落标记之前跑空。DEATH_TIMING 对先/后手死亡都在漏斗后。──
+// 只有经过 ROUND_END 才算完整阶段。后手死亡漏斗稍后才触发祝福，
+// 因此 OLD_ROUND_END_1 补结算时必须检查同回合阶段标记。
+constexpr int kCompletedPhase = 990116441;
 EffectResult encarlos_1164_round_end_cure(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !g_core || !g_core->dispel_active_anomalies) {
         return EffectResult::kOk;
@@ -301,12 +294,22 @@ EffectResult encarlos_1164_round_end_cure(BattleContext* ctx, const EffectArgs& 
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
+    if (ctx->currentState == State::BATTLE_ROUND_END) {
+        ctx->plugin_storage[kCompletedPhase + owner] = ctx->roundCount;
+    } else {
+        auto phase = ctx->plugin_storage.find(kCompletedPhase + owner);
+        if (phase == ctx->plugin_storage.end() || any_int_or(phase->second) != ctx->roundCount) {
+            return EffectResult::kOk;
+        }
+    }
     auto rd = ctx->plugin_storage.find(kCureRoundKey + owner);
     if (rd == ctx->plugin_storage.end()
         || any_int_or(rd->second) != ctx->roundCount) {
         return EffectResult::kOk;
     }
     ctx->plugin_storage[kCureRoundKey + owner] = -1;
+    // 篇目 156–158：战阶末才同时解除异常并授予三次增伤，不追溯本轮后手。
+    ctx->getPet(owner).on_stage_storage[kBoostChargeKey] = 3;
     g_core->dispel_active_anomalies(ctx, owner);
     return EffectResult::kOk;
 }
@@ -326,33 +329,32 @@ EffectResult encarlos_1164_arm(BattleContext* ctx, const EffectArgs& args) {
     }
     ctx->plugin_storage[guard] = true;
 
-    // ③ 首次死亡圣光祝福：第二类范围即时检测（死亡漏斗即时询问），消耗体力穿它。
+    // effect_des 102、英卡洛斯篇 S4：致死当下就保留 1 点，同回合后续伤害也保留。
+    // 首次触发的回合随本体保存，独立于战阶末清掉的解控标记。体力消耗不走伤害事件。
+    auto bless = [owner](BattleContext* c, int side, int slot) {
+        if (!c || side != owner || c->is_death_registered(side, slot)) return false;
+        auto& pet = c->seerRobot[side].elfPets[slot];
+        if (pet.soulMark.id != kMarkId || pet.hp > 0) return false;
+        auto [it, first] = pet.soulmark_storage.try_emplace(kBlessUsedKey, c->roundCount);
+        if (first) c->plugin_storage[kCureRoundKey + owner] = c->roundCount;
+        if (any_int_or(it->second, -1) != c->roundCount) return false;
+        pet.hp = 1;
+        return true;
+    };
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, 0, false,
+        [owner, bless](BattleContext* c, const BattleEvent& ev) {
+            if (ev.target == owner && ev.amount > 0 &&
+                (ev.slot < 0 || ev.slot == c->on_stage[owner]))
+                bless(c, owner, c->on_stage[owner]);
+        }, WatcherScope::TEAM);
     if (g_core && g_core->register_death_interceptor) {
         DeathInterceptor ic;
         ic.source_effect_id = kMarkId;
         ic.owner = owner;
-        ic.sees_hp_consume = false;   // 残留体力档：消耗体力类死亡穿它（idx=149 实证）
-        ic.fn = [owner](BattleContext* c, int side, int slot, int, DefeatCause) -> bool {
-            if (!c || side != owner) {
-                return false;
-            }
-            // 只救英卡洛斯本人（此刻 hp 已 <=0，不能用 hp>0 过滤的查找）。
-            if (c->seerRobot[side].elfPets[slot].soulMark.id != kMarkId) {
-                return false;
-            }
-            auto& storage = c->seerRobot[side].elfPets[slot].soulmark_storage;
-            auto used = storage.find(kBlessUsedKey);
-            if (used != storage.end() && any_int_or(used->second) == 1) {
-                return false;   // 仅首次死亡
-            }
-            storage[kBlessUsedKey] = 1;
-            // 当回合残留 1 点体力（拦下契约：写回 >0）。
-            c->seerRobot[side].elfPets[slot].hp = 1;
-            // 战斗阶段结束时解除自身异常（回合结束档——当回合解不了控制）。
-            c->plugin_storage[kCureRoundKey + owner] = c->roundCount;
-            // 下3次攻击 +150%：次数存 on_stage_storage（切走即清）。
-            c->seerRobot[side].elfPets[slot].on_stage_storage[kBoostChargeKey] = 3;
-            return true;
+        ic.sees_hp_consume = false;
+        ic.fn = [bless](BattleContext* c, int side, int slot, int, DefeatCause) {
+            return bless(c, side, slot);
         };
         g_core->register_death_interceptor(ctx, ic);
     }
@@ -398,9 +400,11 @@ SOUL_PROGRAM(kMarkId,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_SECOND_BEFORE_SKILL_HIT, &encarlos_1164_crit_gate,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_FIRST_BEFORE_SKILL_HIT, &encarlos_1164_blessing_boost,
+              SoulMarkNodeRef(State::BATTLE_FIRST_ON_SKILL_HIT, &encarlos_1164_blessing_boost,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_SECOND_BEFORE_SKILL_HIT, &encarlos_1164_blessing_boost,
+              SoulMarkNodeRef(State::BATTLE_SECOND_ON_SKILL_HIT, &encarlos_1164_blessing_boost,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_DEATH_TIMING, &encarlos_1164_round_end_cure,
+              SoulMarkNodeRef(State::BATTLE_ROUND_END, &encarlos_1164_round_end_cure,
+                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
+              SoulMarkNodeRef(State::BATTLE_OLD_ROUND_END_1, &encarlos_1164_round_end_cure,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE)});

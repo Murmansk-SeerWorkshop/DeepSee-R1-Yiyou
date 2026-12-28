@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K490 · 吸血差分+降级吸取翻倍两族 —— effect 178（1 宏 / 5 载体）+ effect 2171（1 宏 / 4 载体）
 //（2026-11-23，worktree ~/.agent-workspaces/workspaces/sbs-local/k490，号段 8780-8789，
 //  分支 feat/k490；场景 test/scenario/scenario_8780_k490.cpp）
@@ -78,10 +79,7 @@
 //     同构），不擦存储 → 2171 照常翻倍（场景 T8781.f 锁死该差分）；同链 1874 同理
 //     不影响自身下降级数读数。
 //   · 零下降级数 → 吸取 0 点（线性自然零点，不跳过登记）。
-//   · 吸取落点 = f_drain_family 1214 **直系双原语形态**（同为"吸取对手{0}点体力"字面，
-//     K477 头注同判据）：deal_pink_damage(FIXED) 打对手 + heal_amount 等量回自身。
-//     恢复为字面口径：粉伤被护罩全吃也照回（内核 drain 系无条件 heal_impl，1214 记档
-//     直系）；击杀回合无"未击败"门（模板无子句，与 674 载体文差异同 178）。
+//   · 词条323，固定点数也只按应吸的量恢复。
 //   · 时点 = SKILL_EFFECT 命中趟（管线前；miss/被盔结构性不触发）。吸取与翻倍门同
 //     快照取值（自身下降/对手提升在本回合伤害落地前不变）。
 //
@@ -281,14 +279,11 @@ EffectResult effect_2171_drop_level_drain(BattleContext* ctx, const EffectArgs& 
     if (drain <= 0) {
         return EffectResult::kOk;   // 零下降级数 → 零吸取（线性自然零点）
     }
-    // 1214 直系双原语：粉伤·固定档打对手 + 等量回自身（字面口径：护罩全吃/击杀回合
-    // 照回——内核 drain 系无条件 heal_impl，f_drain_family 记档直系）。
     const int opp_hp0 = ctx->getPet(opp).hp;
-    g_core->deal_pink_damage(ctx, opp, drain, DamageKind::FIXED, owner);
+    const int owner_hp0 = ctx->getPet(owner).hp;
+    (void)g_core->drain_hp_amount(ctx, owner, opp, drain);
     set_storage_int_local(ctx, audit_key(k2171AuditBase, owner, 6),
                           opp_hp0 - ctx->getPet(opp).hp);
-    const int owner_hp0 = ctx->getPet(owner).hp;
-    (void)g_core->heal_amount(ctx, owner, drain);
     set_storage_int_local(ctx, audit_key(k2171AuditBase, owner, 4),
                           ctx->getPet(owner).hp - owner_hp0);
     return EffectResult::kOk;

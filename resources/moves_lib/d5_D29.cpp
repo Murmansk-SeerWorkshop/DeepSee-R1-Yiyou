@@ -1,36 +1,17 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D29 · 圣灵谱尼 5000 第五技「神灵救世光 31143」缺失效果 1240、1241
 //（2026-09-29，分支 feat/d-D29）
 //
 // 31143 链 = [797, 1240, 1241]、args [3, 1, 3, 200, 2]：797=[3]（selection_seal.cpp 已接）、
 //   1240=[1, 3]（本文件）、1241=[200, 2]（本文件）。
-// 4399 图鉴（神灵救世光）："必中；消除对手回合类效果，消除成功3回合内对手无法通过自身
-//   技能恢复体力；未击败对手则下回合附加自身最大体力1/3的固伤；吸取对手200体力，
-//   自身体力低于1/2时吸取效果翻倍"。
-//
-// 1240 "当回合未击败对手则下{0}次自身技能附加自身最大体力1/{1}的百分比伤害"：
-//   - "未击败"在伤害落地后判 → AFTER_ACTION 桥（582 同款，FIRST/SECOND 双侧各一条
-//     rounds=1、桶按 owner 过滤只跑出手侧，只活在用技当回合）：对手存活 → 挂
-//     charges={0}=1 并记武装回合；
-//   - 骑乘 = 常驻 AFTER_ACTION 节点（首次武装时注册一次，rounds=999）：owner 出手回合
-//     读 ws.resolvedDamage.final>0（本回合自身攻击伤害确有落地——属性技/被免/全盾
-//     无附着点，不消耗次数）→ deal_pink_damage(PERCENT_VALUE, max_hp_of(owner)/{1})
-//     并消耗一档。PERCENT_VALUE = "值由来源算出、走百分比抗性/护罩"档（枚举注释即以
-//     谱尼系"附加自身已损失体力50%"为原型），1853/774/1709"附加…百分比伤害"同族同落点。
-//   - ⚠️ 口径记档①（同回合偏差）：官方模板"下{0}次自身技能"在同回合额外行动（额外行动
-//     线）场景应立即附加；本实现以 arm_round 闸门从**下回合**起触发（4399 图鉴口径
-//     "下回合附加"）——额外行动场景记已知偏差待拍板。
-//   - ⚠️ 口径记档②（刷新不叠加）：武装时已有存档次数 → 刷新为 {0}（不叠加上次未消耗
-//     档），arm_round 同步刷新；未消耗场景 = 中间回合只用属性技/被免（final=0 不消耗）。
-//
-// 1241 "吸取对手{0}点固定体力，自身体力低于1/{1}时吸取效果翻倍"：
-//   - SKILL_EFFECT 即时结算（随链；吸取链内结算 1892 同款）：FIXED 粉伤打对手 + 按
-//     **血差**回自（"吸取 = 按体力实际变化回"——护罩全吸/免粉/锁血体力没动就不回血，
-//     crawford 1892 结果口径，用户 2026-09-20 定稿；回血走 heal_amount 原语，吃封回血）；
-//   - 翻倍判据 = hp*{1} < max_hp（**严格低于** 1/{1}，1397 同判，相等不翻倍）。
-//
+// 1240 未击败在击败判定时登记，下一次自身技能在技能效果时消耗，攻击、属性皆可。
+// 依据 实测；伤害类型依 effect_info 1240 明文保留百分比。
+// 1241 低半血翻倍。按术语一「吸血」，固抗与护罩只影响目标，不影响施放者的恢复。
+// 旧 4399「下回合」及 1892 血差口径的。
 // 场景回归：test/scenario/scenario_450_puni_5000_1240_1241.cpp。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -43,7 +24,7 @@ int storage_int(BattleContext* ctx, int key) {
     return it == ctx->plugin_storage.end() ? 0 : any_int_or(it->second);
 }
 
-// ── 1240 骑乘 tick：owner 出手回合有攻击伤害落地 → 附加 1/denom 自身最大体力 ──
+// 1240：实测圣光吟诵（属性技）同样附伤；依官方模板走百分比。
 EffectResult effect_1240_rider_tick(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1240, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 2, 1240, args,
@@ -59,9 +40,6 @@ EffectResult effect_1240_rider_tick(BattleContext* ctx, const EffectArgs& args) 
     }
     if (ctx->roundCount <= storage_int(ctx, k1240ArmRoundKeyBase + owner)) {
         return EffectResult::kOk;   // 武装当回合不触发（"下1次"，口径记档①）
-    }
-    if (ctx->ws.resolvedDamage.final <= 0) {
-        return EffectResult::kOk;   // 本回合自身攻击伤害未落地：不消耗（属性技/被免/全盾）
     }
     const int target = 1 - owner;
     if (ctx->getPet(target).hp <= 0) {
@@ -123,24 +101,23 @@ EffectResult effect_1240_not_defeat_charge(BattleContext* ctx, const EffectArgs&
     if (owner < 0 || owner > 1 || count <= 0 || denom <= 0) {
         return EffectResult::kOk;
     }
-    // 骑乘常驻节点只注册一次（FIRST/SECOND 双侧各一条；桶按 owner 过滤，只在 owner
-    // 自己的 AFTER_ACTION 执行，天然不双发）。
-    // ⚠️ 同回合"消耗旧档 + 重新武装"的结算序由键序保证：骑乘 source_id_=0（进程自增
-    // 小键）< 武装 (1240<<32)|1240（大键），std::map 升序遍历 → 骑乘先跑（读旧档附加，
-    // 场景 450 TG：R3 复用 31143 时 R1 留下的次数按"下1次自身技能"附加在它自己身上），
-    // 武装后跑（刷新为新档）。两节点注册顺序对调即坏，勿动。
-    if (storage_int(ctx, k1240RiderArmedKeyBase + owner) == 0) {
-        ctx->plugin_storage[k1240RiderArmedKeyBase + owner] = 1;
-        for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
+    // 31143：阶段末的能量也可能击败目标。待本轮击败结算，再决定是否追加。
+    // 每次上场、被断后都需要重新登记；旧节点与在场版本一同失效。
+    auto& memo = ctx->getPet(owner).on_stage_storage;
+    const int epoch = ctx->round_effect_valid_id[owner];
+    auto& registered = memo[k1240RiderArmedKeyBase];
+    if (!registered.has_value() || any_int_or(registered) != epoch) {
+        registered = epoch;
+        ctx->plugin_storage[k1240ChargesKeyBase + owner] = 0;
+        for (State st : {State::BATTLE_FIRST_SKILL_EFFECT, State::BATTLE_SECOND_SKILL_EFFECT})
             register_1240_rider(ctx, st, owner, denom, &effect_1240_rider_tick);
-        }
     }
-    // 武装桥：每用都重挂（rounds=1，只活在用技当回合的 AFTER_ACTION）。
-    const int target = args.int_args[1];
-    for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, owner, 1240, /*rounds=*/1,
-                              {owner, target, count, denom}, &effect_1240_arm_tick);
-    }
+    const auto st = State::BATTLE_OPPONENT_DEFEAT_STATUS;
+    Effect e(1240, 0, owner, 1, EffectArgs(std::vector<int>{owner, args.int_args[1], count, denom}),
+             &effect_1240_arm_tick);
+    auto ce = std::make_unique<ContinuousEffect>(e, st, owner, 1, ctx->roundCount);
+    ce->source_id_ = 1240;
+    ctx->register_skill_effect(st, owner, std::move(ce));
     return EffectResult::kOk;
 }
 
@@ -161,13 +138,7 @@ EffectResult effect_1241_flat_drain(BattleContext* ctx, const EffectArgs& args) 
     if (ctx->getPet(owner).hp * denom < max_hp_of(ctx, owner)) {
         drain *= 2;   // 自身体力严格低于 1/denom → 翻倍（1397 同判）
     }
-    // 吸取 = 按对手体力**实际变化**回（1892 结果口径）：护罩全吸/免粉/锁血不凭空回血。
-    const int hp_before = ctx->getPet(target).hp;
-    g_core->deal_pink_damage(ctx, target, drain, DamageKind::FIXED, owner);
-    const int received = hp_before - ctx->getPet(target).hp;
-    if (received > 0 && g_core->heal_amount) {
-        g_core->heal_amount(ctx, owner, received);
-    }
+    (void)absorb_hp::take(ctx, owner, target, drain, DamageKind::FIXED);
     return EffectResult::kOk;
 }
 

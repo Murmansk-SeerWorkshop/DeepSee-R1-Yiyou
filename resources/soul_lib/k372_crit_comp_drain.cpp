@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K372 暴击概率+未触发补偿+吸血族 —— effect 1227（1 宏 / 2 行）
 //（异星装甲·赛伯斯特 3652 row937 + row1475 伙伴行；号段 7170-7179，
 //  worktree ../agents/k372，2026-10-24）
@@ -31,12 +32,13 @@
 //     （k189 register_default_damage_effect 同位，watcher_wired 幂等防 early 双挂）——
 //     自己的红伤 final>0 → heal = final×db[3]/100 → heal_amount；
 //     heal < db[4] → 吸取对手 max_hp/db[5]（K338 拆原语：deal_pink_damage(FIXED)
-//     + heal_amount 等量，不越过对手存量）。阈值比较用**公式量**（final×%截断），
+//     + heal_amount 等量，恢复按应吸的量）。阈值比较用**公式量**（final×%截断），
 //     非封回血后落地量（被封回血面 plain 对局等价，记档）。
 // 注册：SOUL_PROGRAM(1227) 四节点，SOUL_PROGRAM 总数 +1（只增不改）。
 // 场景回归：test/scenario/scenario_7170_crit_comp_drain.cpp（7170-7179）。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <abnormal-system/abnormal-types.h>
 #include <primitives/battle_primitives.h>
@@ -214,21 +216,11 @@ EffectResult k372_1227_arm_detect(BattleContext* ctx, const SoulNodeArgs& a) {
             if (heal >= heal_floor) {
                 return;   // 恢复达标 → 无吸取
             }
-            // 吸取对手最大体力的 1/db[5]（K338 拆原语：粉伤 FIXED + 等量回复，
-            // 不越过对手存量；deep pink 不走红伤管线 → d.isRed 门天然防递归）。
+            // 吸取对手最大体力的 1/db[5]（粉伤不走红伤管线 → d.isRed 门天然防递归）。
             if (drain_div <= 0) {
                 return;
             }
-            const int opp_max = resolve_pet_max_hp(c->getPet(opp));
-            int drain = opp_max / drain_div;
-            const int foe_hp = c->getPet(opp).hp;
-            if (drain > 0 && foe_hp > 0) {
-                if (drain > foe_hp) {
-                    drain = foe_hp;   // 吸取不越过存量（K302/K338 口径）
-                }
-                (void)g_core->deal_pink_damage(c, opp, drain, DamageKind::FIXED, owner);
-                (void)g_core->heal_amount(c, owner, drain);
-            }
+            (void)absorb_hp::take(c, owner, opp, resolve_pet_max_hp(c->getPet(opp)) / drain_div, DamageKind::PERCENT_VALUE);
         });
     return EffectResult::kOk;
 }

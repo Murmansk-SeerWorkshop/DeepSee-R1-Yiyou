@@ -18,6 +18,7 @@ Import Seer Unity decoded JSON into SQLite (official structure).
 """
 from __future__ import annotations
 
+# Modified by twangrbag for DeepSee R-Sim (2026).
 import argparse
 import json
 import re
@@ -1119,7 +1120,29 @@ def import_battle_items(conn: sqlite3.Connection) -> int:
     return n
 
 
+def import_awakened_races(conn: sqlite3.Connection) -> int:
+    # NewRace in the Unity config uses HP, Atk, Def, SpAtk, SpDef, Speed.
+    rows = []
+    for task in load("awakenDetail")["root"]["task"]:
+        entry = task["advances"]
+        if not entry or not entry["race"] or not entry["adv_effect"]:
+            continue
+        race = entry["race"]["new_race"]
+        if not race:
+            continue
+        if len(race) != 6:
+            raise ValueError(f"Unexpected NewRace for {entry['monster_id']}")
+        rows.append((entry["monster_id"], entry["adv_effect"]["id"], *race))
+    if not rows:
+        raise ValueError("Missing awakened races in awakenDetail")
+    conn.executemany(
+        "INSERT INTO custom_awakened_race(monster_id,icon_id,hp,atk,def,sp_atk,sp_def,spd) "
+        "VALUES (?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
 IMPORTERS = [
+    ("custom_awakened_race", import_awakened_races),
     ("moves", import_moves),
     ("monsters", import_monsters),
     ("monster_learnable_moves", import_monster_learnable_moves),
@@ -1162,6 +1185,11 @@ def main() -> int:
     DB.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB)
     conn.executescript(SCHEMA)
+    conn.execute("""CREATE TABLE IF NOT EXISTS custom_awakened_race (
+        monster_id INTEGER NOT NULL, icon_id INTEGER NOT NULL, hp INTEGER NOT NULL,
+        atk INTEGER NOT NULL, def INTEGER NOT NULL, sp_atk INTEGER NOT NULL,
+        sp_def INTEGER NOT NULL, spd INTEGER NOT NULL, PRIMARY KEY(monster_id, icon_id)
+    )""")
     # 幂等迁移：已存在的旧库补三视角生效维度列（CREATE IF NOT EXISTS 不会加列）
     for col in ("pvp", "pve"):
         try:

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K461 · 未受击降属 + 属性技减伤票两族 —— 1638×7 + 1645×7（2026-11-13，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k461，分支 feat/k461，基点 31fe17d7 含
 // K455-K460 全部先例；场景 test/scenario/scenario_8480_k461.cpp，号段 8480-8489）
@@ -307,7 +308,7 @@ void k461_1645_wire_reduce(BattleContext* ctx, int self) {
             set_storage_int_local(c, audit_key_of(k1645AuditBase, self, 11), c->roundCount);
             const int pct = storage_int_local(c, audit_key_of(k1645AuditBase, self, 4));
             if (pct > 0) {
-                d.final = d.final * (100 - pct) / 100;   // K456 回退同式（pct∈[0,100] 守卫）
+                d.reduce_general(pct);   // K456 回退同式（pct∈[0,100] 守卫）
             }
             set_storage_int_local(c, audit_key_of(k1645AuditBase, self, 13), c->roundCount);
         });

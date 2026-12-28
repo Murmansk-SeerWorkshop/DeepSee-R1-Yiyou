@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 消逝族（空元行者 2175：空元之录 / 空元之渎 / 空元卪）
 //
 // 官方全文（effect_icon 1791，pet 4586；4399 图鉴 hunyin.jsonl pet_id=4586 同文）：
@@ -26,6 +27,8 @@
 //   · 之诗 / 之铭①~④已落地（2026-09-20，见下方各节；之诗声明 = soulmark_2175_poem_declare，
 //     之铭①~④ = clause_san/po/yi/xi 系列）；之渎的"之诗不再抹除/不受限制"= poem_exempt。
 #include "common.h"
+#include "../absorb.h"
+#include <numerical-calculation/calculation.h>
 #include "../kongyuan_runtime.h"
 
 // ── 效果显示 G4（2026-11-23）：空妄诗章发布槽（kongyuan_runtime.h 键族，+side 逐侧）
@@ -66,6 +69,7 @@ constexpr int kPoemEffectLast = 2090;
 struct KongYuanState {
     int poems = 0;                  // 空妄诗章数（之录转化 +1，上限 12；之渎触发清零）
     int defeats = 0;                // 卪已触发次数（本场击败对手数）
+    int protected_round = -1;     // 空元行者篇 S4：同回合后续致死仍保留 1 点
     bool first_death_used = false;  // 之渎已触发（每场一次）
     // 之渎触发后 "之后触发空元之诗效果**不再抹除空妄诗章且不受其限制**"（effect_icon 1791）
     // → 额外行动照常进行，但**不消耗**诗章，也不受"是否有诗章"的限制。
@@ -81,7 +85,7 @@ struct KongYuanState {
 
     // ── 之铭·卌（4号位）"减少对手下次攻击40%的伤害" ──
     // pending 期间由 ROUND_START 每回合把 40 写进 `ws.damage_reduce_add[owner]`
-    // （ws 每回合 reset → 必须重写），由 EVENT_TAKE_DAMAGE 在"对手的攻击伤害落地"时消费。
+    // （ws 每回合 reset → 必须重写），以对手下一次使用攻击技能为止。
     bool xi_reduce_pending = false;
     int xi_reduce_slot = -1;   // 占用的加算减伤槽下标（撤销时要把它清回 0）
 };
@@ -192,7 +196,10 @@ void kongyuan_vanish_one(BattleContext* ctx, int owner, int side, int slot) {
     const int own_max = resolve_pet_max_hp(ctx->seerRobot[owner].elfPets[holder]);
     const int gain = std::min(victim_max / 10, own_max / 10);
     if (gain > 0 && g_core->raise_max_hp_flat) {
-        g_core->raise_max_hp_flat(ctx, owner, holder, gain);
+        // 4586:354–355，当前体力与上限同增。这是面板调整，不吃回复倍率。
+        const int cap = g_core->raise_max_hp_flat(ctx, owner, holder, gain);
+        auto& pet = ctx->seerRobot[owner].elfPets[holder];
+        if (cap > 0) pet.hp = std::min(cap, pet.hp + gain);
     }
 }
 
@@ -216,7 +223,7 @@ void kongyuan_vanish_one(BattleContext* ctx, int owner, int side, int slot) {
 //   叵 → early ROUND_START（PP 可用性，须在选择期前就绪）+ ON_SKILL_HIT（吸取 PP）
 //   乂 → ROUND_START
 //   卌 → AFTER_ACTION（吸取 + 挂 pending）、ROUND_START（重写减伤槽）、
-//        EVENT_TAKE_DAMAGE（消费 pending）
+//        EVENT_SKILL_USED（消费 pending）
 // 四条都挂 **STAGE** 作用域：铭文绑的是**她的**技能，人不在场就没有"她的技能"可言
 // （与 之录/之渎 的 ROSTER 常驻语义刻意不同）。
 // ════════════════════════════════════════════════════════════════════
@@ -289,27 +296,6 @@ void kongyuan_revoke_xi_reduce(BattleContext* ctx, int owner, KongYuanState& st)
     }
 }
 
-// ── 卌（4号位）：消费 pending —— 对手的**攻击伤害**落地时（EVENT_TAKE_DAMAGE）──
-// 该 watcher 在 arm 节点里装一次（TEAM 永久，跨切换不重装）。判据与德莱赫默同款：
-// 只在 ATTACK_DAMAGE 时点响应（属性技能/粉伤/真伤**不消费**——它们不走攻击伤害管线，
-// 也就没被这条减伤作用过）。`actor` 必须是**对手**，否则自己受到的其它伤害会误消费。
-void kongyuan_xi_consume_on_hit(BattleContext* ctx, int owner, const BattleEvent& ev) {
-    // ⚠️ `BattleEvent::state` 是 **int**（`kNoEventState` 哨兵），不是 State —— 不能直接比枚举。
-    const int st_state = static_cast<int>(State::BATTLE_FIRST_ATTACK_DAMAGE);
-    const int nd_state = static_cast<int>(State::BATTLE_SECOND_ATTACK_DAMAGE);
-    if (!ctx || (ev.state != st_state && ev.state != nd_state)) {
-        return;
-    }
-    if (ev.actor != 1 - owner) {
-        return;   // 只认"对手打出来的"攻击伤害
-    }
-    KongYuanState* st = kongyuan_state(ctx, owner);
-    if (!st || !st->xi_reduce_pending) {
-        return;
-    }
-    kongyuan_revoke_xi_reduce(ctx, owner, *st);
-}
-
 // ── 登场武装：状态初始化 + 死亡监听（之录即时消逝 + 卪击败计数）+ 管线条目 + 之渎拦截器 ──
 EffectResult soulmark_2175_arm(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -349,6 +335,14 @@ EffectResult soulmark_2175_arm(BattleContext* ctx, const EffectArgs& args) {
                 }
             },
             WatcherScope::TEAM);
+        // 实测：补位操作完成时已汲取，不能等到下次出招。
+        ctx->event_center_.register_watcher(
+            EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, 0, false,
+            [owner](BattleContext* c, const BattleEvent& ev) {
+                if (ev.actor < 0 || ev.actor > 1) return;
+                const int old = c->prev_on_stage_slot[ev.actor];
+                if (old != c->on_stage[ev.actor]) kongyuan_vanish_one(c, owner, ev.actor, old);
+            }, WatcherScope::TEAM);
     }
 
     if (!*armed_flag(ctx, owner, 1)) {
@@ -360,7 +354,7 @@ EffectResult soulmark_2175_arm(BattleContext* ctx, const EffectArgs& args) {
         ctx->register_default_damage_effect(
             DamagePhase::AMP, owner, DamageEffectCategory::AMP,
             [owner](BattleContext* c, int bucket_owner) {
-                if (!c || bucket_owner != owner) {
+                if (bucket_owner != owner || !onstage_has_soul_mark(c, owner, kKongYuanMarkId)) {
                     return;
                 }
                 const KongYuanState* st = kongyuan_state(c, owner);
@@ -371,12 +365,15 @@ EffectResult soulmark_2175_arm(BattleContext* ctx, const EffectArgs& args) {
                 if (d.attackerId != owner || !d.isRed || d.final <= 0) {
                     return;
                 }
-                d.addPct += 10 * st->defeats;   // 造成的攻击伤害提升10%/次
+                // DES 362：只写 addPct 只会改变记录，实际出伤取 final。
+                const int pct = 10 * st->defeats;
+                d.addPct += pct;
+                d.final = checked_pct_mul(d.final, pct, "空元之铭·卪");
             });
         ctx->register_default_damage_effect(
             DamagePhase::REDUCE_PCT, owner, DamageEffectCategory::MITIGATE,
             [owner](BattleContext* c, int bucket_owner) {
-                if (!c || bucket_owner != owner) {
+                if (bucket_owner != owner || !onstage_has_soul_mark(c, owner, kKongYuanMarkId)) {
                     return;
                 }
                 const KongYuanState* st = kongyuan_state(c, owner);
@@ -388,7 +385,7 @@ EffectResult soulmark_2175_arm(BattleContext* ctx, const EffectArgs& args) {
                     return;
                 }
                 const int pct = std::min(10 * st->defeats, 100);
-                d.final = d.final * (100 - pct) / 100;   // 受到的攻击伤害减少10%/次
+                d.reduce_general(pct);   // 受到的攻击伤害减少10%/次
             });
     }
 
@@ -398,7 +395,7 @@ EffectResult soulmark_2175_arm(BattleContext* ctx, const EffectArgs& args) {
         ic.source_effect_id = kKongYuanMarkId;
         ic.owner = owner;
         ic.sees_hp_consume = false;   // 残留体力免死（低级档）：消耗体力类死亡穿它
-        ic.fn = [owner](BattleContext* c, int side, int slot, int, DefeatCause) -> bool {
+        ic.fn = [owner](BattleContext* c, int side, int slot, int, DefeatCause cause) -> bool {
             if (!c || side != owner) {
                 return false;
             }
@@ -411,19 +408,26 @@ EffectResult soulmark_2175_arm(BattleContext* ctx, const EffectArgs& args) {
             //    过滤，此刻会返回 nullptr。slot 就是宿主自己的槽位。
             KongYuanState& st = kongyuan_state_at(c, side, slot);
             if (st.first_death_used) {
-                return false;   // 仅首次死亡
+                if (st.protected_round != c->roundCount || cause != DefeatCause::DAMAGE ||
+                    c->on_stage[owner] != slot || c->currentState > State::BATTLE_SECOND_MOVER_DEATH)
+                    return false;
+                c->getPet(owner).hp = 1;
+                return true;
             }
+            st.protected_round = c->roundCount;
             st.first_death_used = true;
             st.poems = 0;   // 失去所有空妄诗章
             kongyuan_publish_poems(c, side, st);
             // "之后触发空元之诗效果**不再抹除空妄诗章且不受其限制**"（effect_icon 1791）
             st.poem_exempt = true;
-            // 解除所处的异常状态（2260 同款 inline 直写 = clear_on_stage_abnormal_statuses）
-            c->abnormal_status_end_round[owner].fill(0);
-            // 当回合免疫受到的异常状态
-            c->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
-                              /*anomaly_mask=*/0, /*duration_rounds=*/1,
-                              /*source_id=*/kKongYuanMarkId * 10 + 3);
+            // 1791 之渎只作用于本人。场下致死不能清掉当前队友的异常，
+            // 也不能把免疫授给队友。下场时引擎已清理本人的在场异常。
+            if (c->on_stage[owner] == slot) {
+                g_core->dispel_active_anomalies(c, owner);
+                c->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
+                                  /*anomaly_mask=*/0, /*duration_rounds=*/1,
+                                  /*source_id=*/kKongYuanMarkId * 10 + 3);
+            }
             c->seerRobot[side].elfPets[slot].hp = 1;   // 当回合保留1点体力（拦下契约：写回 >0）
             return true;
         };
@@ -445,14 +449,29 @@ EffectResult soulmark_2175_arm(BattleContext* ctx, const EffectArgs& args) {
 
     if (!*armed_flag(ctx, owner, 2)) {
         *armed_flag(ctx, owner, 2) = true;
-        // 之铭·卌 的消费点：**对手的攻击伤害**落地 → 撤 pending（详见其函数注释）。
+        // 空元篇 S1-4：对手用了攻击就不再续写，未命中和打盔也消费。
+        // 本轮减伤槽留给这一击，不能在命中前撤掉。
         ctx->event_center_.register_watcher(
-            EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-            /*once=*/false,
+            EventType::EVENT_SKILL_USED, owner, ctx->roundCount, 0, false,
             [owner](BattleContext* c, const BattleEvent& ev) {
-                kongyuan_xi_consume_on_hit(c, owner, ev);
+                if (ev.actor != 1-owner || ev.used_attribute) return;
+                if (auto *st=kongyuan_state(c, owner); st && st->xi_reduce_pending) {
+                    st->xi_reduce_pending=false;
+                }
             },
             WatcherScope::TEAM);
+        // 伤害结算或技能无效后撤下本次减伤，避免同轮后续攻击重复受益。
+        for (auto type : {EventType::EVENT_TAKE_DAMAGE, EventType::EVENT_SKILL_INVALID,
+                          EventType::EVENT_ATTACK_BLOCKED}) {
+            ctx->event_center_.register_watcher(type, owner, ctx->roundCount, 0, false,
+                [owner](BattleContext* c, const BattleEvent& ev) {
+                    if (ev.actor != 1-owner || (ev.type==EventType::EVENT_TAKE_DAMAGE &&
+                        ev.damage_kind!=int(DamageKind::NORMAL))) return;
+                    auto* st=kongyuan_state(c,owner);
+                    if (st && !st->xi_reduce_pending && st->xi_reduce_slot>=0)
+                        kongyuan_revoke_xi_reduce(c,owner,*st);
+                },WatcherScope::TEAM);
+        }
     }
     return EffectResult::kOk;
 }
@@ -814,10 +833,7 @@ EffectResult soulmark_2175_clause_po_pp(BattleContext* ctx, const EffectArgs& ar
 
 // ── 叵（2号位）③：命中时吸取对手所有技能1点PP值（ON_SKILL_HIT）──
 // "命中时" = 本技能命中（`handle_*_OnSkillHit` 在 SKILL_INVALID 时不执行桶，见 battleFsm）。
-// ★ **只扣不给**（2026-09-23 用户纠错，官方名词解释 idx=127 正式定义：
-//   「叵：不受PP值限制且命中时吸取对手所有技能1点PP值」——没有"自身同槽位 +1"的半边；
-//   语料里带受益方的吸取都会写明去向，如孤烛灯使「吸取对手所有技能2点PP值**恢复至己方
-//   上只精灵**」→ 无去向 = 纯扣除）。此前实现的"一来一去"口径作废。
+// 空元篇 S1-2：叵命中先吸全技，再结算本次自然消耗和诗章。
 // ★ 走 `pp_reduce` 原语：逐槽 -1、无限 PP/已空槽不参与，且每个实际变化的槽
 //   emit EVENT_PP_REDUCED（监听 PP 降低的效果靠它）。
 EffectResult soulmark_2175_clause_po_drain(BattleContext* ctx, const EffectArgs& args) {
@@ -832,7 +848,9 @@ EffectResult soulmark_2175_clause_po_drain(BattleContext* ctx, const EffectArgs&
         return EffectResult::kOk;
     }
     if (g_core && g_core->pp_reduce) {
-        (void)g_core->pp_reduce(ctx, /*target=*/1 - owner, /*amount=*/1);
+        if (g_core->pp_reduce(ctx, 1 - owner, 1) == PpReduceResult::SUCCESS && g_core->pp_restore) {
+            g_core->pp_restore(ctx, owner, 1, false);
+        }
     }
     return EffectResult::kOk;
 }
@@ -856,6 +874,25 @@ EffectResult soulmark_2175_clause_yi_dispel(BattleContext* ctx, const EffectArgs
         g_core->dispel_active_anomalies(ctx, owner);
     }
     return EffectResult::kOk;
+}
+
+// DES 361 的「下次」包括同回合后手的一击。再次使用只刷新同一槽。
+void apply_xi_reduction(BattleContext* ctx, int owner, KongYuanState& st) {
+    int(&slots)[4] = ctx->ws.damage_reduce_add[owner];
+    if (st.xi_reduce_slot < 0 || slots[st.xi_reduce_slot] != kXiOppAttackReducePct) {
+        // 抢第一个空槽（ws 每回合归零 → 每回合重新占位）；同回合多个来源各占一槽、互不覆盖
+        st.xi_reduce_slot = -1;
+        for (int i = 0; i < 4; ++i) {
+            if (slots[i] == 0) {
+                st.xi_reduce_slot = i;
+                break;
+            }
+        }
+        if (st.xi_reduce_slot < 0) {
+            return;   // 四槽都被占：本回合挂不上（下一回合重试）
+        }
+    }
+    slots[st.xi_reduce_slot] = kXiOppAttackReducePct;
 }
 
 // ── 卌（4号位）①：使用后吸取对手最大体力的40% 且 ② 减少对手下次攻击40%的伤害 ──
@@ -887,17 +924,13 @@ EffectResult soulmark_2175_clause_xi_after(BattleContext* ctx, const EffectArgs&
     KongYuanState& st = kongyuan_state_at(ctx, owner, holder);
 
     // ── ① 吸取对手最大体力的40% ──
-    if (g_core && g_core->deal_pink_damage && g_core->heal_amount) {
-        const int before = ctx->seerRobot[target].elfPets[ctx->on_stage[target]].hp;
-        g_core->deal_pink_damage(ctx, target, kXiDrainPctOfMaxHp, DamageKind::PERCENT, owner);
-        const int received = before - ctx->seerRobot[target].elfPets[ctx->on_stage[target]].hp;
-        if (received > 0) {
-            g_core->heal_amount(ctx, owner, received);
-        }
-    }
+    (void)absorb_hp::take(ctx, owner, target,
+                          resolve_pet_max_hp(ctx->getPet(target)) * kXiDrainPctOfMaxHp / 100,
+                          DamageKind::PERCENT_VALUE);
 
-    // ── ② 减少对手下次攻击40%的伤害（挂 pending，下回合起每回合重写槽位）──
+    // ── ② 减少对手下次攻击40%的伤害（立即生效，之后每回合重写槽位）──
     st.xi_reduce_pending = true;
+    apply_xi_reduction(ctx, owner, st);
     return EffectResult::kOk;
 }
 
@@ -918,21 +951,7 @@ EffectResult soulmark_2175_clause_xi_round_start(BattleContext* ctx, const Effec
     if (!st.xi_reduce_pending) {
         return EffectResult::kOk;
     }
-    int(&slots)[4] = ctx->ws.damage_reduce_add[owner];
-    if (st.xi_reduce_slot < 0 || slots[st.xi_reduce_slot] != kXiOppAttackReducePct) {
-        // 抢第一个空槽（ws 每回合归零 → 每回合重新占位）；同回合多个来源各占一槽、互不覆盖
-        st.xi_reduce_slot = -1;
-        for (int i = 0; i < 4; ++i) {
-            if (slots[i] == 0) {
-                st.xi_reduce_slot = i;
-                break;
-            }
-        }
-        if (st.xi_reduce_slot < 0) {
-            return EffectResult::kOk;   // 四槽都被占：本回合挂不上（下一回合重试）
-        }
-    }
-    slots[st.xi_reduce_slot] = kXiOppAttackReducePct;
+    apply_xi_reduction(ctx, owner, st);
     return EffectResult::kOk;
 }
 

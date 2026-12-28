@@ -1,8 +1,14 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 回合窗口与循环族："N回合内每回合…"(57/77/60/532/597/707/677)、"下N回合…"
 // (694/776/843)、窗口免伤免暴(525/58/86)、先制基值(843)。
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；移动零改动，行为由全量场景回归守护。）
 #include "common.h"
+#include "add02_heal.h"
+#include "ratio_absorb.h"
+#include "round_guard.h"
+#include "limited_skill.h"
+#include "use_window.h"
 
 #include <any>
 #include <utility>
@@ -119,8 +125,31 @@ EffectResult effect_57_sustain_heal(BattleContext* ctx, const EffectArgs& args) 
     if (self < 0 || self > 1 || rounds <= 0 || denom <= 0) {
         return EffectResult::kOk;
     }
+    // 武心婵篇 M3-3、M3-4：玲的回复和真伤同在红伤前，按词条顺序先回。
+    // 破盾反伤随后才到，不能被本次回复抹平。其余 57 载体沿用原时点。
+    const int slot = ctx->executing_skill_slot(self);
+    // 1993 是玲独有的同窗真伤。按施放技能识别，后续用缃仍沿用该窗口。
+    if (slot >= 0 && slot < 5 &&
+        std::ranges::any_of(ctx->getPet(self).skills[slot].rawEffectRecords,
+                            [](const auto& rec) { return rec.effect_id == 1993; })) {
+        for (State st : {State::BATTLE_FIRST_ATTACK_DAMAGE, State::BATTLE_SECOND_ATTACK_DAMAGE,
+                         State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
+            register_window_from_now(ctx, st, self, 57, rounds, {self, 1 - self, denom},
+                [](BattleContext* c, const EffectArgs& a) {
+                    const int side = a.int_args[0];
+                    const bool before = c->currentState == State::BATTLE_FIRST_ATTACK_DAMAGE ||
+                                        c->currentState == State::BATTLE_SECOND_ATTACK_DAMAGE;
+                    // 未命中、被挡仍算使用，没走伤害结算的只在行动后回复一次。
+                    if (before == c->ws.skill_resolution_flags[side].allowAttackDamagePipeline &&
+                        executed_skill_this_round(c, side))
+                        heal_max_hp_fraction(c, side, a.int_args[2]);
+                    return EffectResult::kOk;
+                });
+        }
+        return EffectResult::kOk;
+    }
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 57, rounds, {self, 1 - self, denom},
+        register_window_from_now(ctx, st, self, 57, rounds, {self, 1 - self, denom},
                               &effect_57_sustain_heal_tick);
     }
     return EffectResult::kOk;
@@ -138,14 +167,18 @@ EffectResult effect_694_guaranteed_first(BattleContext* ctx, const EffectArgs& a
     if (self < 0 || self > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    register_round_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, self, 694, rounds,
-                          {self, 1 - self, /*tier=*/9}, &effect_set_guaranteed_first);
+    // 原文"下{0}回合"= NextRounds（本回合不算；先/后手都从下一回合起算，恰好 N 回合）。
+    register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, self, 694, rounds,
+                                {self, 1 - self, /*tier=*/9}, [](BattleContext* c, const EffectArgs& a) {
+                                    if (!selected_skill_is_attack(c, a.int_args[0])) return EffectResult::kOk;
+                                    return effect_set_guaranteed_first(c, a);
+                                });
     return EffectResult::kOk;
 }
 
 // ── Effect 776 - 下{0}回合自身造成的攻击伤害翻倍（璨灵圣光）──
 // Args: [self, target, rounds]
-// 每回合在 ROUND_START 往 ws.damage_add_pct 累加 100（= ×2），AMP 阶段管线读取。
+// 翻倍是非通用增伤：每回合在 ROUND_START 占一个 ws.damage_add_extra_mul 槽，独立乘 2。
 // 放 ws 而非管线回调：ws 每回合 reset 天然清空，效果走时点桶 → 断回合/切换作废免费获得。
 EffectResult effect_776_damage_double(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
@@ -156,8 +189,8 @@ EffectResult effect_776_damage_double(BattleContext* ctx, const EffectArgs& args
     if (self < 0 || self > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    register_round_effect(ctx, State::BATTLE_ROUND_START, self, 776, rounds,
-                          {self, 1 - self, /*pct=*/100}, &effect_set_damage_amp);
+    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, self, 776, rounds,
+                          {self, 1 - self, /*pct=*/100}, &effect_set_damage_amp_extra);
     return EffectResult::kOk;
 }
 
@@ -166,7 +199,6 @@ EffectResult effect_776_damage_double(BattleContext* ctx, const EffectArgs& args
 // ⚠️ 原文带"**额外**" → 官方 L352 的**非通用增伤 = 乘法**通道（`damage_add_extra_mul`），
 //    落在 AMP_EXTRA 阶段——**排在通用增伤之后**。这正是"693 增伤乱穿犀牛"（L348）的结构：
 //    犀牛的受高伤检测在链首（GUARD_DETECT），之后才被 693 抬起来的伤害它看不到。
-//    （对照 776「攻击伤害翻倍」不带"额外" → 通用增伤 = 加法通道/AMP 阶段，写法不变。）
 EffectResult effect_693_damage_up(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 4) {
         return EffectResult::kOk;
@@ -177,7 +209,7 @@ EffectResult effect_693_damage_up(BattleContext* ctx, const EffectArgs& args) {
     if (self < 0 || self > 1 || rounds <= 0 || pct == 0) {
         return EffectResult::kOk;
     }
-    register_round_effect(ctx, State::BATTLE_ROUND_START, self, 693, rounds,
+    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, self, 693, rounds,
                           {self, 1 - self, pct}, &effect_set_damage_amp_extra);
     return EffectResult::kOk;
 }
@@ -210,13 +242,13 @@ EffectResult effect_677_drain_boosts(BattleContext* ctx, const EffectArgs& args)
         return EffectResult::kOk;
     }
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 677, rounds, {self, opp}, &effect_677_drain_boosts_tick);
+        register_cast_window<effect_677_drain_boosts_tick>(ctx, st, self, 677, rounds, {self, opp});
     }
     return EffectResult::kOk;
 }
 
 // ── effect 60 「{0}回合内每回合都能附加{1}点固定伤害」—— 旋灭裂空阵 10995（Args=[5,30]）──
-// 与 1531 同套路：注册到"每回合使用技能"的两个时点格，同回合只有一格以 owner 为 mover。
+// Fight Lab registry.mjs 的 turnGate：施放时一次，余下各回合开始一次，不要求继续出招。
 constexpr int kEffect60Ticks = 60;
 
 EffectResult effect_60_tick(BattleContext* ctx, const EffectArgs& args) {
@@ -229,7 +261,11 @@ EffectResult effect_60_tick(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || target < 0 || target > 1 || amount <= 0) {
         return EffectResult::kOk;
     }
+    // effect_info 60 是每回合一笔。本轮已经结算，重开窗口时只刷新持续时间。
+    auto& seen=ctx->getPet(owner).on_stage_storage[66006001];
+    if (any_int_or(seen,-1)==ctx->roundCount) return EffectResult::kOk;
     if (g_core && g_core->deal_pink_damage) {
+        seen=ctx->roundCount;
         g_core->deal_pink_damage(ctx, target, amount, DamageKind::FIXED, owner);
     }
     return EffectResult::kOk;
@@ -246,10 +282,10 @@ EffectResult effect_60_round_fixed(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || target < 0 || target > 1 || rounds <= 0 || amount <= 0) {
         return EffectResult::kOk;
     }
-    register_round_effect(ctx, State::BATTLE_FIRST_SKILL_EFFECT, owner, kEffect60Ticks,
-                          rounds, {owner, target, amount}, &effect_60_tick);
-    register_round_effect(ctx, State::BATTLE_SECOND_SKILL_EFFECT, owner, kEffect60Ticks,
-                          rounds, {owner, target, amount}, &effect_60_tick);
+    effect_60_tick(ctx,EffectArgs(std::vector<int>{owner,target,amount}));
+    // 双方回合初的减粉先就位，再在行动顺序判定时跳伤，避免结算顺序受左右侧影响。
+    if(rounds>1)register_next_rounds_effect(ctx,State::BATTLE_FIRST_MOVE_RIGHT,owner,kEffect60Ticks,
+                                            rounds-1,{owner,target,amount},effect_60_tick);
     return EffectResult::kOk;
 }
 
@@ -358,7 +394,7 @@ EffectResult effect_86_attribute_miss(BattleContext* ctx, const EffectArgs& args
 // ════════════════════════════════════════════════════════════════════
 // 批 2：回合窗口循环族 + 全属性族（2026-09-17，≈1210 个技能引用）
 //   532 每回合用技能回血+等量百分比伤害（236 技）
-//   597 每回合用技能吸取对手最大体力 1/N（201 技）—— CoreApi 新槽 drain_hp
+//   597 每回合用技能吸取对手最大体力 1/N（201 技）—— effect_des 323
 //   707 每回合用技能回血，低血翻倍（169 技）
 //   885/946/962/1001/1014 全属性+N，条件则翻倍（604 技）
 // 窗口循环节奏同 57/677 先例：FIRST/SECOND_AFTER_ACTION 各注册一 ticks、
@@ -369,13 +405,13 @@ EffectResult effect_86_attribute_miss(BattleContext* ctx, const EffectArgs& args
 // Args=[owner,target,rounds,denom]。等量 = **实际回到的血**（满血/被封回血 → 回 0 → 无伤害，
 // "并造成等量"语义绑定）。百分比伤害走 PERCENT_VALUE（具体值、百分比档抗性/护罩）。
 EffectResult effect_532_heal_equal_percent_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
+    if (!ctx || !args.int_args || args.int_count < 4) {
         return EffectResult::kOk;
     }
     const int self = args.int_args[0];
     const int opp = args.int_args[1];
     const int denom = args.int_args[2];
-    if (!used_skill_this_round(ctx, self)) {
+    if (ctx->roundCount < args.int_args[3] || !executed_skill_this_round(ctx, self)) {
         return EffectResult::kOk;
     }
     const int healed = heal_max_hp_fraction(ctx, self, denom);
@@ -397,14 +433,15 @@ EffectResult effect_532_heal_equal_percent(BattleContext* ctx, const EffectArgs&
         return EffectResult::kOk;
     }
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-            register_round_effect(ctx, st, self, 532, rounds, {self, opp, denom},
+        register_window_from_now(ctx, st, self, 532, rounds,
+                              {self, opp, denom, ctx->roundCount},
                               &effect_532_heal_equal_percent_tick);
     }
     return EffectResult::kOk;
 }
 
 // ── effect 597 —— {0}回合内每回合使用技能吸取对手最大体力的1/{1} ──
-// Args=[owner,target,rounds,denom]。drain_hp 原语（CoreApi 槽）：对手掉固定伤、自身回等量。
+// Args=[owner,target,rounds,denom]。按比例吸取，百分比抗性仅影响伤害。
 EffectResult effect_597_round_drain_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
         return EffectResult::kOk;
@@ -415,9 +452,7 @@ EffectResult effect_597_round_drain_tick(BattleContext* ctx, const EffectArgs& a
     if (!used_skill_this_round(ctx, self)) {
         return EffectResult::kOk;
     }
-    if (g_core && g_core->drain_hp) {
-        g_core->drain_hp(ctx, /*actor=*/self, /*target=*/opp, denom);
-    }
+    ratio_absorb::apply(ctx, self, opp, denom);
     return EffectResult::kOk;
 }
 
@@ -433,8 +468,7 @@ EffectResult effect_597_round_drain(BattleContext* ctx, const EffectArgs& args) 
         return EffectResult::kOk;
     }
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 597, rounds, {self, opp, denom},
-                              &effect_597_round_drain_tick);
+        register_cast_window<effect_597_round_drain_tick>(ctx, st, self, 597, rounds, {self, opp, denom});
     }
     return EffectResult::kOk;
 }
@@ -474,7 +508,7 @@ EffectResult effect_707_round_heal_double(BattleContext* ctx, const EffectArgs& 
         return EffectResult::kOk;
     }
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 707, rounds, {self, 1 - self, denom, low_denom},
+        register_window_from_now(ctx, st, self, 707, rounds, {self, 1 - self, denom, low_denom},
                               &effect_707_round_heal_double_tick);
     }
     return EffectResult::kOk;
@@ -518,7 +552,7 @@ EffectResult effect_707_round_heal_double(BattleContext* ctx, const EffectArgs& 
     SKILL_EFFECT(679, effect_679_opp_heal_block);        // N回合内对手无法通过技能回血
     SKILL_EFFECT(125, effect_125_damage_cap);            // N回合内被攻击伤害不超过M
     SKILL_EFFECT(32, effect_32_crit_rate_up);          // N回合攻击要害概率+1/16(暴击加算)
-    SKILL_EFFECT(408, effect_408_damage_reduce);       // N回合内每回合所受伤害减少{1}点
+    SKILL_EFFECT_AUDITED(408, effect_408_damage_reduce);       // N回合内每回合所受伤害减少{1}点
     SKILL_EFFECT(426, effect_426_dodge);               // N回合内每回合{1}%闪避对手攻击
 
 // ════════════════════════════════════════════════════════════════════
@@ -558,52 +592,9 @@ EffectResult effect_32_crit_rate_up(BattleContext* ctx, const EffectArgs& args) 
 // ── effect 408 —— {0}回合内每回合所受的伤害减少{1}（大气护盾 21720 等，97 技）──
 // Args=[owner,target,rounds,reduce]。无 "%" → **点数**减伤。管线 REDUCE_FLAT 条目 +
 // roundCount 半开区间窗口判（MITIGATE 不可被"挡伤失效"无视）。
-// ⚠️ **重复使用 = 刷新窗口**（官方语义），不叠加：窗口起止按值存入本局 plugin_storage，
-// 管线条目仍每方只注册一次且沿用首次减免值；回调按 key 从当次 ctx 读取窗口。
+// 重施刷新，换宠或被断立即作废。
 EffectResult effect_408_damage_reduce(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4) {
-        return EffectResult::kOk;
-    }
-    const int self = args.int_args[0];
-    const int rounds = args.int_args[2];
-    const int reduce = args.int_args[3];
-    if (self < 0 || self > 1 || rounds <= 0 || reduce <= 0) {
-        return EffectResult::kOk;
-    }
-    using Win = std::pair<int, int>;   // [start, expire)
-    const int key = 408000 + self;
-    const int start = ctx->round_effect_start_round(self, rounds, EffectWindowKind::InRounds);
-    const Win window{start, start + rounds};
-    const auto [it, inserted] = ctx->plugin_storage.try_emplace(key, window);
-    if (!inserted) {
-        // 包括窗口到期或换宠后：仍只刷新窗口，不重新注册。
-        std::any_cast<Win&>(it->second) = window;
-        return EffectResult::kOk;
-    }
-    ctx->register_damage_effect(
-        DamagePhase::REDUCE_FLAT,
-        self,
-        DamageEffectCategory::MITIGATE,
-        [self, reduce, key](BattleContext* c, int owner) {
-            if (!c || owner != self) {
-                return;
-            }
-            const auto entry = c->plugin_storage.find(key);
-            if (entry == c->plugin_storage.end()) {
-                return;
-            }
-            const auto* win = std::any_cast<Win>(&entry->second);
-            const int rc = c->roundCount;
-            if (!win || rc < win->first || rc >= win->second) {
-                return;   // 无有效窗口或窗口外
-            }
-            DamageSnapshot& damage = c->resolvedDamage;
-            if (damage.defenderId != self || !damage.isRed || damage.final <= 0) {
-                return;   // 只减"所受的攻击伤害"（红伤）
-            }
-            damage.final = std::max(0, damage.final - reduce);
-        }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
-    return EffectResult::kOk;
+    return round_guard::apply<408>(ctx, args, &effect_408_damage_reduce);
 }
 
 // ── effect 426 —— {0}回合内每回合{1}%闪避对手攻击（暗尘弥散 21878 等，99 技）──
@@ -742,7 +733,7 @@ EffectResult effect_478_seal_opp_attribute(BattleContext* ctx, const EffectArgs&
 }
 
 // ── effect 679 —— {0}回合内对手无法通过自身技能恢复体力（王·异甲同心 25555 等）──
-// Args=[owner,target,rounds]。封回血票挂**对手**（HEAL_BLOCK，heal_impl 入口查）。
+// Args=[owner,target,rounds]。只封对手自身技能，离场或断回合解除。
 EffectResult effect_679_opp_heal_block(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
         return EffectResult::kOk;
@@ -752,10 +743,7 @@ EffectResult effect_679_opp_heal_block(BattleContext* ctx, const EffectArgs& arg
     if (opp < 0 || opp > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/rounds, /*source_id=*/679,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/679);
+    skill_heal::block(ctx, 1 - opp, 679, rounds, 0);
     return EffectResult::kOk;
 }
 
@@ -765,43 +753,22 @@ EffectResult effect_679_opp_heal_block(BattleContext* ctx, const EffectArgs& arg
 // 故回调里先查 `ws.attack_credential[attacker].ignore_damage_limit`。
 // MITIGATE 类别 → 不可被"挡伤失效"（damage_suppress_mask）无视。
 EffectResult effect_125_damage_cap(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4) {
-        return EffectResult::kOk;
-    }
-    const int self = args.int_args[0];
-    const int rounds = args.int_args[2];
-    const int cap = args.int_args[3];
-    if (self < 0 || self > 1 || rounds <= 0 || cap <= 0) {
-        return EffectResult::kOk;
-    }
-    const int start = ctx->round_effect_start_round(self, rounds, EffectWindowKind::InRounds);
-    const int expire = start + rounds;
-    ctx->register_damage_effect(
-        DamagePhase::CAP,
-        self,
-        DamageEffectCategory::MITIGATE,
-        [self, start, expire, cap](BattleContext* c, int owner) {
-            if (!c || owner != self) {
-                return;
-            }
-            const int rc = c->roundCount;
-            if (rc < start || rc >= expire) {
-                return;   // 窗口外
-            }
-            DamageSnapshot& damage = c->resolvedDamage;
-            if (damage.defenderId != self || !damage.isRed || damage.final <= 0) {
-                return;   // 只锁"所受的攻击伤害"（红伤）
-            }
-            const int attacker = damage.attackerId;
-            if (attacker >= 0 && attacker <= 1
-                && c->ws.attack_credential[attacker].ignore_damage_limit) {
-                return;   // 官方 697「无视伤害限制」凭证穿透
-            }
-            if (damage.final > cap) {
-                damage.final = cap;
-            }
-        });
-    return EffectResult::kOk;
+    return round_guard::apply<125>(ctx, args, &effect_125_damage_cap);
 }
 
 }  // namespace
+
+// effect_info 1576 消耗自身全部体力，使对手无法通过自身技能恢复。
+// 自爆后必定补位，封疗窗口跨己方补位继续，目标换下时仍失效。
+namespace {
+EffectResult sacrifice_block(BattleContext* ctx, const EffectArgs& a) {
+    EFFECT_ARG_GUARD(ctx && a.int_args && a.int_count >= 3 && a.int_args[2] > 0,
+                     1576, a, "需要施放方、目标、回合");
+    const int s = a.int_args[0];
+    skill_heal::block(ctx, s, 1576, a.int_args[2], 0, EffectScope::TEAM);
+    ctx->getPet(s).hp = 0;
+    g_core->defeat_pet(ctx, s, ctx->on_stage[s], 1-s, DefeatCause::HP_CONSUME);
+    return EffectResult::kOk;
+}
+}
+SKILL_EFFECT(1576, sacrifice_block)

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // 龙神哈莫 3809 —— 召唤龙神双 BUFF：战之龙魂（effect 1452）/ 御之龙魂（effect 1453）
 //（2026-09-28；工单外直派任务，场景回归 test/scenario/scenario_171_hamo3809_longhun_1452_1453.cpp）
@@ -77,6 +78,7 @@ void ensure_longhun_wiring(BattleContext* ctx) {
                     return;
                 }
                 const int pct = choose_skill_range(*c, 1452, 0, owner, d.defenderId, 50, 100);   // 50~100
+                d.addPct += pct;
                 d.final += d.final * pct / 100;
             });
         // 御之龙魂：受到的固定伤害和百分比伤害减少 25%（粉伤 REDUCE_EXTRA 乘法免减区，
@@ -94,7 +96,7 @@ void ensure_longhun_wiring(BattleContext* ctx) {
                 if (!c->rule_center_.has_carrier(bucket_owner, 1453, c->roundCount)) {
                     return;
                 }
-                p.final -= p.final * 25 / 100;
+                p.final = p.final * 75 / 100;
             });
     }
 }

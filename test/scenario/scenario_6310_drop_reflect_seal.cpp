@@ -1,9 +1,11 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+// 规则依据：术语八。弹弱成功后己方弱化重置。
 // 场景 6310 —— J298 下降双倍反馈+封技族（1289，moves_lib/j_drop_reflect_seal.cpp）
 //（2026-10-22，worktree feat/jbatch；号段 6310-6319）
 //
 // 断言口径（逐槽快照 + 绝对量，不看等级和）：
 //   - 1289（36720 炽风雷灼，纯链 [1289]|[1]）：自身负槽 -2/-1 → 对手同槽 -4/-2
-//     （双倍镜像）；自身下降**不清除**。
+//     （双倍镜像）；自身下降成功反馈后重置。
 //   - 反馈成功 → 对手下 1 次技能无效（次数型 SEAL_ALL）：R2 对手攻击被封（己方
 //     hp 不变），R3 第二次攻击恢复（hp 下降）——次数型"响应即消耗"。
 //   - 反馈未落地两档：①对手免弱（STAT_DROP 免疫票）②自身无负槽 → 不授封技票。
@@ -94,8 +96,8 @@ int main() {
         CHECK_EQ(stor(ctx, kLandedKey + 0), 2, "T6310.a 反馈落地 2 槽");
         CHECK_EQ(ctx.ability_levels[1][0], -4, "T6310.a 对手物攻 -2×2 = -4");
         CHECK_EQ(ctx.ability_levels[1][1], -2, "T6310.a 对手特攻 -1×2 = -2");
-        CHECK_EQ(ctx.ability_levels[0][0], -2, "T6310.a 自身下降不清除（物攻仍 -2）");
-        CHECK_EQ(ctx.ability_levels[0][1], -1, "T6310.a 自身下降不清除（特攻仍 -1）");
+        CHECK_EQ(ctx.ability_levels[0][0], 0, "T6310.a 成功后物攻重置");
+        CHECK_EQ(ctx.ability_levels[0][1], 0, "T6310.a 成功后特攻重置");
         CHECK_EQ(stor(ctx, kSealKey + 0), 1, "T6310.a 授予封技 1 次");
 
         const int hp_before = ctx.getPet(0).hp;

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <fsm/local_battle_control.h>
 
 #include <fsm/battleContext.h>
@@ -62,12 +63,13 @@ LocalBattleControl::OpenResult LocalBattleControl::insert(std::unique_ptr<Battle
 
 LocalBattleControl::OpenResult LocalBattleControl::start(const std::array<SeerRobot, 2>& robots,
                                                         unsigned int seed, int max_rounds,
-                                                        bool effect_arg_fail_fast) {
+                                                        bool effect_arg_fail_fast, bool pvp,
+                                                        BattleFsm::LogMode log_mode) {
     if (dispatching_) return {0, "controller is dispatching a branch"};
     if (max_rounds < 0) return {0, "invalid round limit"};
     std::string error;
     auto battle = BattleCloneBranch::start_local(robots.data(), seed, max_rounds,
-                                                 effect_arg_fail_fast, error);
+                                                 effect_arg_fail_fast, pvp, log_mode, error);
     if (!battle) return {0, std::move(error)};
     return insert(std::move(battle));
 }

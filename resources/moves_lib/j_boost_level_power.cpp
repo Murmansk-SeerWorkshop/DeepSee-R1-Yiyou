@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J254 · 能力段数固伤 + PP 门威力族 —— 2 宏/16 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -79,7 +80,7 @@ EffectResult effect_1857_pp_gate_power(BattleContext* ctx, const EffectArgs& arg
     // 对手任意 1 项技能当前 PP 小于阈值 → 门过（严格小于）。
     bool low_pp = false;
     for (const Skills& s : ctx->getPet(target).skills) {
-        if (s.pp >= 0 && s.pp < threshold) {
+        if (s.id > 0 && s.pp >= 0 && s.pp < threshold) {
             low_pp = true;
             break;
         }

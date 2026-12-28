@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // F 组收官 · F10 misc 散族 —— 498/716/672/671/1117/923/762/952/1075/132（2026-09-29，worktree ../agents/f10）
 //
@@ -358,14 +359,11 @@ EffectResult effect_923_drain_tick(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || opp < 0 || opp > 1 || opp == owner || amount <= 0) {
         return EffectResult::kOk;
     }
-    if (ctx->getPet(opp).hp <= 0) {
-        return EffectResult::kOk;   // 目标已阵亡（837/1148 同款）
-    }
-    if (!g_core || !g_core->deal_pink_damage || !g_core->heal_amount) {
-        return EffectResult::kOk;
-    }
-    g_core->deal_pink_damage(ctx, opp, amount, DamageKind::FIXED, owner);
-    (void)g_core->heal_amount(ctx, owner, amount);
+    // 923 是每回合一次。旧窗已在先手行动开始时吸过，重开只刷新剩余回合。
+    auto& last = ctx->getPet(owner).on_stage_storage[923001];
+    if (any_int_or(last, -1) == ctx->roundCount) return EffectResult::kOk;
+    last = ctx->roundCount;
+    (void)g_core->drain_hp_amount(ctx, owner, opp, amount);
     return EffectResult::kOk;
 }
 
@@ -409,6 +407,10 @@ EffectResult effect_762_regen_tick(BattleContext* ctx, const EffectArgs& args) {
     if (ctx->getPet(owner).hp <= 0) {
         return EffectResult::kOk;   // 已阵亡不结算
     }
+    // 瑞泽已在折跃前结算本轮 #201，含烧伤禁疗时回复为零的情况。
+    const auto& stage = ctx->getPet(owner).on_stage_storage;
+    if (auto it = stage.find(4865191); it != stage.end() &&
+        any_int_or(it->second, -1) == ctx->roundCount) return EffectResult::kOk;
     const int lost = max_hp_of(ctx, owner) - ctx->getPet(owner).hp;
     if (lost <= 0 || !g_core || !g_core->heal_amount) {
         return EffectResult::kOk;

@@ -1,12 +1,10 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J82 · 受击转化/先手免反族 —— 1314×16 / 138×16（2026-10-03，worktree ../agents/j82）
 //
 // 家族语义（effect_info 官方模板 + 载体切片 + 4399 文本核对）：
 //
 // 1314（args_num=1）"令自身下{0}次受到的攻击伤害转化为体力"：
-//   - EVENT_TAKE_DAMAGE watcher（J24 153 事件面直系：ev.target==self、NORMAL 红伤、
-//     amount>0）+ shared_ptr 计次（{0} 次用完闭包闲置）；
-//   - "转化为体力" = 受击后按 ev.amount 全额 heal_amount（净伤 0——受击台账口径，
-//     工单既定通道；非 RuleCenter 免票，不拦伤害只等额回）。
+//   - 在场计次；挡伤相位转化未被挡下的攻击红伤。
 //   - 实例：幽夜漂浮 28588 [1314]|[1]（属性技纯链）。
 // 138（args_num=2）"先出手时，{0}回合自己不会受到对手攻击性技能伤害并反弹对手
 //   造成伤害的1/{1}"：
@@ -27,6 +25,8 @@
 // 场景回归：test/scenario/scenario_1720_taken_convert_reflect.cpp（1720 号段）。
 
 #include "common.h"
+#include "damage_conversion.h"
+#include "limited_skill.h"
 
 #include <memory>
 #include <utility>
@@ -44,22 +44,7 @@ EffectResult effect_1314_taken_convert_heal(BattleContext* ctx, const EffectArgs
     if (!g_core || !g_core->heal_amount) {
         return EffectResult::kOk;
     }
-    auto remaining = std::make_shared<int>(counts);
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
-        [self, remaining](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != self || *remaining <= 0 || !g_core
-                || !g_core->heal_amount) {
-                return;
-            }
-            if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL) || ev.amount <= 0) {
-                return;   // "受到的攻击伤害" = 红伤
-            }
-            --*remaining;
-            (void)g_core->heal_amount(c, self, ev.amount);
-        },
-        WatcherScope::TEAM);
+    damage_conversion::install(ctx, self, ctx->roundCount, 0, 990131400, counts, /*attacks_only=*/true);
     return EffectResult::kOk;
 }
 
@@ -121,3 +106,5 @@ EffectResult effect_138_first_parry_reflect(BattleContext* ctx, const EffectArgs
 
 SKILL_EFFECT(1314, effect_1314_taken_convert_heal)
 SKILL_EFFECT(138, effect_138_first_parry_reflect)
+
+STATE_DISPLAY(990131400, "受击转化剩余次数", "int")

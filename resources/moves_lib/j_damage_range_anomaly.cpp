@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J310 · 伤害区间/高于门异常族 —— 748×7 + 1539×7（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -58,6 +59,7 @@
 // 场景回归：test/scenario/scenario_6430_damage_range_anomaly.cpp（号段 6430-6439）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <functional>
 
@@ -78,13 +80,6 @@ int j310_storage_int(const BattleContext* ctx, int key, int fallback = -999) {
         return fallback;
     }
     return any_int_or(it->second, fallback);
-}
-
-// 现代施加"落地"判定（J3 申报制口径：免疫/抗性/反弹都算未落地）。
-bool j310_anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
 }
 
 // 武装一条 DETECT 回调：本次施放造成的红伤 final 满足 hit(final) → on_pass(c, final)。
@@ -174,17 +169,15 @@ EffectResult effect_1539_damage_over_anomaly(BattleContext* ctx, const EffectArg
     EFFECT_ARG_GUARD(chance >= 0 && chance <= 100, 1539, args, "需要 概率 ∈ [0,100]");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1539, args, "需要 异常码 ∈ [0,43]");
     j310_arm_detect(ctx, owner, target, k1539GuardBase,
-                    [threshold](int final_damage) { return final_damage > threshold; },
-                    [owner, target, chance, anomaly](BattleContext* c, int final_damage) {
+                    [](int) { return true; },
+                    [owner, target, chance, anomaly, threshold](BattleContext* c, int final_damage) {
         c->plugin_storage[k1539AuditBase + owner] = final_damage;
         if (!g_core || !g_core->apply_anomaly_checked) {
             return;
         }
-        const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
-            c, target, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
-        if (j310_anomaly_landed(r)) {
-            return;   // 异常落地 → 不走兜底
-        }
+        if (final_damage > threshold && anomaly_triggered(g_core->apply_anomaly_checked(
+                c, target, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill)))
+            return;
         // 未触发（概率未掷中 / 免疫 / 抗性 / 反弹）→ 消除对手回合类效果。
         c->plugin_storage[k1539FallbackBase + owner] =
             j310_storage_int(c, k1539FallbackBase + owner, 0) + 1;

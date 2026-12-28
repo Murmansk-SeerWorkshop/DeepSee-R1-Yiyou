@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J199 · 异常/降态回合末固伤+削PP窗族 —— 1 宏/10 载体（2026-10-22）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -5,7 +6,7 @@
 //            则令对手受到{1}点固定伤害且所有技能PP值-{2}
 //
 // 实现口径：
-//   - 窗 = register_round_effect(BATTLE_ROUND_END, {0})（common.h helper：走
+//   - 窗 = register_round_effect(BATTLE_OLD_ROUND_END_2, {0})（common.h helper：走
 //     round_effect_start_round 的"N回合内"口径；持续窗由 ContinuousEffect 自动到期，
 //     不手写 plugin_storage 账本——套路目录 §三）。
 //   - tick 条件：**双方任意一方** has_any_active_abnormal_status(side)
@@ -49,9 +50,9 @@ bool j199_any_side_in_condition(const BattleContext* ctx, int self, int opp) {
 }
 
 // ── 1731 tick：回合结束后判定 + 固伤 + 削 PP ──
-// int_args = [owner, target, 固伤, 削PP点数]（args_num=3）。
+// tick 载荷为双方、固伤、削 PP 点数、起始回合。
 EffectResult effect_1731_endturn_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4) {
+    if (!ctx || !args.int_args || args.int_count < 5) {
         return EffectResult::kOk;
     }
     const int self = args.int_args[0];
@@ -62,7 +63,7 @@ EffectResult effect_1731_endturn_tick(BattleContext* ctx, const EffectArgs& args
         || amount <= 0 || pp_points <= 0) {
         return EffectResult::kOk;
     }
-    if (!j199_any_side_in_condition(ctx, self, opp)) {
+    if (ctx->roundCount < args.int_args[4] || !j199_any_side_in_condition(ctx, self, opp)) {
         return EffectResult::kOk;
     }
     if (g_core && g_core->fixed_damage) {
@@ -91,8 +92,9 @@ EffectResult effect_1731_abnormal_endturn_fixed_pp(BattleContext* ctx, const Eff
                      1731, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(rounds > 0 && amount > 0 && pp_points > 0, 1731, args,
                      "需要 回合/固伤/削PP > 0");
-    register_round_effect(ctx, State::BATTLE_ROUND_END, self, 1731, rounds,
-                          {self, opp, amount, pp_points}, &effect_1731_endturn_tick);
+    register_round_effect(ctx, State::BATTLE_OLD_ROUND_END_2, self, 1731, rounds,
+                          {self, opp, amount, pp_points, ctx->round_effect_start_round(self, rounds)},
+                          &effect_1731_endturn_tick);
     return EffectResult::kOk;
 }
 

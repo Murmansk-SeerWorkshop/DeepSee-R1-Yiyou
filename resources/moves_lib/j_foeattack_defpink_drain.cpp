@@ -1,14 +1,11 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J109 · 双防粉/吸取窗族 —— 944×13 / 924×13（2026-10-03，worktree ../agents/j109）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对）：
 //
 // 944（args_num=2）"{0}回合内对手使用攻击技能时受到自身防御、特防总和{1}%的百分比
 //   伤害"：
-//   - J30 676 变体（触发面翻转）：EVENT_SKILL_USED watcher 挂 **对手** 名下（J97
-//     勘误：触发面=对手行动，注册到对手侧才会执行）+ ev.actor==opp + !used_attribute
-//     （攻击技）门 → deal_pink_damage(opp, 双防视图和×{1}%)（PERCENT_VALUE）；
-//   - 窗 = InRounds({0}) 含当回合（先手武装挡当回合后手那一下为期望语义），
-//     start/expire 自卡（676 同款）。
+//   - 魔灵王篇 M2-5：施放者持有，可断；对手使用攻击时按施放者双防面板反粉。
 //   - 实例：泰坦结界 [48,47,944]|[4,4,4,40]（48/47 自侧免票已注册良性；944=[4,40]）。
 // 924（args_num=2）"下{0}回合攻击技能吸取对手1/{1}最大体力值"：
 //   - 窗 = NextRounds({0}) AFTER_ACTION 双侧探针（J61/J70 同形 + arm_round 守卫——
@@ -23,7 +20,7 @@
 //   J61/J70（NextRounds + arm_round 守卫）、drain_hp（CoreApi 163）。
 // 场景回归：test/scenario/scenario_2030_foeattack_defpink_drain.cpp（2030 号段）。
 
-#include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -86,29 +83,15 @@ EffectResult effect_944_foeattack_def_pink(BattleContext* ctx, const EffectArgs&
     if (!g_core || !g_core->deal_pink_damage) {
         return EffectResult::kOk;
     }
-    const int start = ctx->round_effect_start_round(owner, rounds, EffectWindowKind::InRounds);
-    const int expire = start + rounds;
-    const int duration = (start - ctx->roundCount) + rounds;
-    // ⚠️ 挂对手名下（触发面=对手行动，J97 勘误）。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_SKILL_USED, opp, ctx->roundCount, duration, /*once=*/false,
-        [owner, opp, pct, start, expire](BattleContext* c, const BattleEvent& ev) {
-            if (!c || c->roundCount < start || c->roundCount >= expire) {
-                return;   // 窗自卡（InRounds 含当回合）
-            }
-            if (ev.actor != opp || ev.used_attribute || ev.target < 0 || ev.target > 1) {
-                return;   // 条件：对手使用攻击技能
-            }
-            const int def_sum =
-                c->ws.getTempAbilityValue(owner, NumericalPropertyIndex::DEFENSE)
-                + c->ws.getTempAbilityValue(owner, NumericalPropertyIndex::SPECIAL_DEFENSE);
-            const int pink = def_sum * pct / 100;
-            if (pink > 0) {
-                (void)g_core->deal_pink_damage(c, opp, pink, DamageKind::PERCENT_VALUE,
-                                               owner);
-            }
-        },
-        WatcherScope::TEAM);
+    limited_skill::during(ctx, owner, 944, EventType::EVENT_SKILL_USED, rounds,
+        [owner, opp, pct](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != opp || ev.used_attribute) return;
+            const auto& panel = c->getPet(owner).numericalBase;
+            const int defenses = panel[NumericalPropertyIndex::DEFENSE]
+                               + panel[NumericalPropertyIndex::SPECIAL_DEFENSE];
+            const int pink = defenses * pct / 100;
+            if (pink > 0) g_core->deal_pink_damage(c, opp, pink, DamageKind::PERCENT_VALUE, owner);
+        });
     return EffectResult::kOk;
 }
 

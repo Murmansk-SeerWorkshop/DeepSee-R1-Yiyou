@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 场下保护族（武心婵 4500）——「位于出战背包时，双方场下的精灵体力、PP值均不会减少」
 //
 // 两轴模型（2026-09-19，档案 §4.2.4）的第一个**消逝敏感型**用户：
@@ -19,8 +20,8 @@
 //   ③ 查询入口 = BattleContext::off_field_stats_protected(side, slot)，由**场下写入路径**
 //      调用（现行唯一生产写入点：咤克斯连锁归零 zha_liumeng_curse.cpp；新增场下写路径必须先查）。
 //
-// 其余子句（三色龙鳞/白色龙鳞/第五技能解封）不在本文件——见 effect_icon 1724 全文，待做。
-#include "common.h"
+// 龙鳞、第五技能解封与龙系加成见 add14_scales.h。
+#include "add14_scales.h"
 
 namespace {
 
@@ -91,7 +92,10 @@ EffectResult soulmark_4500_arm_off_field_protect(BattleContext* ctx, const Effec
 
 // ── 效果注册（静态自注册）──
 // 武心婵 4500：场下体力/PP 保护子句（ROSTER——"位于出战背包"场下照样生效）。
-//   ⚠️ 只落了保护子句；三色龙鳞/白色龙鳞/命定星缘解封待做（effect_icon 1724 全文）。
 SOUL_PROGRAM(kWuxinChanMarkId,
              {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_4500_arm_off_field_protect,
-                              /*once=*/false, /*early=*/false, SoulScope::ROSTER)});
+                              /*once=*/false, /*early=*/false, SoulScope::ROSTER),
+              ADD14_NODE(OPERATION_ENTER_EXIT_STAGE,add14::chan::enter),
+              ADD14_NODE(BATTLE_FIRST_MOVE_RIGHT,add14::chan::dragon),
+              ADD14_NODE(BATTLE_ROUND_END,add14::chan::respond),
+              ADD14_NODE(BATTLE_OLD_ROUND_END_2,add14::chan::expire)});

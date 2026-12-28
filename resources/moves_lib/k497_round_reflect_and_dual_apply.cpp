@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K497 · 回合制免疫反弹 + 双向施加未触发链两族 —— effect 2104（1 宏 / 4 载体）
 // + effect 2200（1 宏 / 4 载体），2026-11-23 夜跑 a01-k497。
 // 权威口径 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:102〕
@@ -70,6 +71,7 @@
 //  实现 → 无键段交叠（K481 728 判据）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -80,19 +82,6 @@ constexpr int k2200AuditBase = 1022000000;  // 10^9 + 2200×10^4
 
 inline void set_audit(BattleContext* ctx, int base, int owner, int slot, int value) {
     ctx->plugin_storage[base + owner * 16 + slot] = value;
-}
-
-// "未触发"判定：异常**落地**才算触发（j_purge_round anomaly_landed 同表直系）。
-inline bool anomaly_landed(ApplyAnomalyResult r) {
-    switch (r) {
-        case ApplyAnomalyResult::SUCCESS:
-        case ApplyAnomalyResult::REPLACED_EXISTING:
-        case ApplyAnomalyResult::DURATION_EXTENDED:
-        case ApplyAnomalyResult::CONVERTED:
-            return true;
-        default:
-            return false;
-    }
 }
 
 // ── 2104 —— 对手不处于能力提升则{0}回合内免疫并反弹受到的异常状态 ──
@@ -132,7 +121,8 @@ EffectResult effect_2104_unboosted_reflect_window(BattleContext* ctx, const Effe
                         /*counts=*/0, /*source_effect_id=*/2104,
                         /*tier=*/ImmunityTier::Modern);
     ctx->rule_center_.grant_reflect(owner, /*source_slot=*/-1, /*source_effect_id=*/2104,
-                                    /*target=*/owner, /*rounds=*/rounds);
+                                    /*target=*/owner, rounds, EffectScope::ON_STAGE, 0,
+                                    ctx->round_effect_start_round(owner, rounds));
     set_audit(ctx, k2104AuditBase, owner, 0, 1);
     return EffectResult::kOk;
 }
@@ -174,8 +164,8 @@ EffectResult effect_2200_dual_apply_then_fallback(BattleContext* ctx, const Effe
         ctx, owner, code0, duration, /*actor=*/owner, /*chance_pct=*/100, ChanceSource::Skill);
     const ApplyAnomalyResult r_opp = g_core->apply_anomaly_checked(
         ctx, opp, code0, duration, /*actor=*/owner, /*chance_pct=*/100, ChanceSource::Skill);
-    const bool self_landed = anomaly_landed(r_self);
-    const bool opp_landed = anomaly_landed(r_opp);
+    const bool self_landed = anomaly_triggered(r_self);
+    const bool opp_landed = anomaly_triggered(r_opp);
     set_audit(ctx, k2200AuditBase, owner, 0, self_landed ? 1 : 0);
     set_audit(ctx, k2200AuditBase, owner, 1, opp_landed ? 1 : 0);
 

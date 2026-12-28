@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K338 提升态固伤/未触发吸取族 —— effect 701（1 宏 / 1 行）
 //（千夜死神 2999 args[50,200]；号段 4940-4949，worktree ../agents/k338，
 //  2026-10-21）
@@ -10,8 +11,8 @@
 // 实现（板行处方：K283 门读 + K164 rider + K302 拆原语）：
 //   ① EVENT_SKILL_USED（own + 攻击技，miss 也算 E13）→ 数提升态槽数 n（任一槽 >0
 //   计 1 种，六槽全扫）→ n>0 → fixed_damage(对手, n×db[0])。
-//   ② BATTLE_ROUND_END 桶：n==0（"未触发"）→ 吸取对手 min(db[1], 对手存量)：
-//   deal_pink_damage(FIXED) + heal_amount 等量（K302 拆原语；吸取不越过存量）。
+//   ② BATTLE_ROUND_END 桶：n==0（"未触发"）→ 吸取对手 db[1]：
+//   deal_pink_damage(FIXED) + heal_amount 等量（K302 拆原语；恢复按应吸的量）。
 // 注册：SOUL_PROGRAM(701) 双节点，SOUL_PROGRAM 总数 +1（只增不改）。
 // 场景回归：test/scenario/scenario_4940_raised_fixed_or_drain.cpp（4940-4949）。
 
@@ -111,12 +112,7 @@ EffectResult k338_701_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
     int per_state = 50;
     int drain = 200;
     k338_read_row(ctx, owner, per_state, drain);
-    int dmg = (drain > foe.hp) ? foe.hp : drain;   // 吸取不越过存量（K302 口径）
-    if (dmg <= 0) {
-        return EffectResult::kOk;
-    }
-    (void)g_core->deal_pink_damage(ctx, opp, dmg, DamageKind::FIXED, owner);
-    (void)g_core->heal_amount(ctx, owner, dmg);
+    (void)g_core->drain_hp_amount(ctx, owner, opp, drain);
     return EffectResult::kOk;
 }
 

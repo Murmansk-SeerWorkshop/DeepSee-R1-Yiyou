@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 莫塔里安 4541 —— 登场护罩 + 击败重触发族（完整版）
 //
 // 官方魂印（4399 图鉴问答页 pet_id 4541）：
@@ -85,8 +86,8 @@ EffectResult soulmark_4541_defeat_retrigger(BattleContext* ctx, const EffectArgs
     // 抵挡下次受到的攻击：DAMAGE 票 counts=1（管线 BLOCK 阶段消费一次后消失）。
     ctx->grant_immunity(owner, ImmunityType::DAMAGE, coverage_all(),
                         /*anomaly_mask=*/0, /*duration_rounds=*/0,
-                        /*source_id=*/kMortarionMarkId, /*soul_immunity=*/false,
-                        EffectScope::ON_STAGE, /*counts=*/1,
+                        /*source_id=*/0, // 不和下一轮免异常共用固定别名，否则不同类型的票会互相覆盖。
+                        /*soul_immunity=*/false, EffectScope::ON_STAGE, /*counts=*/1,
                         /*source_effect_id=*/kMortarionMarkId);
     return EffectResult::kOk;
 }
@@ -95,8 +96,7 @@ EffectResult soulmark_4541_defeat_retrigger(BattleContext* ctx, const EffectArgs
 // 套装桶条目恒 TEAM/duration=-1（isRoundEffect()=false）→ 天然不计入，不用查。
 bool foe_has_round_effects(BattleContext* ctx, int owner) {
     const int foe = 1 - owner;
-    return ctx->soul_mark_effects.active_round_count(foe) > 0
-        || ctx->skills_effects.active_round_count(foe) > 0;
+    return ctx->has_round_effects(foe) || ctx->rule_center_.has_round_type(foe);
 }
 
 // ③ 回合开始 riders：登场护罩仍在才结算（"此护罩" = 登场获得的那笔，source_id=4541）。
@@ -127,7 +127,7 @@ EffectResult soulmark_4541_round_start(BattleContext* ctx, const EffectArgs& arg
             g_core->apply_anomaly(ctx, 1 - owner, static_cast<int>(AbnormalStatusId::Bind),
                                   /*duration_rounds=*/2, /*actor=*/owner);
         } else {
-            for (int stat = 0; stat <= 4; ++stat) {   // 攻/防/特攻/特防/速 全属性+1
+            for (int stat = 0; stat < BattleContext::kAbilityLevelSlotCount; ++stat) {   // 词条315含命中
                 if (g_core->stat_change) {
                     g_core->stat_change(ctx, owner, stat, /*delta=*/+1);
                 }
@@ -142,11 +142,10 @@ EffectResult soulmark_4541_round_start(BattleContext* ctx, const EffectArgs& arg
         ctx->event_center_.register_watcher(
             EventType::EVENT_HIT, owner, ctx->roundCount,
             /*duration_rounds=*/0, /*once=*/false,
-            [](BattleContext* wctx, const BattleEvent& ev) {
-                if (!wctx || ev.actor < 0 || ev.actor > 1 || !g_core || !g_core->stat_drop) {
+            [owner](BattleContext* wctx, const BattleEvent& ev) {
+                if (!wctx || ev.actor != 1 - owner || !g_core || !g_core->stat_drop) {
                     return;
                 }
-                const int owner = 1 - ev.actor;   // 莫塔里安方 = 攻击者的对手
                 // 护罩不在 → riders 整体不结算（含速度-2）。
                 const int slot = wctx->on_stage[owner];
                 if (wctx->seerRobot[owner].elfPets[slot].hood_bank_.quantity_of(kMortarionMarkId)

@@ -24,6 +24,7 @@ Unity 端配置在 newseer.61.com 的 ConfigPackage bundle 中，社区镜像仓
 """
 from __future__ import annotations
 
+# Modified by twangrbag for DeepSee R-Sim (2026).
 import argparse
 import os
 import re
@@ -40,6 +41,8 @@ DEST = os.path.join(ROOT, "data", "raw", "unity_bytes")
 
 # 战斗相关配置（.bytes 文件名与 H5 一致，多为 snake_case）
 BATTLE_CONFIGS = [
+    "pvp_ban",
+    "awakendetail",
     "moves",           # 技能
     "monsters",        # 精灵
     "skillTypes",      # 属性类型

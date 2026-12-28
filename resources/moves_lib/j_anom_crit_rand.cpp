@@ -1,4 +1,6 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
+#include "add09_carrier.h"
 // J 组 J113 · 申报制未触发必暴/随机固伤吸取族 —— 1033×13 / 1144×13
 //（2026-10-03，worktree ../agents/j113）
 //
@@ -27,13 +29,6 @@
 #include "common.h"
 
 namespace {
-
-bool j113_anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::CONVERTED;
-}
 
 // ── 1033 的必暴 tick —— 未触发 → 下 {2} 回合攻击必暴（1600/1204 同通道）──
 EffectResult j113_must_crit_tick(BattleContext* c, const EffectArgs& a) {
@@ -67,7 +62,7 @@ EffectResult effect_1033_anomaly_or_crit(BattleContext* ctx, const EffectArgs& a
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), owner, chance,
         ChanceSource::Skill);
-    if (j113_anomaly_landed(r)) {
+    if (anomaly_triggered(r)) {
         return EffectResult::kOk;
     }
     register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, owner, 1033,
@@ -92,12 +87,8 @@ EffectResult effect_1144_rand_fixed_drain(BattleContext* ctx, const EffectArgs& 
         return EffectResult::kOk;
     }
     const int amount = choose_skill_range(*ctx, 1144, 0, owner, opp, lo, hi, ChanceSingleton::SkipDraw);
-    const int before = ctx->getPet(opp).hp;
     (void)g_core->fixed_damage(ctx, opp, amount);
-    const int dealt = before - ctx->getPet(opp).hp;
-    if (dealt > 0) {
-        (void)g_core->heal_amount(ctx, owner, dealt);
-    }
+    (void)g_core->heal_amount(ctx, owner, amount);   // 恢复等量按标称量（lab conditional-heal.mjs 1144）
     return EffectResult::kOk;
 }
 

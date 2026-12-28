@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K413 免疫/吸取转嫁/封属窗族 —— effect 274/748/764（3 宏 / 6 行，双行档位差）
 //（看板 K413「免疫吸取封属 2026-11-04」，a01-k413，worktree ../agents/k413；
 //  号段 7730-7739；通道=274 概率免疫=票内掷+审计槽（K400 形，满体门 K377）+
@@ -382,16 +383,10 @@ EffectResult k413_764_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             if (c->getPet(ev.target).hp <= 0) {
                 return;   // 对手已倒地不结算（K401/K408 口径）
             }
-            // SEAL_ATTRIBUTE 2 回合窗（K311/K399 1470① 口径）；count=0 不限次数、
-            // duration=db[0] 靠 tick 自灭、同句柄重复授予=刷新非追加。
-            (void)g_core->seal_skill(c, /*source=*/owner, /*target=*/1 - owner,
-                                     /*effect_id=*/k764SealHandle,
-                                     /*attribute=*/true, /*attack=*/false,
-                                     /*count=*/0, /*duration_rounds=*/seal_rounds,
-                                     /*penetrable=*/true, /*source_slot=*/-1,
-                                     EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                                     /*chance_pct=*/100,
-                                     /*consumed_when_pierced=*/false);
+            // 原文明确“当回合及下回合”，即使后手命中也从本轮算。
+            c->rule_center_.grant_seal(owner, -1, k764SealHandle, 1 - owner,
+                SealKind::SEAL_ATTRIBUTE, 0, seal_rounds, true, EffectScope::ON_STAGE, nullptr,
+                c->round_effect_valid_id[owner], false, c->roundCount);
             write_int(c, k764SealCnt + owner, read_int(c, k764SealCnt + owner) + 1);
         },
         WatcherScope::TEAM);

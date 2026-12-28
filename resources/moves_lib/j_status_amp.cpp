@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J23 · 状态条件输出族 —— 97×15 / 500×10 / 36×16（2026-10-02，worktree ../agents/j23）
 //
 // 家族语义（effect_info 官方模板），三条都是"状态/命中条件的输出放大"：
@@ -74,7 +75,7 @@ EffectResult effect_500_fear_damage_double(BattleContext* ctx, const EffectArgs&
                                     static_cast<int>(AbnormalStatusId::Fear))) {
         return EffectResult::kOk;
     }
-    ctx->ws.damage_add_pct[self] += 100.0f;   // "伤害翻倍"= 通用增伤 +100%（776 同通道）
+    amp_extra(ctx, self, 100);
     return EffectResult::kOk;
 }
 

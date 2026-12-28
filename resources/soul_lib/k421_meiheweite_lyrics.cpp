@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K421 —— 梅赫维特 4853 唱词族（soul 通道：唱词获得规则 + 持有态行为 + 4697 段计数槽生产端）
 // （看板 K421，a01-k421 2026-11-06，worktree ~/.agent-workspaces/workspaces/sbs-local/k421，
 //  分支 feat/k421；场景号段 8010-8019，场景 test/scenario/scenario_8010_meiheweite_lyrics.cpp。
@@ -44,18 +45,10 @@
 //   - 眷颂获得 = 自身使用技能的当回合结束 + 本回合没以其他方式获得过 + 对手当回合没使用
 //     技能（语料行 130："对手没有使用技能包含嗑药、切换、因异常无法行动"）。引擎口径：
 //     EVENT_SKILL_USED（使用即发，miss/被封也算）双侧记回合戳，BATTLE_ROUND_END 结算。
-//   - 持有态行为叠加口径（两语料行同文）："相同唱词效果可以叠加"；"除了减先制无法叠加
-//     （遵循同源不叠加），对手撑死先制-1"；行 130"续航效果默认0血不触发"。
-//   - ★ 共享触发（行 130"不同唱词效果共享时点和触发条件" / 行 136"不同唱词效果共享触发
-//     节点和触发条件"，两帖同给例子：持摇篮曲/叙事诗/欢歌三条时"满足条件就触发回血1/6、
-//     先制-1、所有技能恢复1点pp"，且"自身受到攻击时和战斗阶段结束时，这2个时点也会重复
-//     上述判定"）→ **被动三唱词（欢歌/叙事诗/摇篮曲）实现为共享判定引擎**：触发节点 =
-//     {自身回合类效果被消除（EVENT_BREAK target=own）｜自身受到攻击伤害（EVENT_TAKE_
-//     DAMAGE 红伤 target=own）｜战斗阶段结束（BATTLE_ROUND_END 节点）}；触发条件 =
-//     三唱词官方模板前提的并集（对手处于回合类效果｜对手处于能力提升｜自身体力低于对手）。
-//     任一条件成立 → 持有的每条唱词按份数各自触发（不做逐条前提过滤——语料例子明写
-//     "满足三个条件中任意一个就触发"全部）。赞颂（使用技能后+对手异常）两帖例子均未
-//     纳入共享组，保持独立节点独立前提（记档见尾）。
+//   - 持有态行为叠加口径（两语料行同文）："相同唱词效果可以叠加"；行 130"续航效果默认0血
+//     不触发"。
+//   - ★ 共享触发（按 Fight Lab《梅赫维特》S4-3 改）：四个时点各看自己那句的条件，
+//     成立则全部已持唱词按份数触发，见 k421_fire_lyrics。叙事诗按份数减先制，绑对手登场。
 //   - 炽耀 4 句清空：行 130"唱词达到4层时，在自身行动结束后会清空唱词、打出特殊二段
 //     伤害以及追加效果"——**清空**落地（AFTER_ACTION_END 桶，行动方真出手口径 K415 §9
 //     记档同源）；"特殊二段伤害/追加效果（破黯穿穹）"无数据锚点未落地（见尾记档）。
@@ -83,17 +76,14 @@
 //      1 张 REDUCE_PCT 减伤票（炽耀 15%×句数 钳 60，回调 live 读计数槽 + onstage 门，
 //      K415 ②票形）；plugin_storage 旗标防重挂（k266 同款；旗标**下场不清**——
 //      TEAM watcher 存续）。
-//   ② 朝曦   EVENT_SWAP watcher 回调：主动切换入场（drain 时新宠已在场）→ 1 号位技
-//      （skills[0]，pp!=0 门）标签 → 获得 1 句（上限 4、种类可重复）。
+//   ② 朝曦   主动切换入场只替自己选 1 号位技能，这回合末（③ 的节点）得 1 句；
+//      遇曝回满挂 EVENT_ENTER_STAGE，任何方式登场都算。
 //   ③ 眷颂   BATTLE_ROUND_END 节点：本回合用过技 + 本回合未获得过 + 对手没用过技 →
 //      所用技标签 → 获得 1 句。（共享判定节点注册在其前：新获唱词次时点才生效。）
-//   ④ 共享   BATTLE_ROUND_END 节点 + TAKE_DAMAGE/BREAK watcher：共享判定引擎（见上），
-//      欢歌→pp_restore(份数)、叙事诗→记 pending（同源不叠加=每回合至多一次）、
-//      摇篮曲→heal(上限 1/6×份数)；hp<=0 早退（"续航效果默认0血不触发"）。
+//   ④ 共享   BATTLE_ROUND_END 节点 + TAKE_DAMAGE/BREAK watcher：见 k421_fire_lyrics。
 //   ⑤ 赞颂2372 BATTLE_FIRST/SECOND_AFTER_ACTION（行动方桶，K419 2376 同款六槽）：
 //      持有≥1 + 本回合用过技 + 对手处于异常 → 全属性+1×份数（stat_change 真原语）。
-//   ⑥ 叙事诗消费 BATTLE_FIRST_MOVE_RIGHT 桶（memset 后执行，双侧桶均跑）：上回合
-//      pending → 下回合对手先制-1（ws.preemptive_level[对手] -= 1），K266 FMR 形。
+//   ⑥ 叙事诗 触发时往对手 BATTLE_FIRST_MOVE_RIGHT 桶登记下回合先制-份数。
 //   ⑦ 炽耀   BATTLE_FIRST/SECOND_AFTER_ACTION_END：唱词达 4 句 → 清空全部唱词槽
 //      （语料行 130"行动结束后会清空唱词"；二段伤害未落地见尾记档）。
 //   ⑧ 离场   SOUL_MARK_HOOKS(2456, nullptr, on_exit)：下场/阵亡（perform_switch 旧宠
@@ -121,7 +111,7 @@
 //   - 【2026-11-06 曝线落地，本文件续单收口】原记档四项全部落地：
 //     · 永沐（≤50% 控场检测挂曝）= 新事件面 EVENT_ANOMALY_ATTACH_LOW_CHANCE
 //       （裁定阶段直发、与掷中无关；来源去 Trait）+ 挂曝；
-//     · 曝锚点/生命周期 = resources/meiheweite_bao_runtime.h（4697200 段，下场保留，
+//     · 曝锚点/生命周期 = resources/meiheweite_bao_runtime.h（4697200 段，换下即清，
 //       死亡/消逝注销——"被击败时消逝"取"正常死亡+印记注销"口径，bug 语料佐证曝载体
 //       仍走死亡切换；如官方实测翻案改 defeat_pet 路径一处）；
 //     · 曝·被击败效果失效 = 复用百罗鬼帝 2085 压制门（死亡时点桶 + 自有 EVENT_DEATH
@@ -132,11 +122,11 @@
 //     精灵1回合免疫反弹）随锚点落地（本文件 SWAP watcher / on_exit 钩子）。
 //   - K419 留续单 2382/2384（"对手拥有曝时…"）现可落：读取面 =
 //     meiheweite_bao_runtime.h::has_bao；2382 仍受条件先制族路由门槛约束（K419 头注）。
-//   - 赞颂不进共享组：两语料行的共享例子均只含摇篮曲/叙事诗/欢歌（防御/续航组），
-//     赞颂官方前提（使用技能后+对手异常）自带独立时点，保守不并入；后续官方实测若证
-//     四条全共享，改 k421_shared_passive_eval 一处即可。
 
 #include "common.h"
+#include "../add09_songs.h"
+#include "add02_water.h"
+#include <fsm/battleFsm.h>
 
 #include "../gaia_wudao_runtime.h"   // K449 2574 场地盾查询面（永沐挂曝门，2026-11-11）
 #include "../meiheweite_bao_runtime.h"
@@ -171,6 +161,8 @@ constexpr int kYaolanAudit      = 1024560013;
 constexpr int kYongmuAudit      = 1024560014;   // 永沐挂曝次数（+owner，整场账）
 constexpr int kZhaoxiBaoAudit   = 1024560015;   // 朝曦曝半边触发回合戳（+owner）
 constexpr int kYuhuiBaoAudit    = 1024560016;   // 余晖曝半边授予回合戳（+owner）
+constexpr int kZhaoxiVerseKey   = 1024560017;   // 朝曦待得的唱词种类（回合末领取，+owner）
+constexpr int kZhaoxiEmptyKey   = 1024560018;   // 登场前 1 号位已没 PP 的回合戳（+owner）
 // 曝满额 PP 授予量（pp_restore 钳 maxPP 只补不削，大额=全满；PP 上限为两位数量级）。
 constexpr int kFullPpGrant      = 99;
 
@@ -209,8 +201,8 @@ inline bool k421_gain_lyric(BattleContext* ctx, int owner, int kind, int audit_b
     }
     k421_write(ctx, kLyricCountBase + owner, k421_total(ctx, owner) + 1);
     k421_write(ctx, kLyricKindBase + owner * 10 + kind, k421_song_copies(ctx, owner, kind) + 1);
-    k421_write(ctx, kGainRoundKey + owner, ctx->roundCount);
-    k421_write(ctx, audit_base + owner, k421_read(ctx, audit_base + owner, 0) + 1);
+    k421_write(ctx, songs09::key(kGainRoundKey,owner), ctx->roundCount);
+    k421_write(ctx, songs09::key(audit_base,owner), k421_read(ctx, songs09::key(audit_base,owner), 0) + 1);
     return true;
 }
 
@@ -301,7 +293,7 @@ inline void k421_bao_refresh_suppression(BattleContext* ctx) {
 }
 
 // 永沐门："自身位于出战背包时"——按宿主 id 扫 6 槽（场下魂印停转，无法按 mark 查
-// 背包位；id 锚 = effect_icon 行 2038 pet=[4853]）且存活（hp>0）。
+// 背包位；id 锚 = effect_icon 行 2038 pet=[4853]），阵亡但未消逝仍算（Fight Lab S1）。
 // K449 续作（2026-11-11）：拆出槽位版供 2574 场地盾门判"源在场/场下"（布尔版语义不变）。
 inline int k421_yongmu_host_slot(BattleContext* ctx, int owner) {
     if (!ctx || owner < 0 || owner > 1) {
@@ -309,7 +301,7 @@ inline int k421_yongmu_host_slot(BattleContext* ctx, int owner) {
     }
     for (int slot = 0; slot < 6; ++slot) {
         const ElfPet& pet = ctx->seerRobot[owner].elfPets[slot];
-        if (pet.id == meiheweite_bao::kMeiheweitePetId && pet.hp > 0) {
+        if (pet.id == meiheweite_bao::kMeiheweitePetId && !ctx->is_vanished(owner, slot)) {
             return slot;
         }
     }
@@ -320,71 +312,107 @@ inline bool k421_yongmu_host_in_party(BattleContext* ctx, int owner) {
     return k421_yongmu_host_slot(ctx, owner) >= 0;
 }
 
-// ══ ④ 共享判定引擎（语料行 130/136"共享触发节点和触发条件"）════════════════════
-// 触发节点：自身回合类效果被消除（EVENT_BREAK target=own）/ 自身受到攻击伤害
-// （EVENT_TAKE_DAMAGE 红伤 target=own）/ 战斗阶段结束（ROUND_END 节点）。
-// 条件 = 三唱词官方前提并集；任一成立 → 每条**持有中的**唱词按份数各自触发
-// （语料例子明写"满足三个条件中任意一个就触发"全部——不做逐条前提过滤）。
-void k421_shared_passive_eval(BattleContext* ctx, int owner) {
-    if (!ctx || owner < 0 || owner > 1) {
+// ══ ④ 唱词共享触发（effect_des 309；Fight Lab《梅赫维特》S4-3）══════════════════
+// 四个时点各看自己那句：持有该句、且该句自己的条件成立 → 全部已持唱词按份数触发。
+//   赞颂 2372：自身使用技能后，对手处于异常；欢歌 2373：战斗阶段结束，自身体力低于对手；
+//   叙事诗 2374：自身受到攻击伤害后，对手处于能力提升；
+//   摇篮曲 2375：自身回合类被消除时，对手处于回合类。
+// 旧语料行 130/136 读作"任一时点、任一条件都触发"，与 实测不合。
+void k421_fire_lyrics(BattleContext* ctx, int owner, int kind) {
+    if (!ctx || owner < 0 || owner > 1 || !g_core || k421_song_copies(ctx, owner, kind) <= 0
+        || !onstage_has_soul_mark(ctx, owner, kMarkId)) {
         return;
     }
-    if (!onstage_has_soul_mark(ctx, owner, kMarkId)) {
-        return;
-    }
+    const int foe = 1 - owner;
     const ElfPet& self = ctx->getPet(owner);
     if (self.hp <= 0) {
-        return;   // "续航效果默认0血不触发"（语料行 130）
-    }
-    const int huan_copies = k421_song_copies(ctx, owner, 1);   // 欢歌 2373
-    const int narr_copies = k421_song_copies(ctx, owner, 2);   // 叙事诗 2374
-    const int yaol_copies = k421_song_copies(ctx, owner, 3);   // 摇篮曲 2375
-    if (huan_copies <= 0 && narr_copies <= 0 && yaol_copies <= 0) {
-        return;   // 三条被动唱词全无 → 无可触发面
-    }
-    const bool cond_yaolan = ctx->has_round_effects(1 - owner);   // 对手处于回合类效果
-    const bool cond_narr   = k421_foe_has_boost(ctx, owner);      // 对手处于能力提升
-    const bool cond_huan   = self.hp < ctx->getPet(1 - owner).hp; // 自身体力低于对手
-    if (!(cond_yaolan || cond_narr || cond_huan)) {
         return;
     }
-    if (huan_copies > 0 && g_core && g_core->pp_restore) {
-        // "恢复自身所有技能1点PP值"×份数（pp_restore 只补不削）
-        (void)g_core->pp_restore(ctx, owner, huan_copies, /*only_empty=*/false);
-        k421_write(ctx, kHuangetAudit + owner, huan_copies);
+    const bool met = kind == 0 ? k421_foe_has_anomaly(ctx, owner)
+        : kind == 1 ? ctx->getPet(foe).hp > 0 && self.hp < ctx->getPet(foe).hp
+        : kind == 2 ? k421_foe_has_boost(ctx, owner)
+                    : ctx->has_round_effects(foe);
+    if (!met) {
+        return;
     }
-    if (narr_copies > 0) {
-        // "下回合令对手的技能先制-1"——记 pending，FMR 桶（memset 后）消费。
-        // 同回合多时点覆写同戳 = 天然"同源不叠加"（对手撑死先制-1）。
-        k421_write(ctx, kNarrPendingKey + owner, ctx->roundCount);
+    if (const int n = k421_song_copies(ctx, owner, 0)) {
+        k421_all_stats_up(ctx, owner, n);
+        k421_write(ctx, songs09::key(kZansongAudit,owner), n);
     }
-    if (yaol_copies > 0 && g_core && g_core->heal_amount) {
-        // "恢复自身最大体力的1/6"×份数（整除按官方取整口径；多时点可重复触发）
-        const int max_hp = resolve_pet_max_hp(self);
-        const int amount = max_hp / 6 * yaol_copies;
+    if (const int n = k421_song_copies(ctx, owner, 1)) {
+        (void)g_core->pp_restore(ctx, owner, n, /*only_empty=*/false);
+        k421_write(ctx, songs09::key(kHuangetAudit,owner), n);
+    }
+    if (const int n = k421_song_copies(ctx, owner, 2)) {
+        // 下回合对手先制 -N，绑对手这次登场：对手换下就没，自己换下仍在。
+        // 同一回合多次触发按同源刷新，不再叠（推断，资料没有实机）。
+        Effect effect(2374, 0, foe, 2,
+            EffectArgs({foe, n, ctx->watcher_valid_id[foe], ctx->roundCount + 1, owner}),
+            [](BattleContext* c, const EffectArgs& a) {
+                const int* v = a.int_args;
+                if (c->roundCount == v[3] && c->watcher_valid_id[v[0]] == v[2]) {
+                    c->ws.preemptive_level[v[0]] -= v[1];
+                    k421_write(c, songs09::key(kNarrApplyAudit,v[4]), -v[1]);
+                }
+                return EffectResult::kOk;
+            });
+        auto node = std::make_unique<ContinuousEffect>(
+            effect, State::BATTLE_FIRST_MOVE_RIGHT, foe, 2, ctx->roundCount);
+        node->source_id_ = kMarkId;
+        node->scope_ = EffectScope::TEAM;
+        ctx->register_soulmark_effect(State::BATTLE_FIRST_MOVE_RIGHT, foe, std::move(node));
+        k421_write(ctx, songs09::key(kNarrPendingKey,owner), ctx->roundCount);
+    }
+    if (const int n = k421_song_copies(ctx, owner, 3)) {
+        const int amount = resolve_pet_max_hp(self) / 6 * n;
         if (amount > 0) {
             (void)g_core->heal_amount(ctx, owner, amount);
-            k421_write(ctx, kYaolanAudit + owner, amount);
+            k421_write(ctx, songs09::key(kYaolanAudit,owner), amount);
         }
     }
 }
 
 // ══ ① arm：watcher×4 + 减伤票×1（每场一次，wired 旗标防重挂，k266 同款）════════
+void k421_2456_exit(BattleContext*, int, int);
+// 登场者的「1 回合」：死亡补位时本回合已打完，要算到下一回合（Fight Lab 登场后才起算）。
+// 登场事件派发时状态已往后走，所以认事件带的成因，不认 currentState。
+inline int k421_entry_rounds(const BattleEvent& ev) {
+    return 1 + int(ev.switch_cause == static_cast<int>(SwitchCause::DEATH));
+}
+// 朝曦·遇曝：登场时对手拥有曝 → 回满体力与 PP，当回合免疫并反弹异常。不限主动切换（Fight Lab S2-2）。
+void k421_zhaoxi_entry(BattleContext* c, int owner, int rounds) {
+    const int foe = 1 - owner;
+    const ElfPet& self = c->getPet(owner);
+    if (self.hp <= 0 || !onstage_has_soul_mark(c, owner, kMarkId)
+        || !meiheweite_bao::has_bao(c, foe, c->on_stage[foe])) {
+        return;
+    }
+    if (self.skills[0].id > 0 && self.skills[0].pp == 0) {
+        k421_write(c, songs09::key(kZhaoxiEmptyKey,owner), c->roundCount);
+    }
+    (void)g_core->heal_amount(c, owner, resolve_pet_max_hp(self));
+    (void)g_core->pp_restore(c, owner, kFullPpGrant, /*only_empty=*/false);
+    c->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
+                      /*anomaly_mask=*/0, /*duration_rounds=*/rounds,
+                      /*source_id=*/kMarkId, /*soul_immunity=*/false,
+                      EffectScope::ON_STAGE, /*counts=*/0,
+                      /*source_effect_id=*/kMarkId, ImmunityTier::Modern);
+    c->rule_center_.grant_reflect(owner, /*source_slot=*/-1, /*source_effect_id=*/kMarkId,
+                                  /*target=*/owner, rounds);
+    k421_write(c, songs09::key(kZhaoxiBaoAudit,owner), c->roundCount);
+}
 EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1) {
         return EffectResult::kOk;
     }
     const int owner = a.owner;
-    if (ctx->plugin_storage.count(kWiredKey + owner)) {
+    if (ctx->plugin_storage.count(songs09::key(kWiredKey,owner))) {
         return EffectResult::kOk;
     }
-    ctx->plugin_storage.emplace(kWiredKey + owner, 1);
+    ctx->plugin_storage.emplace(songs09::key(kWiredKey,owner), 1);
 
-    // watcher 朝曦：EVENT_SWAP——主动切换入场 → 1 号位技（skills[0]，pp!=0 门）标签
-    //   → 获得 1 句；【曝半边 2026-11-06】对手拥有曝 → 登场时恢复全部体力与PP值 +
-    //   当回合额外免疫并反弹受到的异常状态。（EVENT_SWAP 仅主动中切 emit、drain 时
-    //   新宠已在场（perform_switch 口径）；死亡换宠/驱逐不发 SWAP = 官方"不包含死亡
-    //   切换和驱逐切换"。曝半边与唱词半边**并列**：1 号位 PP==0 只挡唱词，不挡曝半边。）
+    // watcher 朝曦·得词：EVENT_SWAP 仅主动切换发，死亡换宠、驱逐都不发，与原文"主动切换时"一致。
+    // 遇曝回满挂在下面的 EVENT_ENTER_STAGE，任何方式登场都算。
     ctx->event_center_.register_watcher(
         EventType::EVENT_SWAP, owner, ctx->roundCount, /*duration_rounds=*/0,
         /*once=*/false,
@@ -392,37 +420,17 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (!c || ev.actor != owner) {
                 return;
             }
-            const bool mark_on_stage = onstage_has_soul_mark(c, owner, kMarkId);
-            // ── 朝曦前半：获得 1 句 ──
-            if (mark_on_stage) {
-                const ElfPet& self = c->getPet(owner);
-                if (self.skills[0].pp != 0) {   // 0PP 不可选（语料行 130；pp<0=无限）
-                    const int kind = k421_lyric_kind_of_skill(self, self.skills[0].id);
-                    (void)k421_gain_lyric(c, owner, kind, kZhaoxiAudit);
-                }
+            // 换人这一下只替自己选 1 号位技能，唱词到这回合结束后才得（实测）。
+            // 1 号位有没有 PP 按登场回满之前算（语料行 130；pp<0=无限）。
+            if (!onstage_has_soul_mark(c, owner, kMarkId)
+                || k421_read(c, songs09::key(kZhaoxiEmptyKey,owner), -1) == c->roundCount) {
+                return;
             }
-            // ── 朝曦后半（曝）：回满血 + 全 PP + 当回合免疫并反弹异常（191/1932 双授予
-            //    Modern 层同款：mask=0 全免 + grant_reflect；"当回合"= 1 回合窗口）。──
-            const int foe = 1 - owner;
-            const int foe_slot = c->on_stage[foe];
-            const bool foe_has_bao =
-                foe_slot >= 0 && foe_slot < 6 && meiheweite_bao::has_bao(c, foe, foe_slot);
-            if (mark_on_stage && foe_has_bao && g_core && g_core->heal_amount
-                && g_core->pp_restore) {
-                const ElfPet& self = c->getPet(owner);
-                if (self.hp > 0) {
-                    (void)g_core->heal_amount(c, owner, resolve_pet_max_hp(self));
-                    (void)g_core->pp_restore(c, owner, kFullPpGrant, /*only_empty=*/false);
-                    c->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
-                                      /*anomaly_mask=*/0, /*duration_rounds=*/1,
-                                      /*source_id=*/kMarkId, /*soul_immunity=*/false,
-                                      EffectScope::ON_STAGE, /*counts=*/0,
-                                      /*source_effect_id=*/kMarkId, ImmunityTier::Modern);
-                    c->rule_center_.grant_reflect(owner, /*source_slot=*/-1,
-                                                  /*source_effect_id=*/kMarkId,
-                                                  /*target=*/owner, /*rounds=*/1);
-                    k421_write(c, kZhaoxiBaoAudit + owner, c->roundCount);
-                }
+            const ElfPet& self = c->getPet(owner);
+            if (self.skills[0].pp != 0) {
+                c->rewrite_round_choice(owner,int(BattleFsm::ActionType::SELECT_SKILL),0);
+                k421_write(c, songs09::key(kZhaoxiVerseKey,owner),
+                           k421_lyric_kind_of_skill(self, self.skills[0].id));
             }
         },
         WatcherScope::TEAM);
@@ -441,10 +449,10 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 return;   // 持印者不在场不记账（下场不保留口径）
             }
             if (ev.actor == owner) {
-                k421_write(c, kOwnSkillIdKey + owner, ev.skill_id);
-                k421_write(c, kOwnSkillRoundKey + owner, c->roundCount);
+                k421_write(c, songs09::key(kOwnSkillIdKey,owner), ev.skill_id);
+                k421_write(c, songs09::key(kOwnSkillRoundKey,owner), c->roundCount);
             } else if (ev.actor == 1 - owner) {
-                k421_write(c, kFoeSkillRoundKey + owner, c->roundCount);
+                k421_write(c, songs09::key(kFoeSkillRoundKey,owner), c->roundCount);
             }
         },
         WatcherScope::TEAM);
@@ -461,7 +469,7 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL)) {
                 return;   // "受到攻击（伤害）"= 红伤
             }
-            k421_shared_passive_eval(c, owner);
+            k421_fire_lyrics(c, owner, 2);
         },
         WatcherScope::TEAM);
 
@@ -475,7 +483,7 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (!c || ev.target != owner) {
                 return;
             }
-            k421_shared_passive_eval(c, owner);
+            k421_fire_lyrics(c, owner, 3);
         },
         WatcherScope::TEAM);
 
@@ -483,8 +491,7 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
     //   时，若对方精灵执行概率不高于50%的异常状态附加效果则为对手附加曝"。判定点 =
     //   事件面（apply_anomaly_impl 裁定阶段直发：申报过概率 + 闸门改写后实际概率 ≤50，
     //   **与是否掷中无关**，chance_gate_lib.h 口径）；来源过滤 = 去 Trait（特性主动毒/
-    //   被动毒不管，与亮节票的两处不同点之一）；附加对象 = 执行方在场宠（绑定对手、
-    //   下场保留）。重复附加 = 刷新不叠加（attach_bao 语义）。
+    //   被动毒不管，与亮节票的两处不同点之一）；附加对象 = 执行方在场宠（绑定对手这次在场）。重复附加 = 刷新不叠加（attach_bao 语义）。
     ctx->event_center_.register_watcher(
         EventType::EVENT_ANOMALY_ATTACH_LOW_CHANCE, owner, ctx->roundCount,
         /*duration_rounds=*/0, /*once=*/false,
@@ -496,7 +503,7 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 return;   // 永沐不含特性主动毒/被动毒（chance_gate_lib.h 头注）
             }
             if (!k421_yongmu_host_in_party(c, owner)) {
-                return;   // 梅赫维特不在出战背包或已阵亡
+                return;   // 梅赫维特不在出战背包或已消逝
             }
             // K449 2574 场地盾（「{0}回合内，双方的在场精灵无法成为场下精灵的效果
             // 目标」）：梅赫维特**在场下**（场下源）→ 执行方在场宠挂曝（场上目标）
@@ -507,7 +514,7 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             // 完成报告（2026-11-11 派发缺口 2 授权的第二个已实现场下→场上入口）。
             const int yongmu_host_slot = k421_yongmu_host_slot(c, owner);
             if (yongmu_host_slot >= 0 && yongmu_host_slot != c->on_stage[owner]
-                && gaia_bench_target_locked(c, ev.actor)) {
+                && (c->block_offstage_to_onstage || add02_water_blocks(c, owner, ev.actor) || gaia_bench_target_locked(c, ev.actor))) {
                 return;   // 在场执行宠是场下效果的锁定目标 → 挂曝被场地盾阻
             }
             const int target_slot = c->on_stage[ev.actor];
@@ -515,7 +522,7 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 return;
             }
             (void)meiheweite_bao::attach_bao(c, ev.actor, target_slot);
-            k421_write(c, kYongmuAudit + owner, k421_read(c, kYongmuAudit + owner, 0) + 1);
+            k421_write(c, songs09::key(kYongmuAudit,owner), k421_read(c, songs09::key(kYongmuAudit,owner), 0) + 1);
             k421_bao_refresh_suppression(c);   // 载体在场 → 封亡语立即武装
         },
         WatcherScope::TEAM);
@@ -525,7 +532,16 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
     ctx->event_center_.register_watcher(
         EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
         /*once=*/false,
-        [](BattleContext* c, const BattleEvent& /*ev*/) {
+        [owner](BattleContext* c, const BattleEvent& ev) {
+            // ROSTER 魂印不会走普通离场钩子。以本方上一在场槽识别换下，包含阵亡补位。
+            int old=c->prev_on_stage_slot[owner];
+            if(ev.actor==owner && old>=0 && old<6 &&
+               c->seerRobot[owner].elfPets[old].id==meiheweite_bao::kMeiheweitePetId)
+                k421_2456_exit(c,owner,k421_entry_rounds(ev));
+            if(ev.actor==owner)k421_zhaoxi_entry(c,owner,k421_entry_rounds(ev));
+            // 曝绑持有者这次在场，换下即清（Fight Lab S1）。
+            const int left=c->prev_on_stage_slot[ev.actor];
+            if(left!=c->on_stage[ev.actor])meiheweite_bao::clear_bao(c,ev.actor,left);
             k421_bao_refresh_suppression(c);
         },
         WatcherScope::TEAM);
@@ -543,6 +559,7 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
         }
         if (meiheweite_bao::has_bao(c, ev.target, ev.slot)) {
             meiheweite_bao::clear_bao(c, ev.target, ev.slot);
+            if(ev.type==EventType::EVENT_DEATH)g_core->vanish_spirit(c,ev.target,ev.slot,1-ev.target);
         }
     };
     ctx->event_center_.register_watcher(EventType::EVENT_DEATH, owner, ctx->roundCount,
@@ -552,31 +569,15 @@ EffectResult k421_2456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                                         /*duration_rounds=*/0, /*once=*/false,
                                         k421_bao_death_clear, WatcherScope::TEAM);
 
-    // 减伤票：炽耀——"每有1句唱词，自身受到的攻击伤害减少15%"（语料"加法计算，最多
-    //   60%"）。TEAM 票 + 回调 live 读计数槽 + onstage 门（K415 ②票形直系）。
-    ctx->register_default_damage_effect(
-        DamagePhase::REDUCE_PCT, owner, DamageEffectCategory::MITIGATE,
+    // 炽耀：回合开始时按唱词数定下，每句 15%，并进通用减伤加算（Fight Lab S4-1）。
+    ctx->register_damage_effect(DamagePhase::REDUCE_PCT, owner, DamageEffectCategory::MITIGATE,
         [owner](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner != owner) {
-                return;
+            DamageSnapshot& d = c->resolvedDamage;
+            if (bucket_owner == owner && d.defenderId == owner && d.isRed
+                && onstage_has_soul_mark(c, owner, kMarkId)) {
+                d.reduce_general(k421_read(c, songs09::key(kChiyaoRedAudit,owner), 0));
             }
-            DamageSnapshot& d = c->resolvedDamage;   // 减免写 final（K401 720③ 形）
-            if (d.defenderId != owner || !d.isRed || d.final <= 0) {
-                return;
-            }
-            if (!onstage_has_soul_mark(c, owner, kMarkId)) {
-                return;
-            }
-            int red = k421_total(c, owner) * kChiyaoRedPerSong;
-            if (red > kChiyaoRedCap) {
-                red = kChiyaoRedCap;
-            }
-            if (red <= 0) {
-                return;
-            }
-            k421_write(c, kChiyaoRedAudit + owner, red);
-            d.final = d.final * (100 - red) / 100;
-        });
+        }, EffectScope::TEAM);
     return EffectResult::kOk;
 }
 
@@ -586,32 +587,20 @@ EffectResult k421_2456_shared_round_end(BattleContext* ctx, const SoulNodeArgs& 
         return EffectResult::kOk;
     }
     k421_bao_refresh_suppression(ctx);   // 曝压制位新鲜度兜底（复活窗口记档，见 arm 注）
-    k421_shared_passive_eval(ctx, a.owner);
+    k421_fire_lyrics(ctx, a.owner, 1);
     return EffectResult::kOk;
 }
 
-// ══ ⑤ 赞颂(2372)：AFTER_ACTION——"自身使用技能后，若对手处于异常状态，自身全属性+1"══
+// ══ ⑤ 赞颂(2372) 时点：AFTER_ACTION——"自身使用技能后，若对手处于异常状态"══
 // （行动方桶：execute_registered_actions 按 robotId 过滤，只在自身行动后执行一次。）
 EffectResult k421_2372_zansong(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1) {
         return EffectResult::kOk;
     }
     const int owner = a.owner;
-    if (!onstage_has_soul_mark(ctx, owner, kMarkId)) {
-        return EffectResult::kOk;
+    if (k421_read(ctx, songs09::key(kOwnSkillRoundKey,owner), -1) == ctx->roundCount) {
+        k421_fire_lyrics(ctx, owner, 0);
     }
-    const int copies = k421_song_copies(ctx, owner, 0);
-    if (copies <= 0) {
-        return EffectResult::kOk;   // 未持"莎木斯的赞颂"
-    }
-    if (k421_read(ctx, kOwnSkillRoundKey + owner, -1) != ctx->roundCount) {
-        return EffectResult::kOk;   // 本回合未使用技能
-    }
-    if (!k421_foe_has_anomaly(ctx, owner)) {
-        return EffectResult::kOk;   // 对手无异常
-    }
-    k421_all_stats_up(ctx, owner, copies);   // 相同唱词可叠加：+1×份数
-    k421_write(ctx, kZansongAudit + owner, copies);
     return EffectResult::kOk;
 }
 
@@ -624,38 +613,27 @@ EffectResult k421_2456_juansong(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!onstage_has_soul_mark(ctx, owner, kMarkId)) {
         return EffectResult::kOk;
     }
-    if (k421_read(ctx, kOwnSkillRoundKey + owner, -1) != ctx->roundCount) {
+    // 朝曦：主动换上的这一回合结束后领 1 号位技能的唱词，当回合不再走眷颂。
+    const auto due = ctx->plugin_storage.find(songs09::key(kZhaoxiVerseKey,owner));
+    if (due != ctx->plugin_storage.end()) {
+        const int kind = any_int_or(due->second, -1);
+        ctx->plugin_storage.erase(due);
+        (void)k421_gain_lyric(ctx, owner, kind, kZhaoxiAudit);
+        return EffectResult::kOk;
+    }
+    if (k421_read(ctx, songs09::key(kOwnSkillRoundKey,owner), -1) != ctx->roundCount) {
         return EffectResult::kOk;   // 本回合未使用技能
     }
-    if (k421_read(ctx, kGainRoundKey + owner, -1) == ctx->roundCount) {
+    if (k421_read(ctx, songs09::key(kGainRoundKey,owner), -1) == ctx->roundCount) {
         return EffectResult::kOk;   // 本回合已以此法以外方式获得过（朝曦）
     }
-    if (k421_read(ctx, kFoeSkillRoundKey + owner, -1) == ctx->roundCount) {
+    if (k421_read(ctx, songs09::key(kFoeSkillRoundKey,owner), -1) == ctx->roundCount) {
         return EffectResult::kOk;   // 对手当回合使用过技能（嗑药/切换/被控不算）
     }
-    const int skill_id = k421_read(ctx, kOwnSkillIdKey + owner, -1);
-    const int kind = k421_lyric_kind_of_skill(ctx->getPet(owner), skill_id);
+    const int skill_id = k421_read(ctx, songs09::key(kOwnSkillIdKey,owner), -1);
+    auto& rec=songs09::runtime09(ctx,owner);
+    const int kind=rec.round==ctx->roundCount?rec.verse:k421_lyric_kind_of_skill(ctx->getPet(owner),skill_id);
     (void)k421_gain_lyric(ctx, owner, kind, kJuansongAudit);
-    return EffectResult::kOk;
-}
-
-// ══ ⑥ 叙事诗(2374) 消费：FMR 桶（memset 后执行）——上回合 pending → 对手先制-1 ══
-// （"下回合"窗口 = 回合戳比对；"同源不叠加"= 每回合至多一次、恒 -1。）
-EffectResult k421_2374_narr_apply(BattleContext* ctx, const SoulNodeArgs& a) {
-    if (!ctx || a.owner < 0 || a.owner > 1) {
-        return EffectResult::kOk;
-    }
-    const int owner = a.owner;
-    if (!onstage_has_soul_mark(ctx, owner, kMarkId)) {
-        return EffectResult::kOk;
-    }
-    const int pending = k421_read(ctx, kNarrPendingKey + owner, -1);
-    if (pending < 0 || pending != ctx->roundCount - 1) {
-        return EffectResult::kOk;
-    }
-    ctx->ws.preemptive_level[1 - owner] -= 1;
-    k421_write(ctx, kNarrApplyAudit + owner, -1);
-    k421_write(ctx, kNarrPendingKey + owner, -1);   // 消费即清（防跨回合重复）
     return EffectResult::kOk;
 }
 
@@ -673,27 +651,50 @@ EffectResult k421_2456_chiyao_clear(BattleContext* ctx, const SoulNodeArgs& a) {
     if (k421_total(ctx, owner) < kLyricMaxTotal) {
         return EffectResult::kOk;
     }
-    k421_clear_lyrics(ctx, owner);
-    ctx->plugin_storage.erase(kGainRoundKey + owner);
+    ctx->declare_extra_action(owner);
+    return EffectResult::kOk;
+}
+EffectResult song_start09(BattleContext* c,const SoulNodeArgs& a){
+    k421_write(c,songs09::key(kChiyaoRedAudit,a.owner),std::min(kChiyaoRedCap,k421_total(c,a.owner)*kChiyaoRedPerSong));
+    return EffectResult::kOk;
+}
+EffectResult concert09(BattleContext* c,const SoulNodeArgs& a){
+    int s=a.owner,t=1-s,n=k421_total(c,s),distinct=0;
+    if(n<kLyricMaxTotal)return EffectResult::kOk;
+    for(int i=0;i<4;i++) distinct+=k421_song_copies(c,s,i)>0;
+    k421_clear_lyrics(c,s);
+    int elem[2]={130,0};
+    for(int i=0;i<distinct;i++)g_core->deal_attribute_damage(c,t,50,elem,s);
+    for(int i=0;i<6;i++){
+        auto& p=c->seerRobot[s].elfPets[i];
+        if(i!=c->on_stage[s] && p.hp>0)p.hp=std::min(resolve_pet_max_hp(p),p.hp+50*(n-distinct));
+    }
+    if(meiheweite_bao::has_bao(c,t,c->on_stage[t])){
+        auto& me=c->getPet(s);
+        songs09::add(c,s,k421_lyric_kind_of_skill(me,me.skills[3].id));
+    }else{
+        meiheweite_bao::attach_bao(c,t,c->on_stage[t]);
+        k421_bao_refresh_suppression(c);
+    }
     return EffectResult::kOk;
 }
 
-// ══ ⑧ 离场钩子："记录下场不保留"——清全部唱词槽与回合戳（wired 旗标与累计审计除外）══
-void k421_2456_exit(BattleContext* ctx, int owner) {
+void k421_2456_exit(BattleContext* ctx, int owner, int rounds) {
     if (!ctx || owner < 0 || owner > 1) {
         return;
     }
     k421_clear_lyrics(ctx, owner);
-    ctx->plugin_storage.erase(kGainRoundKey + owner);
-    ctx->plugin_storage.erase(kOwnSkillIdKey + owner);
-    ctx->plugin_storage.erase(kOwnSkillRoundKey + owner);
-    ctx->plugin_storage.erase(kFoeSkillRoundKey + owner);
-    ctx->plugin_storage.erase(kNarrPendingKey + owner);
-    ctx->plugin_storage.erase(kChiyaoRedAudit + owner);
-    ctx->plugin_storage.erase(kZansongAudit + owner);
-    ctx->plugin_storage.erase(kHuangetAudit + owner);
-    ctx->plugin_storage.erase(kNarrApplyAudit + owner);
-    ctx->plugin_storage.erase(kYaolanAudit + owner);
+    ctx->plugin_storage.erase(songs09::key(kGainRoundKey,owner));
+    ctx->plugin_storage.erase(songs09::key(kOwnSkillIdKey,owner));
+    ctx->plugin_storage.erase(songs09::key(kOwnSkillRoundKey,owner));
+    ctx->plugin_storage.erase(songs09::key(kFoeSkillRoundKey,owner));
+    ctx->plugin_storage.erase(songs09::key(kZhaoxiVerseKey,owner));
+    ctx->plugin_storage.erase(songs09::key(kNarrPendingKey,owner));
+    ctx->plugin_storage.erase(songs09::key(kChiyaoRedAudit,owner));
+    ctx->plugin_storage.erase(songs09::key(kZansongAudit,owner));
+    ctx->plugin_storage.erase(songs09::key(kHuangetAudit,owner));
+    ctx->plugin_storage.erase(songs09::key(kNarrApplyAudit,owner));
+    ctx->plugin_storage.erase(songs09::key(kYaolanAudit,owner));
     // ── 余晖（曝半边 2026-11-06）：自身下场时，若对手拥有曝，己方下只精灵1回合内
     //    免疫并反弹受到的异常状态。下场含死亡切换（语料 bug 记录"下场时/后都有个
     //    死亡切换"佐证死亡下场也走本钩子）；对手 = 场上对手（1-owner）在场宠持曝。
@@ -703,15 +704,15 @@ void k421_2456_exit(BattleContext* ctx, int owner) {
         const int foe_slot = ctx->on_stage[foe];
         if (foe_slot >= 0 && foe_slot < 6 && meiheweite_bao::has_bao(ctx, foe, foe_slot)) {
             ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
-                                /*anomaly_mask=*/0, /*duration_rounds=*/1,
+                                /*anomaly_mask=*/0, /*duration_rounds=*/rounds,
                                 /*source_id=*/kMarkId, /*soul_immunity=*/false,
                                 EffectScope::TEAM, /*counts=*/0,
                                 /*source_effect_id=*/kMarkId, ImmunityTier::Modern);
             ctx->rule_center_.grant_reflect(owner, /*source_slot=*/-1,
                                             /*source_effect_id=*/kMarkId,
-                                            /*target=*/owner, /*rounds=*/1,
+                                            /*target=*/owner, rounds,
                                             EffectScope::TEAM);
-            ctx->plugin_storage[kYuhuiBaoAudit + owner] = ctx->roundCount;
+            ctx->plugin_storage[songs09::key(kYuhuiBaoAudit,owner)] = ctx->roundCount;
         }
     }
     // kWiredKey/kZhaoxiAudit/kJuansongAudit 保留：TEAM watcher/票整场存续，再登场不得
@@ -723,8 +724,11 @@ void k421_2456_exit(BattleContext* ctx, int owner) {
 // ── 效果注册（静态自注册）—— registry soul +1（2456 入账，只增不改）────────────
 SOUL_PROGRAM(kMarkId,
              {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k421_2456_arm,
-                        /*once=*/false, /*early=*/true, SoulScope::STAGE,
+                        /*once=*/false, /*early=*/true, SoulScope::ROSTER,
                         /*boss_invalid=*/true),
+              SOUL_NODE(State::BATTLE_ROUND_START,&song_start09,false,false,SoulScope::STAGE,true),
+              SOUL_NODE(State::BATTLE_FIRST_EXTRA_ACTION,&concert09,false,false,SoulScope::STAGE,true),
+              SOUL_NODE(State::BATTLE_SECOND_EXTRA_ACTION,&concert09,false,false,SoulScope::STAGE,true),
               SOUL_NODE(State::BATTLE_FIRST_AFTER_ACTION, &k421_2372_zansong,
                         /*once=*/false, /*early=*/false, SoulScope::STAGE,
                         /*boss_invalid=*/true),
@@ -740,10 +744,8 @@ SOUL_PROGRAM(kMarkId,
               SOUL_NODE(State::BATTLE_ROUND_END, &k421_2456_shared_round_end,
                         /*once=*/false, /*early=*/false, SoulScope::STAGE,
                         /*boss_invalid=*/true),
-              SOUL_NODE(State::BATTLE_ROUND_END, &k421_2456_juansong,
-                        /*once=*/false, /*early=*/false, SoulScope::STAGE,
-                        /*boss_invalid=*/true),
-              SOUL_NODE(State::BATTLE_FIRST_MOVE_RIGHT, &k421_2374_narr_apply,
+              SOUL_NODE(State::BATTLE_OLD_ROUND_END_2, &k421_2456_juansong,
                         /*once=*/false, /*early=*/false, SoulScope::STAGE,
                         /*boss_invalid=*/true)});
-SOUL_MARK_HOOKS(kMarkId, nullptr, &k421_2456_exit);
+void k421_2456_hook(BattleContext* c, int owner) { k421_2456_exit(c, owner, 1); }
+SOUL_MARK_HOOKS(kMarkId, nullptr, &k421_2456_hook);

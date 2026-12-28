@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J186 · 护盾/护罩破反馈族二 —— 2 宏/19 载体（2026-10-22，worktree ../agents/j186）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -71,7 +72,7 @@ EffectResult effect_1422_hood_break_heal(BattleContext* ctx, const EffectArgs& a
             c->plugin_storage.erase(key);
             (void)g_core->heal_amount(c, self, heal);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[self]);  // 离场清盾罩，旧反馈同步失效
     return EffectResult::kOk;
 }
 
@@ -114,7 +115,7 @@ EffectResult effect_1661_shield_break_anomaly(BattleContext* ctx, const EffectAr
             (void)g_core->apply_anomaly_checked(c, opp, anomaly, random_anomaly_duration(),
                                                 self, chance, ChanceSource::Skill);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[self]);  // 离场清盾罩，旧反馈同步失效
     return EffectResult::kOk;
 }
 

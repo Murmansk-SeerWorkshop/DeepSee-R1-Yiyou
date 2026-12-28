@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K442 · 探索九批余量自选四族 —— 558「若自身不处于能力提升或下降状态时则恢复{0}点
 // 体力」×4 + 1540「自身体力高于最大体力的1/{0}时吸取对手{1}点体力」×5 +
 // 1448「自身体力低于最大体力的1/{0}时造成的伤害提升{1}%」×5 +
@@ -298,12 +299,9 @@ EffectResult effect_1540_hp_high_drain(BattleContext* ctx, const EffectArgs& arg
     }
     set_storage_int_local(ctx, audit_key(k1540AuditBase, owner, 3), amount);
     const int before = ctx->getPet(opp).hp;
-    (void)g_core->fixed_damage(ctx, opp, amount);
-    const int dealt = before - ctx->getPet(opp).hp;
-    // 恢复走字面全额（heal_amount 吃封回血/恢复修正；f_drain_family 1214 内核 drain
-    // 系口径：粉伤被护罩全吃也照回）。回血实绩 = hp 前后差（封回血时钳 0 可断）。
     const int self_hp0 = ctx->getPet(owner).hp;
-    (void)g_core->heal_amount(ctx, owner, amount);
+    (void)g_core->drain_hp_amount(ctx, owner, opp, amount);
+    const int dealt = before - ctx->getPet(opp).hp;
     set_storage_int_local(ctx, audit_key(k1540AuditBase, owner, 4), dealt);
     set_storage_int_local(ctx, audit_key(k1540AuditBase, owner, 5),
                           ctx->getPet(owner).hp - self_hp0);

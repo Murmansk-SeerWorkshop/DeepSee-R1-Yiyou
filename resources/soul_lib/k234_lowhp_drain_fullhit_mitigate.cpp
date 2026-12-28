@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K234 · 低体吸取+满体受击减伤族 —— effect 836（1 宏 2 行）
 //                                                            （2026-10-08，夜跑 k-prod-6，worktree ../agents/k234）
 //
@@ -33,6 +34,7 @@
 // 场景回归：test/scenario/scenario_3780_lowhp_drain_fullhit_mitigate_836.cpp（号段 3780-3789）。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -123,7 +125,7 @@ EffectResult soulmark_836_arm(BattleContext* ctx, const EffectArgs& args) {
             if (charge_of(c, bucket_owner) <= 0) {
                 return;
             }
-            d.final = d.final * (100 - reduce_pct) / 100;
+            d.reduce_general(reduce_pct);
             auto& ch = c->plugin_storage[kChargeBase + bucket_owner];
             ch = any_int_or(ch, 0) - 1;   // 消费一次
         });
@@ -174,16 +176,7 @@ EffectResult soulmark_836_arm(BattleContext* ctx, const EffectArgs& args) {
                 return;   // 低体门：严格低于 max/db[0]
             }
             const int drain = resolve_pet_max_hp(foe) / drain_denom;
-            if (drain <= 0) {
-                return;
-            }
-            if (g_core && g_core->deal_pink_damage) {
-                (void)g_core->deal_pink_damage(wctx, 1 - owner, drain,
-                                               DamageKind::PERCENT_VALUE, owner);
-            }
-            if (g_core && g_core->heal_amount) {
-                (void)g_core->heal_amount(wctx, owner, drain);
-            }
+            (void)absorb_hp::take(wctx, owner, 1 - owner, drain, DamageKind::PERCENT_VALUE);
         },
         WatcherScope::TEAM);
     return EffectResult::kOk;

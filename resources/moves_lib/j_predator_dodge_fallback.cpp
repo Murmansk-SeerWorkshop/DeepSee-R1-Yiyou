@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 板 J260 · 天敌控制兜底闪避窗族 —— 1489×10（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 1489，args_num=4）：
@@ -37,6 +38,7 @@
 // 场景回归：test/scenario/scenario_5910_predator_dodge_fallback.cpp（号段 5910-5919）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -46,11 +48,6 @@ constexpr int k1489PredatorAuditBase = 996489100;   // +owner：1=天敌门过 /
 constexpr int k1489LandedAuditBase = 996489200;     // +owner：1=主句落地 / 0=未落地
 
 // 现代施加的"落地"判定（j_prob_fallback3/J3 同口径）。
-bool j260_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 // ── 1489 兜底跳：ROUND_START 重写对手命中率乘区（ws 每回合 reset → 逐回合重写）──
 EffectResult j260_dodge_tick(BattleContext* ctx, const EffectArgs& args) {
@@ -88,15 +85,9 @@ EffectResult effect_1489_predator_anomaly_or_dodge(BattleContext* ctx, const Eff
 
     const bool predator = is_predator(ctx, owner);
     ctx->plugin_storage[k1489PredatorAuditBase + owner] = predator ? 1 : 0;
-    if (!predator) {
-        return EffectResult::kOk;   // 天敌门闭：主句与兜底都不动作
-    }
-    if (!g_core || !g_core->apply_anomaly_checked) {
-        return EffectResult::kOk;
-    }
-    const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
-        ctx, target, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
-    const bool landed = j260_landed(r);
+    const bool landed = predator && g_core && g_core->apply_anomaly_checked &&
+        anomaly_triggered(g_core->apply_anomaly_checked(
+            ctx, target, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill));
     ctx->plugin_storage[k1489LandedAuditBase + owner] = landed ? 1 : 0;
     if (landed) {
         return EffectResult::kOk;

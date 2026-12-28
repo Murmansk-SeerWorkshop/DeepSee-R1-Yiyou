@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J230 · 受击转化护盾族 —— 1 宏/10 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -22,7 +23,7 @@
 //
 // 场景回归：test/scenario/scenario_5610_taken_to_shield.cpp（号段 5610-5619）。
 
-#include "common.h"
+#include "add07_shields.h"
 
 #include <algorithm>
 #include <memory>
@@ -40,6 +41,7 @@ EffectResult effect_1768_taken_attack_to_shield(BattleContext* ctx, const Effect
     const int cap = args.int_args[3];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1, 1768, args, "owner 越界");
     EFFECT_ARG_GUARD(counts > 0 && cap > 0, 1768, args, "需要 counts/cap > 0");
+    self_shield::expire_on_leave(ctx, self, 1768, 1768);
     auto remaining = std::make_shared<int>(counts);
     auto gained = std::make_shared<int>(0);   // 累计获得（护盾被消耗也不返还额度）
     ctx->event_center_.register_watcher(

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J30 · 回合恢复/攻击附粉族 —— 2 宏/42 载体（2026-10-02，worktree ../agents/j30）
 //
@@ -11,9 +12,8 @@
 //     （round_effect_start_round 对后手顺延折算，双写会多回一次）。
 //   - 676 = EVENT_SKILL_USED watcher（board 处方：E13 469 注册法；filter ev.actor==self
 //     && !ev.used_attribute = "使用攻击技能"——使用即触发，miss 也算）→
-//     deal_pink_damage(ev.target, (DEF+SDEF 视图值)×{1}/100, PERCENT_VALUE)。
-//     双防读 **视图槽**（ws.getTempAbilityValue，含能力等级——2501 特攻值同口径，
-//     "与伤害公式同源"；若官方按面板 numericalProperties 算，改这里一行即可，记档）。
+//     deal_pink_damage(ev.target, (DEF+SDEF 面板值)×{1}/100, PERCENT_VALUE)。
+//     术语八「强弱化及相关效果」：强化不改变面板值检测。见场景 15608。
 //     ⚠️ J25 实测坑复用：事件中心 watcher 不防未来锚点 → 锚当前回合、时长
 //     rounds+(start-current)，lambda 内自卡 [start, start+rounds)。
 //
@@ -90,9 +90,9 @@ void j30_676_on_skill_used(BattleContext* c, const BattleEvent& ev, int owner, i
     if (!g_core || !g_core->deal_pink_damage) {
         return;
     }
-    // "自身防御、特防值总和"：视图槽（含能力等级，2501 同口径，见文件头记档）。
-    const int def_sum = c->ws.getTempAbilityValue(owner, NumericalPropertyIndex::DEFENSE)
-        + c->ws.getTempAbilityValue(owner, NumericalPropertyIndex::SPECIAL_DEFENSE);
+    const auto& stats=c->getPet(owner).numericalProperties;
+    const int def_sum = stats[NumericalPropertyIndex::DEFENSE]
+        + stats[NumericalPropertyIndex::SPECIAL_DEFENSE];
     const int pink = def_sum * pct / 100;
     if (pink > 0) {
         (void)g_core->deal_pink_damage(c, ev.target, pink, DamageKind::PERCENT_VALUE, owner);

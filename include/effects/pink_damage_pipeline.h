@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef PINK_DAMAGE_PIPELINE_H
 #define PINK_DAMAGE_PIPELINE_H
 
@@ -115,8 +116,8 @@ struct PinkDamageResolved {
  *    要完整表达需要一条**粉伤侧凭证**（区别于红伤的 697/699），待做——别拿 `ignore_shield`
  *    硬撑，它现在只够覆盖护罩那一格。
  *
- * ⚠️ **取整**：抗性免减的官方算法是 `伤害量 − 伤害量×抗性`（乘法**向下**取整，
- *    reference L84）——所以 `final -= final * resist / 100` 是对的（等价于向上去整）。
+ * ⚠️ **取整**：抗性和每层减粉都是 `final = final * (100 - pct) / 100`，舍的是剩下那部分的小数
+ *    （照 seer-fight-lab；旧写法转引 reference L84，舍的是减去的那部分）。
  *    多段粉逐段跑这条式子，"每段各取整一次"就是多段粉与合并结算的唯一差别。
  *
  * ⚠️ **抗性 100% 免粉 与 效果减粉 不做区分**（用户 2026-09-15 口径）：

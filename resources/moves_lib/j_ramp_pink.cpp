@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J138 · 累积/条件附粉族 —— 1366×12 / 903×12 / 1132×12（2026-10-04，
 // worktree ../agents/j138）
@@ -14,8 +15,8 @@
 //     ⚠️ 869 的 4399 口径是"固定伤害"（FIXED），本条模板/语料均为"百分比伤害"字面 →
 //     PERCENT_VALUE 红伤比例粉，两兄弟口径分叉记档）。**不逐次注册**（damage pipeline
 //     条目会累积堆叠）——首次施放注册一条常驻 DETECT（owner 在场有效），之后每次施放
-//     只 bump plugin_storage 审计槽（F9 782 首创）：pct += {1} 钳 {2}；回调只读槽施加。
-//     首用施加 {0}%、第二用 {0}+{1}%…与"每次使用增加"序一致。
+//     更新当前使用序号及比例：pct += {1} 钳 {2}；回调只读槽施加。
+//     仅当前技能的红伤可以附粉。后续其他技能不继承。
 //   - 903 = SKILL_EFFECT hp 对比门（我 > 对手在场宠）→ deal_pink(PERCENT_VALUE,
 //     max_hp_of(self)×{0}%)（J7 852 直系零回合版；门不成立不产粉）。
 //   - 1132 = roll band heal：heal_amount(lo + rng.next()%(hi-lo+1))；count_boost_kinds==0
@@ -31,11 +32,11 @@
 // 869 为在途兄弟单 J131，本条独立实现不共文件）。
 // 场景回归：test/scenario/scenario_2330_ramp_pink.cpp（号段 2330-2339）。
 
-#include "common.h"
+#include "ramp_uses.h"
 
 namespace {
 
-constexpr int k1366PctBase = 990136600;   // 审计槽（+owner）：当前 pct
+constexpr int k1366PctBase = 990136600;   // 本次在场的使用序号、百分比
 
 // ── 1366 —— 附加攻击伤害{0}%粉，每次使用增加{1}%，最高{2}% ──
 // int_args = [owner, target, pct0, step, cap]（args_num=3）。
@@ -55,30 +56,26 @@ EffectResult effect_1366_ramp_pink(BattleContext* ctx, const EffectArgs& args) {
     if (!g_core || !g_core->deal_pink_damage) {
         return EffectResult::kOk;
     }
-    const int key = k1366PctBase + owner;
-    if (ctx->plugin_storage.find(key) == ctx->plugin_storage.end()) {
-        ctx->plugin_storage[key] = pct0;   // 首用：落初值 + 注册常驻 DETECT
+    // 1366 只放大本次使用。记录在精灵身上，切出后重装回调，队友不借用。
+    auto& store = ctx->getPet(owner).on_stage_storage;
+    auto& cell = store[k1366PctBase];
+    if (!cell.has_value()) {
         ctx->register_damage_effect(
             DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
             [owner, target](BattleContext* c, int bucket_owner) {
-                if (!c || bucket_owner != owner || !g_core || !g_core->deal_pink_damage) {
-                    return;
-                }
-                const DamageSnapshot& d = c->resolvedDamage;
-                if (d.attackerId != owner || d.defenderId != target || !d.isRed || d.final <= 0) {
-                    return;
-                }
-                const int pct = any_int_or(c->plugin_storage[k1366PctBase + owner], 0);
-                if (pct <= 0) {
-                    return;
-                }
-                (void)g_core->deal_pink_damage(c, target, d.final * pct / 100,
-                                               DamageKind::PERCENT_VALUE, owner);
+                if (bucket_owner != owner) return;
+                const auto& d = c->resolvedDamage;
+                if (d.attackerId != owner || d.defenderId != target || !d.isRed || d.final <= 0) return;
+                auto& data = c->getPet(owner).on_stage_storage[k1366PctBase];
+                const auto* use = std::any_cast<std::pair<int,int>>(&data);
+                if (!use || use->first != c->skill_use_seq[owner]) return;
+                g_core->deal_pink_damage(c, target, d.final * use->second / 100,
+                                         DamageKind::PERCENT_VALUE, owner);
             });
-    } else {
-        const int cur = any_int_or(ctx->plugin_storage[key], pct0);
-        ctx->plugin_storage[key] = std::min(cur + step, cap);   // 每次使用递增、钳上限
     }
+    const int uses = any_int_or(store[1366]);
+    const int pct = std::min(cap, pct0 + std::max(0, uses - 1) * step);
+    cell = std::make_pair(int(ctx->skill_use_seq[owner]), pct);
     return EffectResult::kOk;
 }
 
@@ -107,39 +104,8 @@ EffectResult effect_903_highhp_pink(BattleContext* ctx, const EffectArgs& args) 
     return EffectResult::kOk;
 }
 
-// ── 1132 —— 随机恢复自身{0}-{1}点体力，无提升时变为{2}-{3}点体力 ──
-// int_args = [owner, target, lo1, hi1, lo2, hi2]（args_num=4）。
-EffectResult effect_1132_random_band_heal(BattleContext* ctx, const EffectArgs& args) {
-    EFFECT_ARG_GUARD(ctx != nullptr, 1132, args, "需要 ctx");
-    EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 6, 1132, args,
-                     "1132 布局=[owner,target,lo1,hi1,lo2,hi2]");
-    const int owner = args.int_args[0];
-    const int lo1 = args.int_args[2];
-    const int hi1 = args.int_args[3];
-    const int lo2 = args.int_args[4];
-    const int hi2 = args.int_args[5];
-    EFFECT_ARG_GUARD(owner >= 0 && owner <= 1, 1132, args, "需要 owner ∈ {0,1}");
-    EFFECT_ARG_GUARD(lo1 > 0 && hi1 >= lo1 && lo2 > 0 && hi2 >= lo2, 1132, args,
-                     "需要 band 端点合法");
-    if (!g_core || !g_core->heal_amount) {
-        return EffectResult::kOk;
-    }
-    bool boosted = false;
-    for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
-        if (ctx->ability_levels[owner][i] > 0) {
-            boosted = true;
-            break;
-        }
-    }
-    const int lo = boosted ? lo1 : lo2;
-    const int hi = boosted ? hi1 : hi2;
-    const int amount = choose_skill_range(*ctx, 1132, 0, owner, owner, lo, hi);
-    (void)g_core->heal_amount(ctx, owner, amount);
-    return EffectResult::kOk;
-}
-
 }  // namespace
 
+CARRY_EFFECT(1366, watch_ramp_uses)
 SKILL_EFFECT(1366, effect_1366_ramp_pink)
 SKILL_EFFECT(903, effect_903_highhp_pink)
-SKILL_EFFECT(1132, effect_1132_random_band_heal)

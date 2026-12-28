@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K463 · 解除→免疫票 + 击败后场下PP降 两族 —— 2226×6 + 2027×6（2026-11-12，
 // worktree ~/.agent-workspaces/workspaces/sbs-local/k463，分支 feat/k463，基点 31fe17d7；
 // 场景 test/scenario/scenario_8500_k463.cpp，号段 8500-8509）
@@ -39,36 +40,14 @@
 //     计数**（self/opp 各自返回解除条数；审计槽分记）。
 //   · "解除成功"门 = **至少一侧有异常可解**（cured_self + cured_opp > 0；两侧都
 //     无可解 → 不授票，负测 T8500.d）。631/2158 的 cured<=0 早退同门形。
-//   · 免疫票 = **防御方 consume_hit_invalid 直系**（看板行指定通道；K454/K455
-//     先例）：g_core->hit_effect_invalid(target=**self**, HitInvalidMode::kFullNull,
-//     count={0}, is_attribute_skill=false, source_id=2226)。
-//     ⚠️ 通道甄别（同文三通道对照，记档）：本仓"免疫下N次对手的攻击"已有两建模——
-//     570（DAMAGE 次数免伤票：只挡伤害、效果照落）与 1293（SEAL 次数盔：拦下
-//     +SKILL_INVALID 补偿，为"免疫成功则…"后句要盔结算信号才选）。本单看板行
-//     指定 ③层 consume_hit_invalid 直系，且派发须验的"真 miss 趟 vs 无效趟 vs
-//     免疫触发"差分只有 ③层 能做（HIT_INVALID 不 emit EVENT_SKILL_INVALID、
-//     不注册无效补偿分支——skills.cpp:1275；盔/miss 趟都发 SKILL_INVALID）。
-//     mode = **kFullNull**（"免疫攻击"= 白板：效果失效+伤害归 0；kEffectsOnly
-//     伤害照落不成其为"免疫"——738 首用档位语义）。is_attribute_skill=false：
-//     文本"攻击"不含属性技（K454 1838"属性技能命中失效"对照面）。
-//   · 消费差分三腿（沿 K455 1794/1115 范式，T8500.e）：真 miss 趟（accuracy=0 且
-//     must_hit=0——必中跳过整条命中率链，坑集 K7）不消费 ③层（miss 早退于
-//     skills.cpp ②.5）；免疫触发趟消费 1 次（consume_hit_invalid 命中即扣）；
-//     对手属性技趟不消费也不被免（consume 按 skill_kind 分流，HIT_INVALID_ATTACK
-//     只响应攻击技）。
-//   · 生命周期：grant_hit_invalid 挂 self（bearer/防御方）、scope=ON_STAGE +
-//     source_slot=-1 → 自身换宠整方清（clear_on_stage 对 -1 全槽匹配，1637/K455
-//     同款）；非回合类（remaining_rounds=0）→ 断回合不清、不随 tick 递减——
-//     "下{0}次"无回合界，消费即耗（consume 后 counts=0 当场注销，K455 同款）；
-//     覆盖键 (category, source_owner=self, 2226, kFullNull) 刷新不叠加（重复施放
-//     刷新剩余次数为 {0}，K455 T8423 同款）。
-//
+//   · 词条 318、433、560：解除成功后免疫攻击走 SEAL_ATTACK 次数票。
+//     目标攻击技能无效，属性技能不消耗，换下施放者清除。
 // ══ 2027 实现口径 ══
 //   · 击败检测 = **AFTER_ACTION 桥**（K459 2075 同款：击败与否须伤害落地后可知 →
 //     SKILL_EFFECT 时点只挂 AFTER_ACTION 桥、双注册 FIRST/SECOND、行动方那条跑
 //     ——execute_registered_actions(robotId) 只跑本方桶，每回合恰一条执行；CE
 //     duration=1 + Effect lr=0 = 一次性动作在途节点，isActionOneShot 不计回合类、
-//     不被断回合）。桥内判据 = 对手在场宠 hp<=0（582/1049/2075 同判据）→ 击败。
+//     不被断回合）。桥内目标归零后，到击败点复核，免死不算击败。
 //   · 自身存活门 = 桥内 armed.hp<=0 早退（官方「击败」=未死亡精灵可触发的时点，
 //     K453 2456 T8413/T8410 同款口径；击败对手但同波被反噬击倒 → 不立票）。
 //     ⚠️ 可达性记档（2026-11-13 续作探针实测，场景 T8500.o 双态覆盖）：反馈类
@@ -166,7 +145,7 @@ EffectResult effect_2226_purge_both_grant_hit_invalid(BattleContext* ctx,
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && opp >= 0 && opp <= 1 && self != opp,
                      2226, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(count > 0, 2226, args, "需要 次数 > 0");
-    if (!g_core || !g_core->dispel_active_anomalies || !g_core->hit_effect_invalid) {
+    if (!g_core || !g_core->dispel_active_anomalies || !g_core->seal_skill) {
         set_stor_int_local(ctx, audit_key_of(k2226AuditBase, self, 9), 1);  // 跳过：缺原语槽
         return EffectResult::kOk;
     }
@@ -186,16 +165,13 @@ EffectResult effect_2226_purge_both_grant_hit_invalid(BattleContext* ctx,
     set_stor_int_local(ctx, audit_key_of(k2226AuditBase, self, 2), 1);
     set_stor_int_local(ctx, audit_key_of(k2226AuditBase, self, 6), ctx->roundCount);
 
-    // 免疫票：挂 self（防御方）——对手打来的攻击在 skills.cpp ②.5 consume_hit_invalid
-    // 消费；kFullNull 白板档（免疫=效果失效+伤害归 0）；攻击技类（文本"攻击"不含
-    // 属性技）。覆盖键 (HIT_INVALID_ATTACK, self, 2226, kFullNull) 刷新不叠加。
-    g_core->hit_effect_invalid(ctx, /*target=*/self, HitInvalidMode::kFullNull,
-                               /*count=*/count, /*is_attribute_skill=*/false,
-                               /*source_id=*/2226);
+    // 免疫攻击不是命中效果失效。保留无效补偿、可穿透与按次消费。
+    g_core->seal_skill(ctx, self, opp, 2226, false, true, count, 0,
+                       true, -1, EffectScope::ON_STAGE, false, 100, false);
     set_stor_int_local(ctx, audit_key_of(k2226AuditBase, self, 5),
                        stor_int_local(ctx, audit_key_of(k2226AuditBase, self, 5)) + 1);
     set_stor_int_local(ctx, audit_key_of(k2226AuditBase, self, 4),
-                       ctx->rule_center_.hit_invalid_remaining(self, /*skill_kind=*/0));
+                       count);
     return EffectResult::kOk;
 }
 
@@ -237,7 +213,8 @@ void k463_2027_enter_consume(BattleContext* c, const BattleEvent& ev, int self, 
     set_stor_int_local(c, audit_key_of(k2027AuditBase, self, 7), amount);
 }
 
-// ── 2027 AFTER_ACTION 桥：伤害已落地，"击败与否"在此可知（K459 2075 同款）──
+EffectResult confirm_2027(BattleContext*, const EffectArgs&);
+// ── 2027 AFTER_ACTION 桥：本次行动将目标打到零才进入击败复核。
 // 行参 [self, opp, amount]。双注册 FIRST/SECOND、行动方那条跑；duration=1 + lr=0
 // = 一次性动作在途节点（isActionOneShot，不计回合类、不被断回合）。
 EffectResult k463_2027_defeat_bridge(BattleContext* ctx, const EffectArgs& args) {
@@ -263,6 +240,21 @@ EffectResult k463_2027_defeat_bridge(BattleContext* ctx, const EffectArgs& args)
         set_stor_int_local(ctx, audit_key_of(k2027AuditBase, self, 8), 3);  // 击败但自亡
         return EffectResult::kOk;
     }
+    // 此刻 0 血可能还有 1164 等免死。保留本次出手和自亡门，等 §10 再发给下只。
+    const auto st = State::BATTLE_OPPONENT_DEFEAT_STATUS;
+    Effect confirm(2027, 0, self, 0, EffectArgs(std::vector<int>{self, opp, amount}), &confirm_2027);
+    auto ce = std::make_unique<ContinuousEffect>(confirm, st, self, 1, ctx->roundCount);
+    ce->source_id_ = 2027;
+    ctx->register_skill_effect(st, self, std::move(ce));
+    return EffectResult::kOk;
+}
+
+EffectResult confirm_2027(BattleContext* ctx, const EffectArgs& args) {
+    const int self = args.int_args[0], opp = args.int_args[1], amount = args.int_args[2];
+    const int slot = ctx->on_stage[opp];
+    ElfPet& armed = ctx->getPet(self);
+    if (armed.hp <= 0 || ctx->getPet(opp).hp > 0 || !ctx->pet_death_notified[opp][slot]
+        || ctx->last_damage_actor[opp][slot] != self) return EffectResult::kOk;
     // 立待命票（per-pet on_stage_storage）：下场即清 = 离场清理结构性成立。
     armed.on_stage_storage[k2027PendingKey] = amount;
     armed.on_stage_storage[k2027SlotKey] = ctx->on_stage[self];

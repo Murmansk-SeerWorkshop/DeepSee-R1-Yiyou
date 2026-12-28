@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <cassert>
 #include <iostream>
 #include <stdexcept>
@@ -98,7 +99,7 @@ int main() {
         assert(context.resolvedDamage.final == 29);
     }
 
-    // 3) 验证 applyDamageReduction 已迁入管线 REDUCE 阶段（install_default_damage_reduction 生效）
+    // 3) 验证 reduce_general 已迁入管线 REDUCE 阶段（install_default_damage_reduction 生效）
     {
         // 防御方(1) 加算减伤 25%：base 100 → final 75
         context.damage_reduce_add[1][0] = 25;

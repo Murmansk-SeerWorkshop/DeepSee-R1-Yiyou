@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 王之哈莫 3022（魂印 effect_icon 715）+ 重生之翼 2987（魂印 effect_icon 866）
 // —— 锚点窗口式魂免族（2026-09-23，调研文档：
 //    docs_local/docs/06-交接/重生之翼与王之哈莫-魂免窗口与下场保留-调研.md）
@@ -9,10 +10,7 @@
 //         每回合开始时判体力 → 若高于对手，**任意先手方技能命中前**开启免控，
 //         免控延续至**任意先手方下1次技能命中前（下场保留）**——窗口跨回合边界，
 //         上一窗口到期点 = 下一窗口武装点（战龙哈莫同族"转换式魂免"的单判定点版）。
-//         若低于对手且任意一方技能命中前 → 回合结束后（扣减点之后）回 1/3；
-//         体力为 0 不触发；双方均不出手则两个分支都拿不到（时点桶结构性保证：
-//         命中前锚点不发、28 时点在回合计数后仍会跑——低体回血靠"命中前锚点确认位"
-//         门控，本轮无技能 → 无确认 → 不回血）。
+//         低体按 effect_icon 715 的轮初比较，在战斗阶段结束时恢复。
 //         ⚠️ 语料未列王哈的"游戏开始首免"（战龙哈莫有）——按没有落地。
 //   [限定] 最大体力 +20%（战前补丁 STAT_MODIFY）、受伤 -20%（并入减伤管线乘法）。
 //
@@ -38,8 +36,7 @@
 //     落地口径：MOVE_RIGHT 时点若在场 → +3 并记"激活回合"；命中前锚点若挂起且
 //     激活回合==本回合 → 清零。在场未下场 = 击杀次回合；下场再登场 = 重登次回合
 //     （MOVE_RIGHT 时不在场不加+3也不清零 → 重登当回合的回合开始控/命中前控
-//     都被残留层数的闭环免控罩住，与语料列表一致）。非赛尔对战 4 回合变体不建模
-//     （引擎无对战模式位，见调研文档 §四）。
+//     都被残留层数的闭环免控罩住，与语料列表一致）。Boss 战改为满层后的四个在场回合计时。
 //
 // ═══ 实现要点 ═══
 //   · "任意先手方技能命中前"是**全局锚点**：动作流程桶只跑行动方 → 走内核新增的
@@ -48,7 +45,7 @@
 //   · 击杀归因 = EVENT_DEATH 的 ev.actor == 己方 && ev.target == 对方（2260/071 契约）。
 //   · 状态全部走 hamo_wing_runtime.h 的 **int 发布槽**（soul/moves/测试三方共享，
 //     跨 dylib any_cast 只对 fundamental type 安全）。
-//   · 减伤走伤害管线 REDUCE_TRAIT 阶段（乘法、早于减伤区），回调实时读体力/层数；
+//   · 减伤走伤害管线 LEGACY_REDUCE 阶段（乘法、保底之后，早于通用减伤），回调实时读体力/层数；
 //     ON_STAGE 条目随切换作废、arm 节点以 pipeline_valid_id 防重注册。
 #include "common.h"
 
@@ -63,6 +60,30 @@ constexpr int kWingHandleStatDrop = 8660092;  // 重生 ≥2：免能力下降�
 
 constexpr int kWingMarkId = 866;
 constexpr int kHamoMarkId = 715;
+constexpr int kWingAmpWrittenKey = 8660031;       // 本笔攻击临时写进 ws.damage_add_pct 的增伤量
+constexpr int kWingPinkReflectNodeId = 8660201;   // 对手行动结束后结算反弹的被动节点
+
+// ≥4 固定伤害反弹：挂到对手侧 FIRST/SECOND_EXTRA_ACTION 被动桶（对手本次行动结束、
+// 无论是否真出手都会经过的收敛点；不依赖行动方桶）。记账在 2987 自身槽，下场保留。
+EffectResult wing_866_pink_reflect_action_end(BattleContext* ctx, const EffectArgs& args) {
+    if (!ctx || !g_core || !g_core->deal_pink_damage || !args.int_args
+        || args.int_count < 2) {
+        return EffectResult::kOk;
+    }
+    const int owner = args.int_args[0];
+    const int host_slot = args.int_args[1];
+    if (owner < 0 || owner > 1 || host_slot < 0 || host_slot > 5) {
+        return EffectResult::kOk;
+    }
+    ElfPet& host = ctx->seerRobot[owner].elfPets[host_slot];
+    const int debt = hamo_wing_get(host.soulmark_storage, kWingPinkDebtKey);
+    if (debt <= 0 || host.hp <= 0) {
+        return EffectResult::kOk;
+    }
+    hamo_wing_set(host.soulmark_storage, kWingPinkDebtKey, 0);
+    g_core->deal_pink_damage(ctx, 1 - owner, debt, DamageKind::FIXED, owner);
+    return EffectResult::kOk;
+}
 
 int pet_int(const ElfPet& pet, int key, int def = 0) {
     return hamo_wing_get(pet.soulmark_storage, key, def);
@@ -99,10 +120,7 @@ EffectResult hamo_715_round_start(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 节点 H2：BATTLE_ROUND_REDUCTION_NEW_ROUND_END（STAGE）—— 低体回血 ──
-// 语料：低体回血在"回合结束后（**扣减点之后**）"；须"任意一方技能命中前"触发过
-// （命中前锚点写确认位）；自身体力为 0 不触发；对局先结束则到不了这里（FINISHED
-// 不跑桶），与语料"击杀对方最后一只不触发回血"吻合。
+// 715 低体取轮初快照，战斗阶段被中断时不结算。
 EffectResult hamo_715_low_heal(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !g_core || !g_core->heal_amount) {
         return EffectResult::kOk;
@@ -115,8 +133,8 @@ EffectResult hamo_715_low_heal(BattleContext* ctx, const EffectArgs& args) {
     if (host.hp <= 0) {
         return EffectResult::kOk;
     }
-    if (pet_int(host, kHamoLowConfirmedRoundKey, -1) != ctx->roundCount) {
-        return EffectResult::kOk;   // 本轮没有"命中前"确认（双方均不出手等）
+    if (pet_int(host, kHamoJudgeRoundKey, -1) != ctx->roundCount || !pet_int(host, kHamoLowKey)) {
+        return EffectResult::kOk;
     }
     const int amount = resolve_pet_max_hp(host) / 3;
     if (amount > 0) {
@@ -126,7 +144,7 @@ EffectResult hamo_715_low_heal(BattleContext* ctx, const EffectArgs& args) {
 }
 
 // ── 减伤管线（H3）：满体力 75% 每降 10% -15% + 限定 20% —— 乘法连乘 ──
-// REDUCE_TRAIT 阶段（乘法、早于通用减伤区——语料"与绝大部分减伤效果乘法计算"）。
+// LEGACY_REDUCE 阶段（乘法、早于通用减伤区——语料"与绝大部分减伤效果乘法计算"）。
 // 实时读当前体力比例（本回合内被打后减伤跟着降，不是回合开始快照）。
 // ON_STAGE 条目随切换作废；arm 节点用 pipeline_valid_id 防重复注册。
 EffectResult hamo_715_arm(BattleContext* ctx, const EffectArgs& args);
@@ -138,7 +156,7 @@ void hamo_715_register_pipeline(BattleContext* ctx, int owner, ElfPet& host) {
     }
     set_pet_int(host, kHamoPipelineValidKey, current);
     ctx->register_damage_effect(
-        DamagePhase::REDUCE_TRAIT, owner, DamageEffectCategory::MITIGATE,
+        DamagePhase::LEGACY_REDUCE, owner, DamageEffectCategory::MITIGATE,
         [](BattleContext* wctx, int bucket_owner) {
             DamageSnapshot& d = wctx->resolvedDamage;
             if (d.defenderId != bucket_owner || d.final <= 0) {
@@ -210,9 +228,7 @@ EffectResult hamo_715_arm(BattleContext* ctx, const EffectArgs& args) {
                                          EffectScope::TEAM, /*counts=*/0, kHamoMarkId,
                                          ImmunityTier::Ancient);
                 }
-                if (pet_int(host, kHamoLowKey) == 1) {
-                    set_pet_int(host, kHamoLowConfirmedRoundKey, wctx->roundCount);
-                }
+
             },
             WatcherScope::TEAM);
 
@@ -249,7 +265,7 @@ void wing_866_register_pipeline(BattleContext* ctx, int owner, ElfPet& host) {
     set_pet_int(host, kWingPipelineValidKey, current);
     // ≥1：受到攻击伤害 -8%/层（乘法；实时读层数——4399 文本满 5 层 40% = 线性 8×层数）
     ctx->register_damage_effect(
-        DamagePhase::REDUCE_TRAIT, owner, DamageEffectCategory::MITIGATE,
+        DamagePhase::LEGACY_REDUCE, owner, DamageEffectCategory::MITIGATE,
         [](BattleContext* wctx, int bucket_owner) {
             DamageSnapshot& d = wctx->resolvedDamage;
             if (d.defenderId != bucket_owner || d.final <= 0) {
@@ -274,17 +290,66 @@ void wing_866_register_pipeline(BattleContext* ctx, int owner, ElfPet& host) {
                 return;
             }
             ElfPet& self = wctx->getPet(bucket_owner);
-            if (wing_layers(self.soulmark_storage) < 4) {
-                return;
+            if (wing_layers(self.soulmark_storage) < 4
+                || r.tier != PinkDamageTier::FIXED) {
+                return;   // ≥4 只免疫固定伤害；百分比伤害照常结算
             }
             const int debt = hamo_wing_get(self.soulmark_storage, kWingPinkDebtKey);
             hamo_wing_set(self.soulmark_storage, kWingPinkDebtKey, debt + r.final);
             r.final = 0;
         },
         EffectScope::ON_STAGE);
+    // ≥6：攻击伤害 +60%（加法增伤——临时写 ws.damage_add_pct 供默认 AMP 通道消费，
+    // DETECT 无条件撤回本笔写入；实时读层数，不取回合初快照，也不泄漏给队友）。
+    ctx->register_damage_effect(
+        DamagePhase::GUARD_DETECT, owner, DamageEffectCategory::AMP,
+        [owner](BattleContext* wctx, int bucket_owner) {
+            if (!wctx || bucket_owner != owner) {
+                return;
+            }
+            DamageSnapshot& d = wctx->resolvedDamage;
+            if (d.attackerId != owner || !d.isRed || d.final <= 0) {
+                return;
+            }
+            ElfPet& self = wctx->getPet(owner);
+            if (self.hp <= 0 || self.soulMark.id != kWingMarkId
+                || wing_layers(self.soulmark_storage) < 6) {
+                return;
+            }
+            wctx->ws.damage_add_pct[owner] += 60.0f;
+            const int written = hamo_wing_get(self.on_stage_storage, kWingAmpWrittenKey, 0);
+            hamo_wing_set(self.on_stage_storage, kWingAmpWrittenKey, written + 60);
+        },
+        EffectScope::ON_STAGE);
+    ctx->register_damage_effect(
+        DamagePhase::DETECT, owner, DamageEffectCategory::AMP,
+        [owner](BattleContext* wctx, int bucket_owner) {
+            if (!wctx || bucket_owner != owner) {
+                return;
+            }
+            ElfPet& self = wctx->getPet(owner);
+            const int written = hamo_wing_get(self.on_stage_storage, kWingAmpWrittenKey, 0);
+            if (written != 0) {
+                wctx->ws.damage_add_pct[owner] -= static_cast<float>(written);
+                hamo_wing_set(self.on_stage_storage, kWingAmpWrittenKey, 0);
+            }
+        },
+        EffectScope::ON_STAGE);
 }
 
-EffectResult wing_866_arm(BattleContext* ctx, const EffectArgs& args) {
+// effect_icon 574：减伤、反固定与满层增伤都属于当前在场的重生之翼。
+// 换人会使原管线失效，登场时重新登记；开战记录和全队监听仍只在 ROSTER 中安装。
+EffectResult wing_866_enter(BattleContext* ctx, const EffectArgs& args) {
+    if (!ctx) return EffectResult::kOk;
+    const int owner = resolve_owner_from_args(ctx, args);
+    if (owner >= 0 && owner < 2 && ctx->getPet(owner).soulMark.id == kWingMarkId)
+        wing_866_register_pipeline(ctx, owner, ctx->getPet(owner));
+    return EffectResult::kOk;
+}
+
+// 372 与 574 共用开局体力记录和阵亡队友候选；旧版只接复活条款。
+template<int Mark>
+EffectResult wing_arm(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
     }
@@ -292,16 +357,15 @@ EffectResult wing_866_arm(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    const int host_slot = ctx->find_mark_in_roster(owner, kWingMarkId);
+    const int host_slot = ctx->find_mark_in_roster(owner, Mark);
     if (host_slot < 0) {
         return EffectResult::kOk;
     }
     ElfPet& host = ctx->seerRobot[owner].elfPets[host_slot];
-    wing_866_register_pipeline(ctx, owner, host);
 
     // 游戏开始记录全队体力（复活口径 idx=224："后场复活回到游戏开始时记录的体力"）。
     // 战前补丁（面板）已跑完 → 记录值含限定族修正，与官方一致。
-    if (ctx->roundCount == 0 && hamo_wing_get(host.soulmark_storage, kWingReviveRecordedKey) == 0) {
+    if (ctx->currentState == State::OPERATION_ENTER_EXIT_STAGE && hamo_wing_get(host.soulmark_storage, kWingReviveRecordedKey) == 0) {
         hamo_wing_set(host.soulmark_storage, kWingReviveRecordedKey, 1);
         for (int slot = 0; slot < 6; ++slot) {
             hamo_wing_set(host.soulmark_storage, kWingReviveHpBaseKey + slot,
@@ -321,9 +385,12 @@ EffectResult wing_866_arm(BattleContext* ctx, const EffectArgs& args) {
                     return;
                 }
                 ElfPet& host = wctx->seerRobot[owner].elfPets[host_slot];
-                // ① ①号效果：被击败（自己）→ 100% 随机复活背包内已被击败的 1 只
+                // ① ①号效果：被击败（自己）→ 随机复活背包内已被击败的 1 只
                 //    （无法复活自己；被消逝的除外——is_vanished 剔除，revive_pet 双保险）
                 if (ev.target == owner && ev.slot == host_slot) {
+                    if (wctx->on_stage[owner] != host_slot) {
+                        return;   // 本人在场被击败才触发（后台被击败不复活队友）
+                    }
                     std::vector<ChanceOption> candidates;
                     for (int slot = 0; slot < 6; ++slot) {
                         if (slot == host_slot) {
@@ -333,10 +400,22 @@ EffectResult wing_866_arm(BattleContext* ctx, const EffectArgs& args) {
                         if (pet.hp > 0 || wctx->is_vanished(owner, slot)) {
                             continue;
                         }
+                        // effect_icon 574：排除有复活能力者。残留体力是未死（DES 366），
+                        // 例如库贝萨的异常保命不能使其失去被复活资格。
+                        const std::string& desc = pet.soulMark.description;
+                        if (desc.find("复活") != std::string::npos
+                            || desc.find("重生") != std::string::npos) {
+                            continue;
+                        }
                         candidates.push_back({slot, 1});
                     }
                     if (!candidates.empty() && g_core && g_core->revive_pet) {
-                        const int slot = choose_soul_slot(*wctx, kWingMarkId, 0, owner, owner, candidates);
+                        if constexpr (Mark == 685) {
+                            const auto& a = host.soulMark.args.owned_int_args;
+                            if (a.empty() || !roll_soul_percent(*wctx, Mark, 0, owner, owner, a.front()))
+                                return;
+                        }
+                        const int slot = choose_soul_slot(*wctx, Mark, Mark == 685 ? 1 : 0, owner, owner, candidates);
                         const int hp = hamo_wing_get(host.soulmark_storage,
                                                      kWingReviveHpBaseKey + slot,
                                                      resolve_pet_max_hp(
@@ -345,20 +424,24 @@ EffectResult wing_866_arm(BattleContext* ctx, const EffectArgs& args) {
                     }
                     return;
                 }
+                if constexpr (Mark == 685) return;
                 // ② 击杀归因（ev.actor==己方 && ev.target==对方；071/2260 契约）
                 if (ev.actor != owner || ev.target != 1 - owner) {
                     return;
                 }
                 set_pet_int(host, kWingKillRoundKey, wctx->roundCount);  // 865 技能读
-                // ③ 击杀 bundle：层数≥6 → 挂起（清零+先制+3 均下场保留）
-                if (wing_layers(host.soulmark_storage) >= 6
+                // ③ 击杀 bundle：层数≥6 → 层数立即归0并挂起（先制+3 下场保留）
+                if (!wctx->is_boss_challenge && wing_layers(host.soulmark_storage) >= 6
                     && hamo_wing_get(host.soulmark_storage, kWingKillPendingKey) == 0) {
                     hamo_wing_set(host.soulmark_storage, kWingKillPendingKey, 1);
                     hamo_wing_set(host.soulmark_storage, kWingKillActiveRoundKey, -1);
+                    wing_adjust_layers(wctx, owner, host_slot,
+                                       -wing_layers(host.soulmark_storage));
                 }
             },
             WatcherScope::TEAM);
 
+        if constexpr (Mark == 685) return EffectResult::kOk;
         // ── 登场回合记录：bundle 的"下回合"以**非登场回合**起算（语料：重登当回合
         //    仍有一小段免控罩到下回合的回合开始控/命中前控 → 激活推迟到再下一回合）。
         //    部署不发 EVENT_ENTER_STAGE（帝君同款事实）→ 部署重生的 enter_round 保持 -1。
@@ -397,6 +480,21 @@ EffectResult wing_866_arm(BattleContext* ctx, const EffectArgs& args) {
                 hamo_wing_set(host.soulmark_storage, kWingKillActiveRoundKey, -1);
             },
             WatcherScope::TEAM);
+
+        // ── ≥4 固定伤害反弹：结算挂在对手侧 FIRST/SECOND_EXTRA_ACTION 被动桶 ──
+        // 对手本次行动结束（无论是否真出手都必经 EXTRA_ACTION）立即反弹，不等回合末。
+        for (const State st : {State::BATTLE_FIRST_EXTRA_ACTION,
+                               State::BATTLE_SECOND_EXTRA_ACTION}) {
+            Effect wrapper(kWingPinkReflectNodeId, 0, 1 - owner, /*left_round=*/-1,
+                           EffectArgs(std::vector<int>{owner, host_slot}),
+                           &wing_866_pink_reflect_action_end);
+            auto ce = std::make_unique<ContinuousEffect>(
+                wrapper, st, 1 - owner, /*duration=*/-1, ctx->roundCount);
+            ce->source_id_ = kWingPinkReflectNodeId;
+            ce->scope_ = EffectScope::TEAM;
+            ctx->passive_effects.register_effect(st, 1 - owner, std::move(ce),
+                                                 ctx->round_effect_valid_id[1 - owner]);
+        }
     }
     return EffectResult::kOk;
 }
@@ -404,6 +502,10 @@ EffectResult wing_866_arm(BattleContext* ctx, const EffectArgs& args) {
 // ── 节点 W2：BATTLE_FIRST_MOVE_RIGHT（ROSTER）—— ≥5 先制+1 / 击杀 bundle 先制+3 ──
 // 桶在 preemptive memset 之后跑（帝君援同款位置）；读**在场那只**的槽（先制只对
 // 在场出手有意义；ROSTER 作用域保证场下挂起不丢）。
+EffectResult wing_866_arm(BattleContext* ctx, const EffectArgs& args) {
+    return wing_arm<kWingMarkId>(ctx, args);
+}
+
 EffectResult wing_866_move_right(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -419,8 +521,13 @@ EffectResult wing_866_move_right(BattleContext* ctx, const EffectArgs& args) {
     if (onstage.soulMark.id != kWingMarkId) {
         return EffectResult::kOk;
     }
-    if (wing_layers(onstage.soulmark_storage) >= 5) {
-        ctx->ws.preemptive_level[owner] += 1;   // ≥5：所有攻击技能先制+1
+    if (wing_layers(onstage.soulmark_storage) >= 5
+        && ctx->roundChoice[owner][0] == 1 /* ActionType::SELECT_SKILL */) {
+        const int chosen = ctx->roundChoice[owner][1];
+        if (chosen >= 0 && chosen < 5
+            && onstage.skills[static_cast<std::size_t>(chosen)].type != SkillType::Attribute) {
+            ctx->ws.preemptive_level[owner] += 1;   // ≥5：攻击技能先制+1（属性技不加）
+        }
     }
     // 击杀 bundle：在场 → 先制+3 并记激活回合（本回合命中前清零）。
     // ⚠️ 登场当回合不激活（enter_round==本回合 → 推迟到下回合）：换人在 CHOOSE 点
@@ -430,27 +537,6 @@ EffectResult wing_866_move_right(BattleContext* ctx, const EffectArgs& args) {
         && hamo_wing_get(onstage.soulmark_storage, kWingEnterRoundKey, -1) != ctx->roundCount) {
         ctx->ws.preemptive_level[owner] += 3;   // 击杀后下回合所有技能先制+3
         hamo_wing_set(onstage.soulmark_storage, kWingKillActiveRoundKey, ctx->roundCount);
-    }
-    return EffectResult::kOk;
-}
-
-// ── 节点 W3：BATTLE_ROUND_START（STAGE）—— ≥6 加法增伤 60% 每回合重写 ──
-// ws.damage_add_pct 每回合 reset → 每回合重写（776/32 套路）。只在本宠在场时写
-// （side 级槽位——"自身所有攻击技能"）。
-EffectResult wing_866_round_start(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx) {
-        return EffectResult::kOk;
-    }
-    const int owner = resolve_owner_from_args(ctx, args);
-    if (owner < 0 || owner > 1) {
-        return EffectResult::kOk;
-    }
-    ElfPet& onstage = ctx->getPet(owner);
-    if (onstage.soulMark.id != kWingMarkId) {
-        return EffectResult::kOk;
-    }
-    if (wing_layers(onstage.soulmark_storage) >= 6) {
-        ctx->ws.damage_add_pct[owner] += 60.0f;   // 加法增伤（语料实测口径）
     }
     return EffectResult::kOk;
 }
@@ -471,7 +557,7 @@ EffectResult wing_866_after_action(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 节点 W5：BATTLE_ROUND_REDUCTION_NEW_ROUND_END（STAGE）—— ≥3 回血 / ≥4 反弹 ──
+// ── 节点 W5：BATTLE_ROUND_REDUCTION_NEW_ROUND_END（STAGE）—— ≥3 回血 ──
 EffectResult wing_866_round_end(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !g_core) {
         return EffectResult::kOk;
@@ -492,12 +578,21 @@ EffectResult wing_866_round_end(BattleContext* ctx, const EffectArgs& args) {
             g_core->heal_amount(ctx, owner, amount);
         }
     }
-    // ≥4：反弹记录的固伤（"对手行动结束后"落地为 ROUND_END 双侧桶——调研文档 §三，
-    // 与官方"对手行动结束后"在后手对手场景一致、先手对手场景略晚，待实测翻案）
-    const int debt = hamo_wing_get(host.soulmark_storage, kWingPinkDebtKey);
-    if (debt > 0 && g_core->deal_pink_damage) {
-        hamo_wing_set(host.soulmark_storage, kWingPinkDebtKey, 0);
-        g_core->deal_pink_damage(ctx, 1 - owner, debt, DamageKind::FIXED, owner);
+    // 574：满层当轮只启动计时。Boss 战随后四轮结束时清层，
+    // 与击杀共用下回合先制，不能由中途击杀提前结算。
+    if (ctx->is_boss_challenge) {
+        constexpr int kWingBossRounds = 8660008;
+        const int elapsed = pet_int(host, kWingBossRounds);
+        if (layers < 6) {
+            set_pet_int(host, kWingBossRounds, 0);
+        } else if (elapsed >= 4) {
+            wing_adjust_layers(ctx, owner, ctx->on_stage[owner], -layers);
+            set_pet_int(host, kWingBossRounds, 0);
+            set_pet_int(host, kWingKillPendingKey, 1);
+            set_pet_int(host, kWingKillActiveRoundKey, -1);
+        } else {
+            set_pet_int(host, kWingBossRounds, elapsed + 1);
+        }
     }
     return EffectResult::kOk;
 }
@@ -529,19 +624,22 @@ void hamo_715_pre_battle(BattleContext* ctx, int side, int slot) {
 SOUL_PRE_BATTLE(kHamoMarkId, PreBattlePhase::STAT_MODIFY, hamo_715_pre_battle);
 SOUL_PROGRAM(kHamoMarkId,
              {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &hamo_715_arm,
-                              /*once=*/false, /*early=*/false, SoulScope::ROSTER),
+                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_ROUND_START, &hamo_715_round_start,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END, &hamo_715_low_heal,
+              SoulMarkNodeRef(State::BATTLE_ROUND_END, &hamo_715_low_heal,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE)});
+
+SOUL_PROGRAM(685, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &wing_arm<685>,
+                                    true, false, SoulScope::ROSTER)});
 
 SOUL_PROGRAM(kWingMarkId,
              {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &wing_866_arm,
                               /*once=*/false, /*early=*/false, SoulScope::ROSTER),
+              SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &wing_866_enter,
+                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_FIRST_MOVE_RIGHT, &wing_866_move_right,
                               /*once=*/false, /*early=*/false, SoulScope::ROSTER),
-              SoulMarkNodeRef(State::BATTLE_ROUND_START, &wing_866_round_start,
-                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION, &wing_866_after_action,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_SECOND_AFTER_ACTION, &wing_866_after_action,

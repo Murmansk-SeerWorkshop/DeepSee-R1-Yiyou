@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K192 连用增伤+战阶条件分支族 —— effect 1310（1 宏 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 1310，2026-10-07）：
@@ -122,6 +123,7 @@ EffectResult k192_1310_arm(BattleContext* ctx, const EffectArgs& args) {
             const Row r = host_row(c, owner, 1310);
             const int boost = std::min(attack_count(c, owner) * r.step, r.cap);
             if (boost > 0) {
+                d.addPct += boost;
                 d.final = d.final * (100 + boost) / 100;
             }
         });

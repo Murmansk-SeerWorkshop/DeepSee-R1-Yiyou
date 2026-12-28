@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef MISTIKE_RUNTIME_H
 #define MISTIKE_RUNTIME_H
 
@@ -10,6 +11,8 @@
 #include <any>
 #include <map>
 #include <string>
+
+#include <fsm/battleContext.h>
 
 // 官方印记名：蚩庸之锁（魂印 + 技能 2211/2214 共用同一套层，用户 2026-09-20 确认）。
 inline const char* mistike_lock_name() {
@@ -45,6 +48,22 @@ inline void mistike_publish_lock_slot(std::map<int, std::any>& storage, int side
 inline int mistike_pub_lock_slot(const std::map<int, std::any>& storage, int side) {
     auto it = storage.find(kMistikePubLockSlotBase + side);
     return it == storage.end() ? -1 : std::any_cast<int>(it->second);
+}
+
+// 锁的“视为命中等级额外 -1”按当下的在场与层数重算（DES 277“米斯蒂克在场时每有1层…”）。
+// 加锁、清锁（魂印与 2211 两处 set_lock_count）和双方上下场、阵亡时都调它，回合中即时跟上。
+inline void mistike_sync_hit_level(BattleContext* ctx, int opp) {
+    const int side = 1 - opp;
+    const int host = ctx->find_pet_with_soulmark(side, kMistikeMarkId);   // 只认存活宿主
+    int locks = 0;
+    if (host >= 0 && ctx->on_stage[side] == host) {
+        for (const Mark& mark : ctx->getPet(opp).marks) {
+            if (mark.name == mistike_lock_name()) {
+                locks = mark.count;
+            }
+        }
+    }
+    ctx->ws.hit_level_extra[opp] = -locks;
 }
 
 #endif  // MISTIKE_RUNTIME_H

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef PET_FACTORY_H
 #define PET_FACTORY_H
 
@@ -33,7 +34,7 @@ struct CultivateConfig {
     int nature_id = -1;                  // nature 表 id；-1 = 全 1.0（未配置 = 中性）
     std::array<int, 3> inscriptions{};   // 刻印 item_id，0 = 空槽；专属/隐藏件组装层拒收
     bool hp_cap20 = true;                // 体力上限 +20（拟真默认开，实际对局通常全队点亮）
-    bool guild_boost = true;             // 战队加成六维（工作值 30/15×4/10，待游戏内最终校）
+    bool guild_boost = true;             // 战队加成：只加体力 30（对齐 seer-fight-lab PEAK_CLAN_BONUS）
     bool annual_bonus = false;           // 年费通用加成：六维+10 平加，不吃性格（2026-09-28 用户拍板）
     int title_id = 0;                    // 称号（title_stats 表；0=无）。六维平加进括号，
                                          // pvp/pve 双有效（用户拍板"另类的刻印"）；专属校验同刻印

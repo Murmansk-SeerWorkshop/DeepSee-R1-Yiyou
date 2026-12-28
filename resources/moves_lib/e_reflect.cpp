@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // E12 · 反伤族 —— 462×44 / 580×41（2026-09-29，worktree ../agents/e12）
 //
 // 家族语义（"受击回声"，用户定稿 2026-09-29）：挨打时对攻击方回敬伤害。
@@ -36,10 +37,22 @@ namespace {
 //（E2 的 1219 踩过同款坑）；窗口 duration 覆盖当回合起 {0} 回合。
 EffectResult arm_reflect_watcher(BattleContext* ctx, int self, int rounds, int value,
                                  bool by_percent) {
+    // 灵魂衰弱写的是自身，后手从下一轮起算，换人、断回合时同步撤销。
+    const bool bound = by_percent;  // 580 自身受击，随断回合或退场结束。
+    const int epoch = ctx->round_effect_valid_id[self];
+    // 27498 的 440 由对手持有。580 自己也要能被消除，不能依赖另一条回合效果。
+    // 监听负责逐次反伤，回合效果记录持有者与起止轮，二者都随同一个 epoch 失效。
+    const int start = bound
+        ? register_round_effect(ctx, State::BATTLE_ROUND_END, self, 580, rounds, {self, 1-self},
+                                [](BattleContext*, const EffectArgs&) { return EffectResult::kOk; })
+        : ctx->roundCount;
     ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
-        [self, value, by_percent](BattleContext* c, const BattleEvent& ev) {
+        EventType::EVENT_TAKE_DAMAGE, self, start, rounds, /*once=*/false,
+        [self, value, by_percent, bound, epoch, start](BattleContext* c, const BattleEvent& ev) {
             if (!c || ev.target != self || !g_core || !g_core->deal_pink_damage) {
+                return;
+            }
+            if (bound && (c->roundCount < start || c->round_effect_valid_id[self] != epoch)) {
                 return;
             }
             // "受攻击" = 红伤（damage_kind 字段，E12 随本文件补齐）；
@@ -56,7 +69,8 @@ EffectResult arm_reflect_watcher(BattleContext* ctx, int self, int rounds, int v
                 (void)g_core->deal_pink_damage(c, actor, back, DamageKind::FIXED, self);
             }
         },
-        WatcherScope::TEAM);
+        bound ? WatcherScope::ON_STAGE : WatcherScope::TEAM,
+        bound ? ctx->watcher_valid_id[self] : 0, bound ? 580 : 0);
     return EffectResult::kOk;
 }
 

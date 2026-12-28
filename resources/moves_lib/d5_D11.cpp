@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D11 · 混沌魔尊 3683 双第五技「魔使碎灭令 32396 / 混沌君临诏 38526」缺失效果
 // 1038、2561、2352、2496（夜跑 night-2，2026-09-28）
 //
@@ -39,6 +40,7 @@
 // 场景回归：test/scenario/scenario_270_hundunmozun_3683.cpp。
 
 #include "common.h"
+#include "../swarm66A.h"
 
 namespace {
 
@@ -121,7 +123,7 @@ EffectResult effect_2496_swap_tick(BattleContext* ctx, const EffectArgs& args) {
     }
     ElfPet& self = ctx->getPet(owner);
     ElfPet& foe = ctx->getPet(opp);
-    if (self.hp >= foe.hp) {
+    if (stars66::frostArmor(ctx,opp) || self.hp >= foe.hp) {
         return EffectResult::kOk;   // "自身体力低于对手"
     }
     const long long self_max = std::max<long long>(
@@ -167,6 +169,24 @@ EffectResult effect_2496_zero_damage_swap(BattleContext* ctx, const EffectArgs& 
 }
 
 // ── 2561（CARRY，战斗开始扫描）：剥离混沌系 + 登场封属性技 ──
+bool carries_2561(const ElfPet& pet) {
+    for (const auto& skill : pet.skills) {
+        for (const auto& record : skill.rawEffectRecords) {
+            if (record.effect_id == 2561) return true;
+        }
+    }
+    return false;
+}
+
+void seal_on_entry_2561(BattleContext* ctx, int owner) {
+    const int opp = 1 - owner;
+    if (!carries_2561(ctx->getPet(owner)) || target_has_control_anomaly(ctx, opp)) return;
+    if (g_core && g_core->seal_skill) {
+        g_core->seal_skill(ctx, owner, opp, 2561, true, false, 1, 0, true, -1,
+                           EffectScope::ON_STAGE, false, 100, false);
+    }
+}
+
 void carry_2561_strip_and_entry_seal(BattleContext* ctx, int owner, int skill_slot,
                                      int effect_id) {
     (void)skill_slot;
@@ -174,39 +194,31 @@ void carry_2561_strip_and_entry_seal(BattleContext* ctx, int owner, int skill_sl
     if (!ctx || owner < 0 || owner > 1) {
         return;
     }
-    // ① 剥离混沌系（堕灵神谕无系别数据 → 该分量置空，记档待拍板）。
-    ElfPet& self = ctx->getPet(owner);
-    for (std::size_t i = 0; i < self.elementalAttributes.size() && i < 2; ++i) {
-        if (self.elementalAttributes[i] == kChaosComponent) {
-            self.elementalAttributes[i] = 0;
-        }
-    }
     // ② 登场监听（本场只挂一次；duration_rounds=0 不随回合过期）。
     const int key = k2561WatcherKeyBase + owner;
     if (ctx->plugin_storage.count(key)) {
         return;
     }
     ctx->plugin_storage[key] = 1;
+    // 扫描回调只传方和技能槽，开场剥离须按全队实际携带者定位。
+    for (auto& pet : ctx->seerRobot[owner].elfPets) {
+        if (!carries_2561(pet)) continue;
+        for (auto& type : pet.elementalAttributes) {
+            if (type == kChaosComponent) type = 0;
+        }
+    }
+    // 首发部署不发 ENTER_STAGE。开场桶按魂印→技能执行，先让1263尝试控制，再判封属。
+    register_round_effect(ctx, State::OPERATION_ENTER_EXIT_STAGE, owner, 2561, 1, {owner},
+        [](BattleContext* c, const EffectArgs& args) {
+            seal_on_entry_2561(c, args.int_args[0]);
+            return EffectResult::kOk;
+        });
     // scope=TEAM：监视器要活过自身的下场/回归（ON_STAGE 作用域在携带方切换时即作废）。
     ctx->event_center_.register_watcher(
         EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
         /*once=*/false,
         [owner](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.actor != owner) {
-                return;   // 只认自己登场
-            }
-            const int opp = 1 - owner;
-            if (target_has_control_anomaly(c, opp)) {
-                return;   // "对手不处于控制类异常状态"
-            }
-            if (g_core && g_core->seal_skill) {
-                g_core->seal_skill(c, /*source=*/owner, /*target=*/opp, /*effect_id=*/2561,
-                                   /*attribute=*/true, /*attack=*/false, /*count=*/1,
-                                   /*duration_rounds=*/0, /*penetrable=*/true,
-                                   /*source_slot=*/-1, EffectScope::ON_STAGE,
-                                   /*hit_invalid=*/false, /*chance_pct=*/100,
-                                   /*consumed_when_pierced=*/false);
-            }
+            if (c && ev.actor == owner) seal_on_entry_2561(c, owner);
         },
         WatcherScope::TEAM);
 }

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D 组批产 · D16（2026-09-28，night-3；工单：docs_local/docs/05-任务清单/技能组批产工单.md）
 //
 //   镇世·乔特鲁德 4186 五技缺口四效果（760 两技共用已有；1187 已由 burn_trio 实现）：
@@ -13,15 +14,15 @@
 //   · 1670：概率 = {0} + (is_predator ? {2} : 0)，经 apply_anomaly_checked 申报
 //     （亮节闸门管辖，掷点在闸门改写后）；未落地（被免/抗/弹/未中）→
 //     break_round_effects 兜底消回合（1187 同族结构 + 天敌加成）。
-//   · 833：AFTER_ACTION 桥（对手存活=未击败）→ OLD_ROUND_END_1 一次性节点
+//   · 833：AFTER_ACTION 桥（对手存活=未击败）→ OPPONENT_DEFEAT_STATUS 一次性节点
 //     drain_hp（击败路径也必跑的共享桶，1386 同理由不用 BATTLE_ROUND_END）。
-//   · 840：AFTER_ACTION 桥（对手 hp<=0=当回合击败）→ 武装 + EVENT_ENTER_STAGE
+//   · 840：击败点确认免死、复活结算后的结果 → EVENT_ENTER_STAGE
 //     watcher（TEAM、接线一次、消费一次）→ 对方下只登场时 drain_hp（actor=己方
 //     在场侧，drain 原语内自取双方在场宠）。batch_b 67 同骨架、吸取版。
-//   · 1709：SKILL_EFFECT 时点 deal_pink_damage(PERCENT_VALUE, 对手最大体力/{0})，
-//     以目标血差记实扣值；AFTER_ACTION 桥判未击败（对手存活）→ heal_amount 等量回自。
+//   · 1709：每次攻击落地后结算附加伤害，目标仍存活才按实扣值等量回自。
 
-#include "common.h"
+#include "limited_skill.h"
+#include "add09_carrier.h"
 
 #include <any>
 #include <memory>
@@ -29,35 +30,12 @@
 
 namespace {
 
-constexpr int k1709DealtKey = 17090001;   // plugin_storage：1709 本回合实扣粉伤（int）
-constexpr int k840ArmKey = 84000001;      // plugin_storage：840 击败武装（int 0/1）
-constexpr int k840WatchKey = 84000002;    // plugin_storage：840 watcher 接线旗标（int）
-
-int storage_int(const BattleContext* ctx, int key) {
-    if (!ctx) {
-        return 0;
-    }
-    const auto it = ctx->plugin_storage.find(key);
-    if (it == ctx->plugin_storage.end()) {
-        return 0;
-    }
-    const int* v = std::any_cast<int>(&it->second);
-    return v ? *v : 0;
-}
-
 void register_once_this_round(BattleContext* ctx, State trigger, int owner, int effect_id,
                               std::vector<int> ints, EffectFn fn) {
     Effect e(effect_id, 0, owner, 1, EffectArgs(std::move(ints)), fn);
     auto ce = std::make_unique<ContinuousEffect>(e, trigger, owner, 1, ctx->roundCount);
     ce->source_id_ = effect_id;
     ctx->register_skill_effect(trigger, owner, std::move(ce));
-}
-
-void register_after_action_bridge(BattleContext* ctx, int owner, int effect_id,
-                                  std::vector<int> ints, EffectFn fn) {
-    for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_once_this_round(ctx, st, owner, effect_id, ints, fn);
-    }
 }
 
 // ── 1670 概率疲惫（天敌加成）→ 未触发消回合；Args=[owner, opp, chance, anomaly, bonus] ──
@@ -80,9 +58,7 @@ EffectResult effect_1670_fatigue_or_break(BattleContext* ctx, const EffectArgs& 
     }
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
-    const bool landed = r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
+    const bool landed = anomaly_triggered(r);
     if (landed) {
         return EffectResult::kOk;
     }
@@ -101,7 +77,9 @@ EffectResult effect_833_round_end_drain(BattleContext* ctx, const EffectArgs& ar
     if (self < 0 || self > 1 || opp < 0 || opp > 1 || denom <= 0) {
         return EffectResult::kOk;
     }
-    g_core->drain_hp(ctx, self, opp, denom);
+    // 官方 327、圣谕邪魇篇 M5-4。到未击败点双方均存活才结算。
+    if (ctx->getPet(self).hp > 0 && ctx->getPet(opp).hp > 0)
+        g_core->drain_hp(ctx, self, opp, denom);
     return EffectResult::kOk;
 }
 
@@ -118,56 +96,24 @@ EffectResult effect_833_undeathed_bridge(BattleContext* ctx, const EffectArgs& a
     if (ctx->getPet(opp).hp <= 0) {
         return EffectResult::kOk;   // 当回合击败了对手 → 不吸取
     }
-    register_once_this_round(ctx, State::BATTLE_OLD_ROUND_END_1, self, 833,
+    register_once_this_round(ctx, State::BATTLE_OPPONENT_DEFEAT_STATUS, self, 833,
                              {self, opp, denom}, &effect_833_round_end_drain);
     return EffectResult::kOk;
 }
 
 // ── 840 击败 → 对方下只出战时己方在场吸取其最大体力 1/{n} ──────────────────────
-void effect_840_enter_drain(BattleContext* ctx, const BattleEvent& ev, int self,
-                            int opp, int denom) {
-    if (!ctx || ev.actor != opp) {
-        return;
-    }
-    const int* armed = nullptr;
-    const auto it = ctx->plugin_storage.find(k840ArmKey + self);
-    if (it != ctx->plugin_storage.end()) {
-        armed = std::any_cast<int>(&it->second);
-    }
-    if (!armed || *armed == 0) {
-        return;
-    }
-    ctx->plugin_storage[k840ArmKey + self] = 0;   // "下只出战"一次
-    if (g_core && g_core->drain_hp) {
-        g_core->drain_hp(ctx, self, opp, denom);   // actor=己方在场侧
-    }
-}
-
+// 乔特鲁德 M1-4/M11-4：行动后归零可能还会触发圣光祝福，到 §10 才认击败。
 EffectResult effect_840_kill_bridge(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
-        return EffectResult::kOk;
-    }
-    const int self = args.int_args[0];
-    const int opp = args.int_args[1];
-    const int denom = args.int_args[2];
-    if (self < 0 || self > 1 || opp < 0 || opp > 1 || denom <= 0) {
-        return EffectResult::kOk;
-    }
-    if (ctx->getPet(opp).hp > 0) {
-        return EffectResult::kOk;   // 当回合未击败 → 不武装
-    }
-    ctx->plugin_storage[k840ArmKey + self] = 1;
-    if (storage_int(ctx, k840WatchKey + self) == 0) {
-        ctx->plugin_storage[k840WatchKey + self] = 1;
-        // TEAM 直连注册（valid_id 默认 0 的 ON_STAGE 永不投递坑见 d5_D3.cpp 记档）。
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_ENTER_STAGE, self, ctx->roundCount, /*duration_rounds=*/0,
-            /*once=*/false,
-            [self, opp, denom](BattleContext* c, const BattleEvent& ev) {
-                effect_840_enter_drain(c, ev, self, opp, denom);
-            },
-            WatcherScope::TEAM);
-    }
+    const int self = args.int_args[0], opp = args.int_args[1], denom = args.int_args[2];
+    const int slot = ctx->on_stage[opp];
+    if (ctx->getPet(opp).hp > 0 || !ctx->pet_death_notified[opp][slot]
+        || ctx->last_damage_actor[opp][slot] != self) return EffectResult::kOk;
+    limited_skill::watch(ctx, self, 840, EventType::EVENT_ENTER_STAGE, WatcherScope::TEAM, 1,
+        [self, opp, denom](BattleContext* c, const BattleEvent& e) {
+            if (e.actor != opp) return false;
+            g_core->drain_hp(c, self, opp, denom);
+            return true;
+        });
     return EffectResult::kOk;
 }
 
@@ -181,33 +127,12 @@ EffectResult effect_840_drain_next_on_kill(BattleContext* ctx, const EffectArgs&
     if (self < 0 || self > 1 || opp < 0 || opp > 1 || denom <= 0) {
         return EffectResult::kOk;
     }
-    register_after_action_bridge(ctx, self, 840, {self, opp, denom},
-                                 &effect_840_kill_bridge);
+    register_once_this_round(ctx, State::BATTLE_OPPONENT_DEFEAT_STATUS, self, 840,
+                             {self, opp, denom}, &effect_840_kill_bridge);
     return EffectResult::kOk;
 }
 
 // ── 1709 附加最大体力 1/{n} 百分比伤；未击败 → 等量回自 ────────────────────────
-EffectResult effect_1709_undeathed_heal_bridge(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2 || !g_core || !g_core->heal_amount) {
-        return EffectResult::kOk;
-    }
-    const int self = args.int_args[0];
-    const int opp = args.int_args[1];
-    if (self < 0 || self > 1 || opp < 0 || opp > 1) {
-        return EffectResult::kOk;
-    }
-    if (ctx->getPet(opp).hp <= 0) {
-        ctx->plugin_storage[k1709DealtKey + self] = 0;
-        return EffectResult::kOk;   // 击败了对手 → 不回血
-    }
-    const int dealt = storage_int(ctx, k1709DealtKey + self);
-    ctx->plugin_storage[k1709DealtKey + self] = 0;
-    if (dealt > 0) {
-        g_core->heal_amount(ctx, self, dealt);
-    }
-    return EffectResult::kOk;
-}
-
 EffectResult effect_1709_pink_and_heal(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3 || !g_core
         || !g_core->deal_pink_damage) {
@@ -219,20 +144,11 @@ EffectResult effect_1709_pink_and_heal(BattleContext* ctx, const EffectArgs& arg
     if (self < 0 || self > 1 || opp < 0 || opp > 1 || denom <= 0) {
         return EffectResult::kOk;
     }
-    const int opp_slot = ctx->on_stage[opp];
-    const int opp_max =
-        ctx->seerRobot[opp].elfPets[opp_slot].numericalBase[NumericalPropertyIndex::HP];
-    const int amount = opp_max / denom;
-    if (amount <= 0) {
-        return EffectResult::kOk;
-    }
-    const int hp_before = ctx->seerRobot[opp].elfPets[opp_slot].hp;
-    (void)g_core->deal_pink_damage(ctx, opp, amount, DamageKind::PERCENT_VALUE, self);
-    const int dealt = hp_before - ctx->seerRobot[opp].elfPets[opp_slot].hp;
-    ctx->plugin_storage[k1709DealtKey + self] = dealt > 0 ? dealt : 0;
-    // 未击败判定交给 AFTER_ACTION 桥（技能效果时点早于伤害/死亡，此处不知胜负）。
-    register_after_action_bridge(ctx, self, 1709, {self, opp},
-                                 &effect_1709_undeathed_heal_bridge);
+    if (ctx->getPet(opp).hp <= 0) return EffectResult::kOk;
+    const int amount = max_hp_of(ctx, opp) / denom;
+    g_core->deal_pink_damage(ctx, opp, amount, DamageKind::PERCENT_VALUE, self);
+    // 「恢复自身等量体力」按标称量，不吃对手抗性（环·源 M1-2 实机，lab conditional.mjs 1709）。
+    if (ctx->getPet(opp).hp > 0) g_core->heal_amount(ctx, self, amount);
     return EffectResult::kOk;
 }
 

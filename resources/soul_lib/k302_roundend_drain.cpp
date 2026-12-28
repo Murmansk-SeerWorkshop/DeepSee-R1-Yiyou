@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K302 回合末吸取族 —— effect 735（1 宏 / 1 行）
 //（风玄灵尊 3050 args[150,0]；号段 4580-4589，worktree ../agents/k302，
 //  2026-10-21）
@@ -48,12 +49,7 @@ EffectResult k302_735_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
             points = db[0];
         }
     }
-    const int dmg = (points > foe.hp) ? foe.hp : points;   // 吸取不越过对手存量
-    if (dmg <= 0) {
-        return EffectResult::kOk;
-    }
-    (void)g_core->deal_pink_damage(ctx, opp, dmg, DamageKind::FIXED, owner);
-    (void)g_core->heal_amount(ctx, owner, dmg);
+    (void)g_core->drain_hp_amount(ctx, owner, opp, points);
     return EffectResult::kOk;
 }
 

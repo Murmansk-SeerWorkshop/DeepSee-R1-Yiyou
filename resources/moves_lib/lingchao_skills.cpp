@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 灵巢之主·索杰德尔 4599 技能组（2026-09-20）
 //
 // 官方技能全文 = reference/scrape_4399/out/pets_full.jsonl（灵巢之主·索杰德尔节）；
@@ -24,6 +25,8 @@
 #include "../lingchao_layers.h"
 
 #include "common.h"
+#include "limited_skill.h"
+#include "official_levels.h"
 
 namespace {
 
@@ -103,161 +106,72 @@ EffectResult effect_1581_low_hp_target_boost(BattleContext* ctx, const EffectArg
 }
 
 // ── 933 未击败对手则己方下{0}次攻击技能必定打出致命一击 ──
-// Args=[owner,target,counts]。次数型：计数存 plugin_storage，攻击命中时置 must_crit 并扣次。
+// 词条356：次数跟随己方。暴击在命中事件之前已判定，所以在回合首次
+// 命中前预置必暴，等本方实际使用攻击技能才消费，空过、换人、属性技均保留。
 EffectResult effect_933_next_attacks_crit(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
-        return EffectResult::kOk;
-    }
+    if (!ctx || !args.int_args || args.int_count < 3) return EffectResult::kOk;
     const int owner = args.int_args[0];
-    const int counts = args.int_args[2] > 0 ? args.int_args[2] : 2;
-    if (owner < 0 || owner > 1) {
+    const int counts = args.int_args[2];
+    if (owner < 0 || owner > 1 || counts <= 0 || ctx->getPet(1 - owner).hp <= 0) {
         return EffectResult::kOk;
     }
-    const int foe = 1 - owner;
-    if (ctx->seerRobot[foe].elfPets[ctx->on_stage[foe]].hp <= 0) {
-        return EffectResult::kOk;   // 已击败对手 → 不算"未击败"
-    }
-    ctx->plugin_storage[990933001 + owner] = counts;
-    // ⚠️ 监听旗标键段必须与计数键段（990933001+side）完全错开：旧写法 990933002+owner
-    //    与"side=1 的计数键"（990933001+1）碰撞——持有方在 side0 时旗标存 bool、
-    //    对手 EVENT_HIT 一来就被 any_cast<int> 读 bool → bad_any_cast 崩溃
-    //    （王·天决神威 35653 场景 330 首次暴露，2026-09-28 夜跑修复）。
-    const int watch_key = 990933101 + owner;
-    if (!ctx->plugin_storage.count(watch_key)) {
-        ctx->plugin_storage[watch_key] = true;
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_HIT, owner, ctx->roundCount,
-            /*duration_rounds=*/0, /*once=*/false,
-            [](BattleContext* c, const BattleEvent& ev) {
-                if (!c || ev.actor < 0 || ev.actor > 1) {
-                    return;
-                }
-                const int side = ev.actor;
-                auto it = c->plugin_storage.find(990933001 + side);
-                if (it == c->plugin_storage.end()) {
-                    return;
-                }
-                const int left = any_int_or(it->second);
-                if (left <= 0) {
-                    return;
-                }
-                if (c->ws.skill_type_view[side] == static_cast<int>(SkillType::Attribute)) {
-                    return;   // "攻击技能"限定，属性技能不消耗
-                }
-                c->ws.must_crit[side] = true;
-                c->plugin_storage[990933001 + side] = left - 1;
-            },
-            WatcherScope::TEAM);
-    }
+    const int key = 990933001 + owner;
+    ctx->plugin_storage[key] = counts;
+    limited_skill::watch(ctx, owner, 933, EventType::EVENT_BEFORE_SKILL_HIT, WatcherScope::TEAM, 0,
+        [owner](BattleContext* c, const BattleEvent&) {
+            if (selected_skill_is_attack(c, owner)) c->ws.must_crit[owner] = true;
+            return false;
+        });
+    limited_skill::watch(ctx, owner, 933, EventType::EVENT_SKILL_USED, WatcherScope::TEAM, 0,
+        [owner, key](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != owner || ev.used_attribute) return false;
+            const int left = any_int_or(c->plugin_storage[key]) - 1;
+            if (left > 0) {
+                c->plugin_storage[key] = left;
+                return false;
+            }
+            c->plugin_storage.erase(key);
+            limited_skill::cancel(c, owner, 933, EventType::EVENT_BEFORE_SKILL_HIT);
+            return true;
+        });
     return EffectResult::kOk;
 }
 
 // ── 452 {0}合内自身所有攻击造成的伤害都将为自己恢复体力 ──
-// Args=[owner,target,rounds]。窗口 = ROUND_START 回合类条目（可被断）；每次攻击后按**裸伤**回血。
-EffectResult effect_452_window_tick(BattleContext* ctx, const EffectArgs& args) {
-    (void)ctx;
-    (void)args;
-    return EffectResult::kOk;   // 窗口存在性凭证（判活由存储的起止回合承载）
-}
-
-EffectResult effect_452_attack_lifesteal(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    const int target = args.int_args[1];
-    const int rounds = args.int_args[2] > 0 ? args.int_args[2] : 3;
-    if (owner < 0 || owner > 1 || target < 0 || target > 1) {
-        return EffectResult::kOk;
-    }
-    Effect wrapper(452, 0, owner, /*left_round=*/-1,
-                   EffectArgs(std::vector<int>{owner, target}), &effect_452_window_tick);
-    auto ce = std::make_unique<ContinuousEffect>(
-        wrapper, State::BATTLE_ROUND_START, owner, rounds, ctx->roundCount);
-    ce->source_id_ = 452;
-    ce->scope_ = EffectScope::ON_STAGE;
-    ctx->register_skill_effect(State::BATTLE_ROUND_START, owner, std::move(ce));
-    // 窗口起止（watcher 判活用）。
-    // ⚠️ 键位必须按 owner*2 错开：连续序号 + owner 会跨界碰撞
-    //（002+0 == 001+1），曾把 0 号方的注册守卫布尔写进 1 号方 rounds 的读键位，
-    // watcher 里 any_cast<int>(bool) 抛 bad_any_cast 直接 abort（fuzz seed 446 首曝）。
-    ctx->plugin_storage[990452001 + owner * 2] = ctx->round_effect_start_round(
-        owner, rounds, EffectWindowKind::InRounds);
-    ctx->plugin_storage[990452001 + owner * 2 + 1] = rounds;
-    const int watch_key = 990452005 + owner;
-    if (!ctx->plugin_storage.count(watch_key)) {
-        ctx->plugin_storage[watch_key] = true;
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_HIT, owner, ctx->roundCount,
-            /*duration_rounds=*/0, /*once=*/false,
-            [](BattleContext* c, const BattleEvent& ev) {
-                if (!c || ev.actor < 0 || ev.actor > 1 || !g_core || !g_core->heal_amount) {
-                    return;
-                }
-                const int side = ev.actor;
-                auto st = c->plugin_storage.find(990452001 + side * 2);
-                auto rd = c->plugin_storage.find(990452001 + side * 2 + 1);
-                if (st == c->plugin_storage.end() || rd == c->plugin_storage.end()) {
-                    return;
-                }
-                // 指针形式 any_cast：类型不符返回 nullptr（对面效果的存储键、守卫布尔
-                // 都可能落进同前缀键空间），绝不用会抛的取值形式。
-                const int* start = std::any_cast<int>(&st->second);
-                const int* rounds = std::any_cast<int>(&rd->second);
-                if (start == nullptr || rounds == nullptr) {
-                    return;
-                }
-                if (c->roundCount < *start || c->roundCount >= *start + *rounds) {
-                    return;
-                }
-                if (c->ws.skill_type_view[side] == static_cast<int>(SkillType::Attribute)) {
-                    return;   // 只认攻击伤害
-                }
-                const int raw = c->ws.raw_attack_damage[side];
-                if (raw > 0) {
-                    g_core->heal_amount(c, side, raw);
-                }
-            },
-            WatcherScope::TEAM);
-    }
+// 命中通知尚无本击终伤。等攻击结算，换人、断回合和重挂交由通用窗口处理。
+EffectResult effect_452_attack_lifesteal(BattleContext* ctx,const EffectArgs& args) {
+    EFFECT_ARG_GUARD(args.int_count>=3 && args.int_args[2]>0,452,args,"rounds");
+    int s=args.int_args[0];
+    limited_skill::during(ctx,s,452,EventType::EVENT_ATTACK_RESOLVED,args.int_args[2],
+        [s](BattleContext* c,const BattleEvent& e){
+            const auto& d=c->resolvedDamage;
+            if(e.actor==s && d.attackerId==s && d.final>0)
+                g_core->heal_amount(c,s,d.final);
+        });
     return EffectResult::kOk;
 }
 
 // ── 712 {0}回合内将对手的{1}能力降为0点 ──
-// Args=[owner,target,rounds,stat]。千魂之结原文"攻击、特攻、能力降为0点"——按"置零"语义
-// （不是减 N）：每回合开始把对手的攻击/特攻正等级直接归零。
-EffectResult effect_712_zero_stat_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2 || !g_core || !g_core->stat_change) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    const int target = args.int_args[1];
-    if (owner < 0 || owner > 1 || target < 0 || target > 1) {
-        return EffectResult::kOk;
-    }
-    for (const int stat : {0 /*攻击*/, 2 /*特攻*/}) {
-        const int lv = ctx->ability_level(target, stat);
-        if (lv > 0) {
-            g_core->stat_change(ctx, target, stat, -lv);
-        }
+// args_num=7，持续时间后为官方顺序的六个选择位。只消所选正等级。
+EffectResult effect_712_zero_stat_tick(BattleContext* ctx,const EffectArgs& args) {
+    EFFECT_ARG_GUARD(args.int_count>=9,712,args,"rounds + six flags");
+    int t=args.int_args[1];
+    for(int i=0;i<6;++i){
+        if(!args.int_args[3+i])continue;
+        int stat=official_levels::slot[i],lv=ctx->ability_level(t,stat);
+        if(lv>0)g_core->stat_change(ctx,t,stat,-lv);
     }
     return EffectResult::kOk;
 }
 
-EffectResult effect_712_zero_stat(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    const int target = args.int_args[1];
-    const int rounds = args.int_args[2] > 0 ? args.int_args[2] : 3;
-    if (owner < 0 || owner > 1 || target < 0 || target > 1) {
-        return EffectResult::kOk;
-    }
-    Effect wrapper(712, 0, owner, /*left_round=*/-1,
-                   EffectArgs(std::vector<int>{owner, target}), &effect_712_zero_stat_tick);
-    auto ce = std::make_unique<ContinuousEffect>(
-        wrapper, State::BATTLE_ROUND_START, owner, rounds, ctx->roundCount);
+EffectResult effect_712_zero_stat(BattleContext* ctx,const EffectArgs& args) {
+    EFFECT_ARG_GUARD(args.int_count>=9,712,args,"rounds + six flags");
+    int owner=args.int_args[0],rounds=args.int_args[2];
+    int start=ctx->round_effect_start_round(owner,rounds,EffectWindowKind::InRounds);
+    if(start==ctx->roundCount)effect_712_zero_stat_tick(ctx,args);
+    Effect wrapper(712,0,owner,-1,EffectArgs(std::vector<int>(args.int_args,args.int_args+9)),
+                   &effect_712_zero_stat_tick);
+    auto ce=std::make_unique<ContinuousEffect>(wrapper,State::BATTLE_ROUND_START,owner,rounds,start);
     ce->source_id_ = 712;
     ce->scope_ = EffectScope::ON_STAGE;
     ctx->register_skill_effect(State::BATTLE_ROUND_START, owner, std::move(ce));
@@ -348,15 +262,14 @@ EffectResult effect_2107_add_hunluo(BattleContext* ctx, const EffectArgs& args) 
     }
     if (vanished == 0 && g_core->deal_attribute_damage) {
         // 无阵亡可消逝 → 附加{0}点轮回系伤害（属性伤害：带系别、走红伤管线）。
-        const int cycle_elem[2] = {11, 0};   // 轮回系（DB element 11）
+        const int cycle_elem[2] = {224, 0};  // 轮回系，灵巢篇 实测
         g_core->deal_attribute_damage(ctx, target, points, cycle_elem, owner);
     }
     return EffectResult::kOk;
 }
 
 // ── 1952 无视对手能力提升状态，无视成功则{0}%令对手{1} ──
-// Args=[owner,target,pct,anomaly]。⚠️ v1：把对手正等级归零表达"无视"（真口径应只影响本次
-// 伤害、不改状态——待伤害管线支持"忽略防御方提升"标志后改回）。
+// 命中时取强化，沿用 486 的单次攻击穿透视图，不能提前清掉 1164 要反转的等级。
 EffectResult effect_1952_ignore_boosts(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 4 || !g_core) {
         return EffectResult::kOk;
@@ -378,17 +291,20 @@ EffectResult effect_1952_ignore_boosts(BattleContext* ctx, const EffectArgs& arg
     if (!had_boost) {
         return EffectResult::kOk;   // 对手无提升 → "无视成功"不成立 → 不触发后续
     }
-    if (g_core->stat_change) {
-        for (int stat = 0; stat < BattleContext::kAbilityLevelSlotCount; ++stat) {
-            const int lv = ctx->ability_level(target, stat);
-            if (lv > 0) {
-                g_core->stat_change(ctx, target, stat, -lv);
-            }
-        }
-    }
+    ctx->ws.boost_pierced[target] = true;
     if (g_core->apply_anomaly && is_valid_abnormal_status_id(anomaly)
         && roll_skill_percent(*ctx, 1952, 0, owner, target, pct)) {
-        g_core->apply_anomaly(ctx, target, anomaly, random_anomaly_duration(), owner);
+        // 命中阶段后面还有“受攻击解除睡眠”，本击附加的异常须在该处理之后落地。
+        const auto phase = ctx->is_second_mover(owner) ? State::BATTLE_SECOND_SKILL_EFFECT
+                                                       : State::BATTLE_FIRST_SKILL_EFFECT;
+        Effect effect(1952, 0, owner, 0, EffectArgs(std::vector<int>{owner,target,anomaly}),
+            [](BattleContext* c, const EffectArgs& a) {
+                g_core->apply_anomaly(c, a.int_args[1], a.int_args[2], random_anomaly_duration(), a.int_args[0]);
+                return EffectResult::kOk;
+            });
+        auto pending = std::make_unique<ContinuousEffect>(effect, phase, owner, 1, ctx->roundCount);
+        pending->once_ = true;
+        ctx->register_skill_effect(phase, owner, std::move(pending));
     }
     return EffectResult::kOk;
 }
@@ -422,7 +338,7 @@ EffectResult effect_2079_priority_vs_shield(BattleContext* ctx, const EffectArgs
     SKILL_EFFECT(1581, effect_1581_low_hp_target_boost);     // 碎魂之爪：对手低血增伤
     SKILL_EFFECT(452, effect_452_attack_lifesteal);          // 凝魂之息：攻击伤害回血
     SKILL_EFFECT(933, effect_933_next_attacks_crit);         // 蒙尘古音：未击败→下N次必暴
-    SKILL_EFFECT(712, effect_712_zero_stat);                 // 千魂之结：对手攻/特攻置零
+    SKILL_EFFECT(712, effect_712_zero_stat);                 // 按官方六位掩码归零
     SKILL_EFFECT(2106, effect_2106_add_mingqi);              // 命诞如虚：命起+1 联动
     SKILL_EFFECT(2107, effect_2107_add_hunluo);              // 魂殒若梦：魂落+1 联动
     SKILL_EFFECT(1952, effect_1952_ignore_boosts);           // 无念归空净：无视对手提升→异常

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K399 体力门复合输出族首批 —— effect 1020/1264/1470/1530（4 宏 / 8 行，
 // 双行档位差；号段 7530-7539，worktree ../agents/k399，a01-knight3 2026-11-02）
 //
@@ -116,6 +117,7 @@
 // 场景回归：test/scenario/scenario_7530_hp_gate_output_family.cpp（号段 7530-7539）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 #include <primitives/battle_primitives.h>
@@ -496,7 +498,7 @@ EffectResult k399_1470_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                     c, c->opponent(owner), kFearCode, random_anomaly_duration(),
                     owner, fear_pct, ChanceSource::SoulMark);
-                if (r != ApplyAnomalyResult::ROLL_FAILED) {
+                if (anomaly_triggered(r)) {
                     return;
                 }
                 // 未触发：全属性-db[4] + 下回合诅咒旗

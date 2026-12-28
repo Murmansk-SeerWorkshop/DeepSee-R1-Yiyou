@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J26 · 护盾/护罩条件族 —— 1342×21 / 1120×21 / 1008×21（2026-10-02，worktree ../agents/j26）
 //
 // 家族语义（effect_info 官方模板），三条都往自己的两本护盾账上记：
@@ -13,7 +14,7 @@
 //     damage_effect(DETECT, self, DETECT) 回调读 resolvedDamage——红伤（isRed，属性技
 //     无伤害相位自然不触发）、d.attackerId==自身；阈值判 **严格**低于/高于；满足 →
 //     shield_bank_.add(0, {1}, source_id, 0)（2005 同款；DETECT 时点加盾 = J3 1278/1727
-//     BLOCK 闭包加票同类的管线内副作用先例）。恒久回调（模板无窗口词）。
+//     BLOCK 闭包加票同类的管线内副作用先例）。1120 只判施放本招的这一击，详见下方。
 //   - 实例：八荒岩爆 30454 [280,200]、源力光波 31498 [200,200]（各 21 载体）。
 //
 // 动工前置三查（2026-10-02）：①内核 grep 1342/1120/1008 无行为硬编码（两本账是
@@ -23,7 +24,7 @@
 //   攻方桶阈值判）、816/J3 1278（管线内副作用纪律）。
 // 场景回归：test/scenario/scenario_1110_shield_cond.cpp（1110 号段，一文件三宏）。
 
-#include "common.h"
+#include "add07_shields.h"
 
 namespace {
 
@@ -38,6 +39,7 @@ EffectResult effect_1342_add_hood(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(amount > 0, 1342, args, "需要 amount>0");
     ctx->getPet(self).hood_bank_.add(/*priority=*/0, amount, /*source_id=*/1342,
                                      /*duration=*/0);
+    self_shield::expire_on_leave(ctx, self, 1342, 1342, true);
     return EffectResult::kOk;
 }
 
@@ -51,22 +53,27 @@ EffectResult effect_1120_low_dmg_shield(BattleContext* ctx, const EffectArgs& ar
     const int amount = args.int_args[3];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1, 1120, args, "owner 越界");
     EFFECT_ARG_GUARD(threshold > 0 && amount > 0, 1120, args, "需要 阈值/数量 > 0");
+    // 玄武篇 M1-3、实测。每次记忆铭刻只判自己这一击。
+    // 同一次登场只装一个检测器，重用时更新参数，不把旧判定带到下一招。
+    struct ShieldUse { int seq, threshold, amount; };
+    auto& state = ctx->getPet(self).on_stage_storage;
+    if (!state.insert_or_assign(1120, ShieldUse{ctx->skill_use_seq[self], threshold, amount}).second)
+        return EffectResult::kOk;
+    self_shield::expire_on_leave(ctx, self, 1120, 1120);
     ctx->register_damage_effect(
         DamagePhase::DETECT, self, DamageEffectCategory::DETECT,
-        [self, threshold, amount](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner != self) {
-                return;
-            }
-            const DamageSnapshot& d = c->resolvedDamage;
-            if (d.attackerId != self || d.defenderId < 0 || d.defenderId > 1) {
-                return;
-            }
-            if (!d.isRed || d.final >= threshold) {
-                return;   // 红伤且严格低于阈值
-            }
-            c->getPet(self).shield_bank_.add(/*priority=*/0, amount, /*source_id=*/1120,
-                                             /*duration=*/0);
-        });
+        [](BattleContext* c, int side) {
+            const auto& hit = c->resolvedDamage;
+            if (!hit.isRed || hit.attackerId != side || hit.defenderId != 1 - side) return;
+            auto& pet = c->getPet(side);
+            auto it = pet.on_stage_storage.find(1120);
+            if (it == pet.on_stage_storage.end()) return;
+            auto* use = std::any_cast<ShieldUse>(&it->second);
+            if (!use || use->seq != c->skill_use_seq[side]) return;
+            use->seq = -1;
+            if (hit.final < use->threshold)
+                self_shield::renew(pet.shield_bank_, 1120, use->amount);
+        }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
     return EffectResult::kOk;
 }
 

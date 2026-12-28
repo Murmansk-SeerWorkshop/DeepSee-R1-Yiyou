@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 百罗鬼帝 4444 技能组（DB 可学表 monster_id=4444；4399 图鉴 1012193 对照）
 //
 // 本文件落的是**全局缺号**的专属效果（已存在的直接复用，注册表只增不改）：
@@ -22,6 +23,7 @@
 // ⚠️ 2440 的"未击败/未造成攻击伤害"要在伤害落地后判 → effect_register_state 加了
 //    AFTER_ACTION 分支（1533/1218 同款归位）。
 #include "common.h"
+#include "add09_carrier.h"
 
 #include "../bailuo_runtime.h"
 
@@ -70,9 +72,7 @@ EffectResult effect_2471_chance_anomaly_else_break(BattleContext* ctx, const Eff
     }
     const ApplyAnomalyResult r =
         g_core->apply_anomaly(ctx, target, anomaly, random_anomaly_duration(), owner);
-    const bool landed = r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
+    const bool landed = anomaly_triggered(r);
     if (landed) {
         return EffectResult::kOk;
     }
@@ -81,7 +81,12 @@ EffectResult effect_2471_chance_anomaly_else_break(BattleContext* ctx, const Eff
     if (g_core->break_round_effects) {
         g_core->break_round_effects(ctx, target);
     }
-    g_core->apply_anomaly(ctx, owner, self_fallback, random_anomaly_duration(), owner);
+    // 百罗鬼帝篇 M2-3：断回合在技能效果时点，狂暴在本次伤害之后。
+    ctx->event_center_.register_watcher(EventType::EVENT_ATTACK_RESOLVED, owner, ctx->roundCount, 1, false,
+        [owner, self_fallback](BattleContext* c, const BattleEvent& e) {
+            if (e.actor == owner)
+                g_core->apply_anomaly(c, owner, self_fallback, random_anomaly_duration(), owner);
+        }, WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], 2471);
     return EffectResult::kOk;
 }
 
@@ -138,7 +143,8 @@ EffectResult effect_2440_heal_or_switch_lock(BattleContext* ctx, const EffectArg
     }
     // 未造成攻击伤害 → 锁切（挂对手身上，绑定方语义 2026-09-21 口径：被锁方切换即清）
     ctx->rule_center_.grant_switch_lock(owner, /*source_effect_id=*/2440, target,
-                                        lock_rounds, ctx->roundCount, EffectScope::ON_STAGE,
+                                        lock_rounds, ctx->round_effect_start_round(owner, lock_rounds),
+                                        EffectScope::ON_STAGE,
                                         ctx->round_effect_valid_id[target]);
     return EffectResult::kOk;
 }
@@ -186,11 +192,13 @@ EffectResult effect_2473_guixiao_on_ally_death(BattleContext* ctx, const EffectA
     if (self.on_stage_storage.count(kOnceStampKey)) {
         return EffectResult::kOk;   // 本次在场已触发过
     }
-    if (g_core->count_dead(ctx, owner, DeadScope::ALL) <= 0) {
+    const int dead = g_core->count_dead(ctx, owner, DeadScope::ALL);
+    if (dead <= 0) {
         return EffectResult::kOk;   // 己方没有阵亡精灵
     }
     self.on_stage_storage[kOnceStampKey] = 1;
-    bailuo::acquire_kind_not_held(ctx, owner);
+    for (int i = 0; i < dead && i < bailuo::kGuixiaoKindCount; ++i)
+        bailuo::acquire_kind_not_held(ctx, owner);
     return EffectResult::kOk;
 }
 

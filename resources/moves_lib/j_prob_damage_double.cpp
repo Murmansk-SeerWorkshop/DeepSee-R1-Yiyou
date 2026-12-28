@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J196 · 概率伤害翻倍族 —— 1 宏/10 载体（2026-10-22，worktree ../agents/j196）
 //
@@ -54,8 +55,8 @@ EffectResult effect_1481_prob_damage_double(BattleContext* ctx, const EffectArgs
     EFFECT_ARG_GUARD(pct > 0 && pct <= 100, 1481, args, "需要 概率∈(0,100]");
     ctx->register_damage_effect(
         DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
-        [owner, target, pct](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner != owner) {
+        [owner, target, pct, seq=ctx->skill_use_seq[owner]](BattleContext* c, int bucket_owner) {
+            if (!c || bucket_owner != owner || seq != c->skill_use_seq[owner]) {
                 return;
             }
             const DamageSnapshot& d = c->resolvedDamage;

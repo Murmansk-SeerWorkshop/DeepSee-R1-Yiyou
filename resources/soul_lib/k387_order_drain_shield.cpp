@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K387 先后手吸取回复+承伤转护盾族 —— effect 1618（1 宏 / 2 行）
 //（地葬界神 4024 row1282/row1539；号段 7400-7409，worktree ../agents/k387，2026-10-24）
 //
@@ -55,6 +56,7 @@
 // 场景回归：test/scenario/scenario_7400_order_drain_shield.cpp（号段 7400-7409）。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -99,12 +101,7 @@ EffectResult k387_first_drain(BattleContext* ctx, const EffectArgs& args) {
     if (denom <= 0) {
         return EffectResult::kOk;
     }
-    const int dmg = std::min(resolve_pet_max_hp(foe) / denom, foe.hp);
-    if (dmg <= 0) {
-        return EffectResult::kOk;
-    }
-    (void)g_core->deal_pink_damage(ctx, opp, dmg, DamageKind::FIXED, owner);
-    (void)g_core->heal_amount(ctx, owner, dmg);
+    (void)absorb_hp::take(ctx, owner, opp, resolve_pet_max_hp(foe) / denom, DamageKind::PERCENT_VALUE);
     return EffectResult::kOk;
 }
 

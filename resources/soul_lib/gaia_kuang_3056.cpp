@@ -1,24 +1,31 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 圣甲·盖亚 3056 魂印 —— 狂（独一份的无条件弹伤）
 //
 // 官方魂印（4399 图鉴 606894）：
 //   狂：受到致命攻击时反弹对手造成的攻击伤害（双方同时死亡时自己残留1点体力）；
 //       每回合恢复1/3最大HP。
 //
-// 关键口径（用户 2026-09-20 拍板 + 语料 opus 965872689626480658《机制解析—圣甲盖亚》）：
+// 关键口径（官方 effect_desc + 用户 2026-09-20 拍板 + 语料 opus 965872689626480658
+// 《机制解析—圣甲盖亚》）：
+//   ★ 官方 effect_desc：「自身于战斗阶段内受到致死伤害且死亡时…附加等同于自身当回合
+//     所受技能伤害的真实伤害」——只在战斗阶段内落血的致死伤害触发；弹伤量为本回合
+//     所受全部技能伤害（NORMAL 攻击红伤 + ATTRIBUTE 属性直伤）的累计，不是最后一笔。
 //   ★ 弹伤在**死亡判定**里结算（defeat_pet 拦截器层，EVENT_DEATH 之前——所以不会误触发
-//     任何监听死亡事件的魂印；盖亚留 1 血时死亡根本不成立）：先给对面造成等量自己
-//     刚受到的红伤数值的**真实伤害**，再检测对面死没死；死了 → 自己保留 1 点体力
+//     任何监听死亡事件的魂印；盖亚留 1 血时死亡根本不成立）：先给对面造成等量本回合
+//     所受技能伤害的**真实伤害**，再检测对面死没死；死了 → 自己保留 1 点体力
 //     （= heal_amount(1)：走恢复原语，被封回血（HEAL_BLOCK 覆盖当前时点）就拉不起来）。
-//   ★ 弹的档位：攻击红伤 + 属性直伤（core 落血记录 last_landed_hit 的 kind 判定）；
-//     粉伤/真伤斩杀**不弹**（语料：回合结束粉刚好斩杀机盖不会弹——克雷/空元的二段
-//     粉伤同理），秒杀/消耗体力/效果归零走 DefeatCause 分流（DAMAGE 之外不响应）。
+//   ★ 记录红伤与属性直伤。战斗阶段内后续固伤等补刀也会触发，但只弹本回合技能伤害。
+//     纯粉、纯真伤、回合末补刀、非 DAMAGE 类的秒杀或消耗不触发。
 //   ★ 封回血翻转（用户推演定稿）：盖亚被弹死对面但自己拉不起来 → 盖亚死亡成立；
 //     随后**对面进入死亡判定**（死亡漏斗循环到稳定的下一圈）时，同一个拦截器按
 //     反同归待决旗给对面拉 1——"机盖死得透透的，只好再次触发反同归给他拉起来"。
 //   ★ 弹伤时点不需要专门设计：死亡漏斗本来就跑在 FIRST/SECOND_MOVER_DEATH 两个时点
 //     ——攻击方先手 → "先手方出手流程结束"判死；攻击方后手 → 第二时点（回合结束段）。
 //   ★ 每回合恢复 1/3 最大 HP：**本次在场出手过**（SELECT_SKILL；切换/嗑药/被控不算）
-//     才激发，AFTER_ACTION 桶置梄、ROUND_START 结算；走 heal_amount → 吃封回血。
+//     才激发——依据官方 effect_icon.id=410 tips「自身使用技能之后，每回合结束后恢复自身
+//     最大体力的1/3（boss有效）」及语料 opus 965872689626480658「自身出手起则每回合
+//     结束后恢复自身最大体力的1/3」，原实现保留；AFTER_ACTION 桶置位、回合结束后
+//     结算；走 heal_amount → 吃封回血。
 #include "common.h"
 #include "../gaia_runtime.h"
 
@@ -34,6 +41,15 @@ bool gaia_on_stage(BattleContext* ctx, int side) {
         && ctx->on_stage[side] < 6 && ctx->getPet(side).id == kGaiaPetId;
 }
 
+// 官方 effect_desc：「自身于战斗阶段内受到致死伤害且死亡时」。
+// 战斗阶段 = 回合内双方行动/额外行动及其死亡结算；回合结束时(BATTLE_ROUND_END)
+// 与之后的回合扣减/死亡时点不算。落血时点由 core 记在 last_landed_hit.state。
+bool gaia_hit_in_battle_stage(int state) {
+    return state >= static_cast<int>(State::BATTLE_ROUND_START)
+        && state <= static_cast<int>(State::BATTLE_SECOND_MOVER_DEATH)
+        && state != static_cast<int>(State::BATTLE_ROUND_END);
+}
+
 // ── 拦截器路径 A：盖亚自己进入死亡判定 → 弹伤 + 双同归判定 ──
 // 返回 true = 拦下（保留 1 点体力成功）；false = 死亡照常成立（含封回血拉不起来）。
 bool gaia_reflect_on_death(BattleContext* c, int side, int slot, int actor, DefeatCause cause) {
@@ -41,19 +57,23 @@ bool gaia_reflect_on_death(BattleContext* c, int side, int slot, int actor, Defe
     if (cause != DefeatCause::DAMAGE || actor < 0 || actor > 1 || actor == side) {
         return false;
     }
+    // spirits/3056 gaiaDeathReflect：反击需要存活的对手。镜像战里反击击倒对方时，
+    // 最初的反击者尚在死亡判定中，不能再次针对它递归判死。
+    if (c->getPet(actor).hp <= 0) return false;
     const BattleContext::LastLandedHit& hit = c->last_landed_hit[side][slot];
-    // 只弹攻击红伤与属性直伤：粉伤斩杀不弹（回合结束粉/二段粉伤族）、真伤不弹。
-    if (!hit.valid || hit.amount <= 0
-        || (hit.kind != static_cast<int>(DamageKind::NORMAL)
-            && hit.kind != static_cast<int>(DamageKind::ATTRIBUTE))) {
+    // effectIcon:410 和圣甲·盖亚篇「弹伤记录节点」：致死事件与弹伤的计量分开。
+    // D43-4-0+ 中晨曦补刀，仍应反弹此前的红伤；纯粉伤时累计为零。
+    if (!hit.valid || hit.amount <= 0 || !gaia_hit_in_battle_stage(hit.state)
+        || hit.round != c->roundCount || hit.round_skill_damage <= 0) {
         return false;
     }
+    const int reflect_amount = hit.round_skill_damage;
     // 反同归待决旗先立上：只有"弹死了对面且自己没拉起来"时才会留到对面的死亡判定。
     c->plugin_storage[kGaiaPubReflectBase + actor] = side;
-    // 弹：等量刚刚受到的红伤数值 → **真实伤害**（直通护盾/护罩；吸血效果随攻击方死亡
+    // 弹：等量本回合所受技能伤害 → **真实伤害**（直通护盾/护罩；吸血效果随攻击方死亡
     // 而失去结算对象——"使用有吸血效果的技能也会被先弹死"）。
     if (g_core && g_core->deal_true_damage) {
-        g_core->deal_true_damage(c, actor, hit.amount, side);
+        g_core->deal_true_damage(c, actor, reflect_amount, side);
     }
     // 同步死亡判定（2026-09-24 批 9 修正）：真伤**不会自动过死亡漏斗**——不在这里显式
     // 跑一次对面的 defeat_pet，下面的"弹没弹死"判定就会把"还没走拦截器的 0 血"误读成
@@ -72,9 +92,7 @@ bool gaia_reflect_on_death(BattleContext* c, int side, int slot, int actor, Defe
     }
     // 弹死了 → 双同归判定：自己保留 1 点体力（恢复原语：封回血覆盖当前时点则拉不起来）。
     if (g_core && g_core->heal_amount) {
-        std::cerr << "[gaia-probe] heal before, hp=" << c->getPet(side).hp << "\n";
         g_core->heal_amount(c, side, 1);
-        std::cerr << "[gaia-probe] heal after, hp=" << c->getPet(side).hp << "\n";
     }
     if (c->getPet(side).hp > 0) {
         // 拉起来了：盖亚活（hp=1），旗撤（对面死亡判定里不需要反同归）。
@@ -158,27 +176,29 @@ EffectResult gaia_enter(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 回合开始：每回合恢复 1/3 最大 HP（本次在场出手过才激发；走 heal_amount → 吃封回血）──
-EffectResult gaia_round_start(BattleContext* ctx, const EffectArgs& args) {
+// ── 回合结束后：每回合恢复 1/3 最大 HP（本次在场出手过才激发；走 heal_amount → 吃封回血）──
+EffectResult gaia_round_end(BattleContext* ctx, const EffectArgs& args) {
     const int side = resolve_owner_from_args(ctx, args);
     if (side < 0 || side > 1 || !gaia_on_stage(ctx, side) || !g_core || !g_core->heal_amount) {
         return EffectResult::kOk;
     }
     ElfPet& host = ctx->getPet(side);
-    if (!gaia_has_acted_on_stage(host)) {
+    if (host.hp <= 0 || !gaia_has_acted_on_stage(host)) {
         return EffectResult::kOk;   // 还没出手过：回血未激发（中切进场第一回合自然没有）
     }
     g_core->heal_amount(ctx, side, resolve_pet_max_hp(host) / 3);
     return EffectResult::kOk;
 }
 
-// ── 行动结束：出手过梄（SELECT_SKILL 才算——切换/嗑药/被控不算"出手"）──
+// ── 行动结束：成功出手（SELECT_SKILL 才算——切换/嗑药/被控不算"出手"）──
 EffectResult gaia_after_action(BattleContext* ctx, const EffectArgs& args) {
     const int side = resolve_owner_from_args(ctx, args);
     if (side < 0 || side > 1 || !gaia_on_stage(ctx, side)) {
         return EffectResult::kOk;
     }
-    if (chose_skill_this_round(ctx, side)) {
+    // 圣甲篇 25，模拟器 3056 以 afterSkill 激活。D37、D64 T2 首次出手未命中，
+    // 此时还不能启动回合末恢复。已启动的续航不受后续未命中影响。
+    if (chose_skill_this_round(ctx, side) && ctx->ws.skill_exec_result[side] != SkillExecResult::SKILL_INVALID) {
         gaia_set_acted_on_stage(ctx->getPet(side));
     }
     return EffectResult::kOk;
@@ -189,7 +209,7 @@ EffectResult gaia_after_action(BattleContext* ctx, const EffectArgs& args) {
 SOUL_PROGRAM(kGaiaMarkId,
              {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &gaia_enter,
                               /*once=*/false, /*early=*/true, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_ROUND_START, &gaia_round_start,
+              SoulMarkNodeRef(State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END, &gaia_round_end,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION, &gaia_after_action,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),

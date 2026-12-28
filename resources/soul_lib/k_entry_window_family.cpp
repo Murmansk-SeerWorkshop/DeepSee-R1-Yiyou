@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K401 登场/首次 N 次窗口族 —— effect 720/888/2087（3 宏 / 6 行，2026-11-02 编排挖掘）
 //（看板 K401「登场/首次 N 次窗口族」，a01-knight5，worktree ~/.agent-workspaces/.../agents/k401；
 //  号段 7570-7579；通道=K394 ⑤ shield_bank_ add + K8 203 roster/epoch arm 先例 +
@@ -93,6 +94,7 @@
 //   scenario_7573_skylord_888.cpp / scenario_7576_yuelin_2087.cpp（号段 7570-7579）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -296,7 +298,7 @@ EffectResult k720_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                     if (!onstage_has_soul_mark(c, bucket_owner, 720)) {
                         return;
                     }
-                    d.final = d.final * (100 - reduce_pct) / 100;
+                    d.reduce_general(reduce_pct);
                 });
         }
     }
@@ -456,7 +458,7 @@ EffectResult k888_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                         c, opp, anomaly, random_anomaly_duration(), owner, /*chance_pct=*/100,
                         ChanceSource::SoulMark);
-                    if (anomaly_landed(r)) {
+                    if (anomaly_triggered(r)) {
                         write_int(c, k888MainLand + owner,
                                   read_int(c, k888MainLand + owner) + 1);
                         return;
@@ -535,7 +537,7 @@ EffectResult k2087_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 if (!onstage_has_soul_mark(c, bucket_owner, 2087) || !purify_active(c, bucket_owner)) {
                     return;
                 }
-                d.final = d.final * (100 - mitigate_pct) / 100;
+                d.reduce_general(mitigate_pct);
             });
         // 固定伤害 / 百分比伤害：粉伤管线 REDUCE_EXTRA（百分比免减，乘法）。
         // PinkDamageTier 二值（FIXED/PERCENT——PERCENT_VALUE 归 PERCENT 档）。

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J85 · 受击掷骰族 —— 1195×15（2026-10-03，worktree ../agents/j85）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对）：
@@ -19,17 +20,12 @@
 // 场景回归：test/scenario/scenario_1750_taken_roll_fallback.cpp（1750 号段）。
 
 #include "common.h"
+#include "limited_skill.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
-
-// 申报制"落地"三档（j14_landed 同口径；匿名空间不跨 TU，就地重写）。
-bool j85_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 }  // namespace
 
@@ -47,31 +43,30 @@ EffectResult effect_1195_taken_roll_fallback(BattleContext* ctx, const EffectArg
     const int fixed = args.int_args[5];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && opp >= 0 && opp <= 1 && self != opp,
                      1195, args, "需要 owner/target ∈ {0,1}");
-    EFFECT_ARG_GUARD(rounds > 0 && chance > 0 && fixed > 0, 1195, args,
+    EFFECT_ARG_GUARD(rounds > 0 && chance >= 0 && fixed > 0, 1195, args,
                      "需要 回合/概率/固伤 > 0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1195, args, "异常码越界（≤43）");
     if (!g_core || !g_core->apply_anomaly_checked || !g_core->fixed_damage) {
         return EffectResult::kOk;
     }
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
+    limited_skill::otherwise(ctx, self, 1195, rounds, {fixed},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            g_core->fixed_damage(c, foe, p[0]);
+        });
+    limited_skill::during(ctx, self, 1195, limited_skill::kAttackedEvents, rounds,
         [self, opp, chance, anomaly, fixed](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != self || !g_core || !g_core->apply_anomaly_checked
-                || !g_core->fixed_damage) {
+            if (!limited_skill::attacked(c, ev, self, 1195)) {
                 return;
             }
-            if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL) || ev.amount <= 0) {
-                return;   // "受到攻击" = 红伤
-            }
+            limited_skill::responded(c, self, 1195);
             const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                 c, opp, anomaly, random_anomaly_duration(), self, chance,
                 ChanceSource::Skill);
-            if (j85_landed(r)) {
+            if (anomaly_triggered(r)) {
                 return;
             }
             (void)g_core->fixed_damage(c, opp, fixed);
-        },
-        WatcherScope::TEAM);
+        });
     return EffectResult::kOk;
 }
 

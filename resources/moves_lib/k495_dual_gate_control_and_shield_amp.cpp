@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K495 · 双重门随机控制 + 护盾读面倍乘两族 —— effect 1851（1 宏 / 4 载体）+ effect 2010（1 宏 / 4 载体）
 //（2026-11-23，worktree ~/.agent-workspaces/workspaces/sbs-local/k495，分支 feat/k495，
 //  号段 8830-8839；场景 test/scenario/scenario_8830_k495_1851.cpp /
@@ -246,8 +247,7 @@ int k495_round_effect_entry_count(const BattleContext* ctx, int side) {
     return hits;
 }
 
-// ── 门A②：回合类规则票遍历甄别（binding_side 私有 → 本地复算：SWITCH_LOCK 锚
-//   target、其余锚 source_owner；rule_center.h:1954 同式）──
+// ── 门A②：回合类规则票遍历甄别（归属同断回合：RuleCenter::round_side）──
 bool k495_has_round_ticket(const BattleContext* ctx, int side) {
     if (!ctx || side < 0 || side > 1) {
         return false;
@@ -256,15 +256,13 @@ bool k495_has_round_ticket(const BattleContext* ctx, int side) {
         if (!t.is_round_type()) {
             continue;
         }
-        if (is_undeletable_category(t.category)) {
-            continue;   // 免断等不可清类不属"可断回合类效果"类目（recount 同过滤）
+        if (!t.breakable && is_undeletable_category(t.category)) {
+            continue;   // 免断等不可清类不属"可断回合类效果"类目（opt-in breakable 除外）
         }
         if (ctx->rule_center_.is_expired(t, ctx->roundCount)) {
             continue;   // 窗口已过（is_expired = window_expired 唯一判定式公开出口）
         }
-        const int bound =
-            t.category == RuleCategory::SWITCH_LOCK ? t.target : t.source_owner;
-        if (bound == side) {
+        if (ctx->rule_center_.round_side(t) == side) {
             return true;
         }
     }

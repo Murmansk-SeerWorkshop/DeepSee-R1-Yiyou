@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // E12 补缺 · 挡伤票统一化 —— 794 / 1882 / 49 / 2360（2026-09-29，worktree e13 续）
 //
 // 现状盘点结论（2026-09-29）：挡伤体系内核已完整——DamagePipeline BLOCK 阶段 +
@@ -33,6 +34,7 @@
 // 场景回归：test/scenario/scenario_600_block_family.cpp（水王 4 滴抑制集成）。
 
 #include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -54,7 +56,7 @@ EffectResult effect_794_break_then_block_window(BattleContext* ctx, const Effect
     //（沧岚 4 滴抑制门自动覆盖，见文件头）。
     ctx->rule_center_.grant_immune(
         owner, static_cast<int>(ImmunityType::DAMAGE), ~0ULL, /*anomaly_mask=*/0,
-        /*duration_rounds=*/rounds, ctx->roundCount, /*source_id=*/0, /*soul=*/false,
+        /*duration_rounds=*/rounds, ctx->round_effect_start_round(owner, rounds), /*source_id=*/0, /*soul=*/false,
         EffectScope::ON_STAGE, /*source_slot=*/-1, /*counts=*/0,
         /*source_effect_id=*/794);
     return EffectResult::kOk;
@@ -72,48 +74,18 @@ EffectResult effect_1882_next_pet_block(BattleContext* ctx, const EffectArgs& ar
     if (owner < 0 || owner > 1 || counts <= 0 || !is_valid_abnormal_status_id(anomaly)) {
         return EffectResult::kOk;
     }
-    // storage 旗标（owner 视角）：自己被击败 → 置旗；己方下只登场 → 授票+异常。
-    // bool 旗标独立键段（armed_flag bool 撞 int 坑已两次——tudie_runtime.h 纪律）。
-    constexpr int kPendingKeyBase = 990188200;
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_DEATH, owner, ctx->roundCount, /*duration_rounds=*/0, /*once=*/false,
-        [owner](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != owner) {
-                return;
-            }
-            c->plugin_storage[kPendingKeyBase + owner] = 1;
-        },
-        WatcherScope::TEAM);
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
-        [owner, counts, chance, anomaly](BattleContext* c, const BattleEvent& ev) {
-            // ⚠️ 载荷约定（battleFsm perform_switch emit 点）：EVENT_ENTER_STAGE 的
-            // **actor = 登场方**、target = 对方侧。判"己方下只精灵登场"必须认
-            // **actor**——2026-11-06 勘误（场景 8032 首次覆盖本授予面时暴露）：
-            // 旧判 `ev.target != owner` 在补位登场时恒真（target 恒为对方侧）→
-            // 授予半从未触发过（待决旗置位后半边死代码）。
-            if (!c || ev.actor != owner || !g_core) {
-                return;
-            }
-            auto it = c->plugin_storage.find(kPendingKeyBase + owner);
-            if (it == c->plugin_storage.end() || any_int_or(it->second) != 1) {
-                return;   // 不是"自己被击败后的登场"
-            }
-            c->plugin_storage[kPendingKeyBase + owner] = 0;
-            // ① 抵挡 {0} 次对手的攻击（counts 型 DAMAGE 票——46 同款）
-            c->rule_center_.grant_immune(
-                owner, static_cast<int>(ImmunityType::DAMAGE), ~0ULL, /*anomaly_mask=*/0,
-                /*duration_rounds=*/0, c->roundCount, /*source_id=*/0, /*soul=*/false,
-                EffectScope::ON_STAGE, /*source_slot=*/-1, /*counts=*/counts,
-                /*source_effect_id=*/1882);
-            // ② 出战时 {1}% 令对手 {2}（{2}=32 凝滞；对象=对手，语感口径记档）
-            if (g_core->apply_anomaly && roll_skill_percent(*c, 1882, 0, owner, 1 - owner, chance)) {
-                (void)g_core->apply_anomaly(c, 1 - owner, anomaly,
-                                            random_anomaly_duration(), owner);
-            }
-        },
-        WatcherScope::TEAM);
+    // 写的是下一只出战，不要求当前精灵先阵亡，主动换人同样有效。重新施放只刷新。
+    // {2} 是砥砺时给接替者自己，其余是给对手的控制。
+    const int side = anomaly == static_cast<int>(AbnormalStatusId::Resolution) ? owner : 1 - owner;
+    limited_skill::watch(ctx, owner, 1882, EventType::EVENT_ENTER_STAGE, WatcherScope::TEAM, 0,
+        [owner, side, counts, chance, anomaly](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != owner) return false;
+            c->grant_immunity(owner, ImmunityType::DAMAGE, coverage_all(), 0, 0, 0, false,
+                              EffectScope::ON_STAGE, counts, 1882);
+            g_core->apply_anomaly_checked(c, side, anomaly, random_anomaly_duration(), owner,
+                                          chance, ChanceSource::Skill);
+            return true;
+        });
     return EffectResult::kOk;
 }
 

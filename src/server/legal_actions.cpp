@@ -1,9 +1,11 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <server/legal_actions.h>
 
 #include <db/official_data_repository.h>
 #include <entities/seer-robot.h>
 #include <entities/skills.h>
 #include <fsm/battleContext.h>
+#include <fsm/switch_rules.h>
 
 namespace server {
 namespace {
@@ -26,6 +28,8 @@ bool player_must_switch_pet(const BattleContext& ctx, int player) {
     if (ctx.currentState != State::CHOOSE_AFTER_DEATH) {
         return false;
     }
+    // 双倒时首席的选择已经提交。槽仍保密，旧宠的零血不能再触发补位。
+    if (ctx.deferred_switch_slot[player] >= 0) return false;
     const int slot = ctx.on_stage[player];
     if (slot < 0 || slot >= 6) {
         return false;
@@ -149,8 +153,9 @@ LegalActions compute_legal_actions(const BattleContext& ctx, int player) {
         out.skills.push_back(std::move(s));
     }
 
-    // 换宠：与 BattleFsm::operation 的 CHOOSE_PET 分支同口径（hp > 0 且未被锁）。
+    // effectDes 401 放逐只限制主动切换。死亡补位与 FSM 的 is_forced 一致，仍要求存活。
     // 切到当前场上精灵在引擎里是合法的（no-op），所以不标成不可用，只给 on_stage 让前端自己灰掉。
+    const bool switch_blocked = !out.must_choose_pet && is_active_switch_blocked(&ctx, player);
     for (int i = 0; i < 6; ++i) {
         const ElfPet& p = ctx.seerRobot[player].elfPets[i];
         LegalPet lp;
@@ -168,7 +173,7 @@ LegalActions compute_legal_actions(const BattleContext& ctx, int player) {
             // 如实标记，前端才不会给出会被拒的按钮。
             lp.usable = false;
             lp.reason = "expel_locked";
-        } else if (p.is_locked) {
+        } else if (switch_blocked || (!out.must_choose_pet && p.is_locked)) {
             lp.usable = false;
             lp.reason = "locked";
         } else {
@@ -189,9 +194,11 @@ LegalActions compute_legal_actions(const BattleContext& ctx, int player) {
         if (auto item = official_data::OfficialDataStore::instance().repository()
                              .load_battle_item(item_id)) {
             lm.name = item->name;
+            // 缺记录的库存项保留原下标，但与 use_medicine 一致，不作为可用药剂。
+            lm.usable = !out.must_choose_pet && !out.expel_locked && count > 0 && pet.hp > 0
+                        && !ctx.is_death_registered(player, slot);
         }
         lm.count = count;
-        lm.usable = !out.must_choose_pet && !out.expel_locked && (count > 0) && (pet.hp > 0);
         out.medicines.push_back(std::move(lm));
     }
 

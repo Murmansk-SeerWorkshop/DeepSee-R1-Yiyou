@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 空元之诗（空元行者 4586）—— 5 条子效果：2086 渍 / 2087 镀 / 2088 柱 / 2089 烙 / 2090 均
 //
 // 官方 effect_icon 1791（pet 4586）原文：
@@ -164,7 +165,8 @@ EffectResult effect_2086_zi(BattleContext* ctx, const EffectArgs& args) {
 // ════════════════════════════════════════════════════════════════════
 // 2087 镀 —— 「若对手处于控制类异常状态，则己方免疫下2次受到的异常状态」
 // "下2次" = **次数型**异常免疫（`grant_immunity` 的 counts 参数；命中一次扣一次、扣到 0 注销），
-// 与 effect 1221 同款。不是回合数窗口——用 duration_rounds=0 + counts=2。
+// 不是回合数窗口——用 duration_rounds=0 + counts=2。
+// 归属按官方词条 356「己方」：绑定己方，不挂在单只精灵上 → TEAM，换宠后剩余次数由接替者继承。
 // ════════════════════════════════════════════════════════════════════
 EffectResult effect_2087_du(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 2) {
@@ -180,7 +182,7 @@ EffectResult effect_2087_du(BattleContext* ctx, const EffectArgs& args) {
     }
     ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(), /*anomaly_mask=*/0,
                         /*duration_rounds=*/0, /*source_id=*/2087,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
+                        /*soul_immunity=*/false, EffectScope::TEAM,
                         /*counts=*/kAnomalyImmunityCounts, /*source_effect_id=*/2087);
     return EffectResult::kOk;
 }

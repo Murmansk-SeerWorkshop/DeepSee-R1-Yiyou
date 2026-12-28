@@ -1,3 +1,4 @@
+# Modified by twangrbag for DeepSee R-Sim (2026).
 cmake_minimum_required(VERSION 3.18)
 project(SimulationBattleSystem LANGUAGES CXX)
 
@@ -23,7 +24,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(BUILD_SMOKE_TEST "Build smoke test executable" ON)
-option(BUILD_TRAINING_CLI "Build training command-line client" ON)
+option(BUILD_TRAINING_CLI "Build training command-line client" OFF)
 option(BATTLE_FSM_VERBOSE_DEFAULT "Enable verbose FSM trace by default" OFF)
 
 find_package(SQLite3 REQUIRED)
@@ -125,6 +126,11 @@ target_include_directories(sim_server PRIVATE
     ${NLOHMANN_INCLUDE_DIR}
 )
 target_link_libraries(sim_server PRIVATE sim_core sim_net)
+
+# 进程内自博弈，沿用服务器的阵容格式与合法动作。
+add_executable(sim_selfplay src/selfplay/main.cpp src/server/battle_init.cpp src/server/legal_actions.cpp)
+target_include_directories(sim_selfplay PRIVATE ${NLOHMANN_INCLUDE_DIR})
+target_link_libraries(sim_selfplay PRIVATE sim_core)
 
 # net 层验证：成帧 / 并发回显 / 部分 IO / 背压 / 关闭语义 / 定时器 / fd 泄漏。
 # test/ 是本地维护目录（.gitignore 排除），公开检出里不存在 → 用 EXISTS 守卫，
@@ -263,6 +269,7 @@ if(NOT WIN32 AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test/fuzz/fuzz_battle.cpp)
         src/server/legal_actions.cpp   # compute_legal_actions —— fuzz 驱动的合法动作源
     )
     target_include_directories(sim_fuzz_battle PRIVATE
+        ${NLOHMANN_INCLUDE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/include
     )
     target_link_libraries(sim_fuzz_battle PRIVATE sim_core sbs_rand)  # 生成、驱动和对局各用独立的 MINSTD 状态
@@ -365,3 +372,8 @@ target_link_libraries(moves_plugin PRIVATE sbs_rand)
 target_link_libraries(soul_plugin PRIVATE sbs_rand)
 target_link_libraries(suit_plugin PRIVATE sbs_rand)
 endif()
+
+# The two large plugin libraries share the battle context in most translation units.
+foreach(plugin IN ITEMS moves_plugin soul_plugin)
+    target_precompile_headers(${plugin} PRIVATE <fsm/battleContext.h>)
+endforeach()

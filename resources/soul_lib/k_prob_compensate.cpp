@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K396 概率X+未触发补偿Y 双节点族首批 —— effect 810/996/1040/1015（4 宏 / 4 行，行≠宏）
 //（看板 K396「概率补偿族 2026-10-30」，a01-kprob2，worktree ../agents/k396；
 //  号段 7500-7506；S5 调研二期 §八 族 B 首批，主矿脉 248 行/241 宏首刀）
@@ -61,6 +62,7 @@
 // 场景回归：test/scenario/scenario_7500_prob_compensate.cpp（号段 7500-7506）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -116,14 +118,6 @@ int db_at(const HostRow& row, int idx, int fallback) {
 // ⚠️ 概率行参读数按 db_at 原序**直读**（0 是合法关闸档——场景 0% 档直证补偿位，
 //    不得按 ">0 才消费"回落兜底，否则关闸档失真）。
 
-// K238 落地集（害怕 100% 申报制下"未落地"= 免怕/抗性等）。
-bool anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::CONVERTED;
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // effect 810 冥王·皎月牙：攻击 50% 冻伤，未触发（ROLL_FAILED）→ 消除对手回合类
 // ═══════════════════════════════════════════════════════════════════════════
@@ -165,7 +159,7 @@ EffectResult k810_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                 c, 1 - owner, static_cast<int>(AbnormalStatusId::Frostbite),
                 random_anomaly_duration(), owner, pct, ChanceSource::SoulMark);
-            if (r == ApplyAnomalyResult::ROLL_FAILED) {
+            if (!anomaly_triggered(r)) {
                 // 未触发补偿：消除对手回合类（K177 399 同款三态原语，本宏无后续不分支）。
                 (void)g_core->break_round_effects(c, 1 - owner);
             }
@@ -243,7 +237,7 @@ EffectResult k996_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                 c, 1 - owner, static_cast<int>(AbnormalStatusId::Paralysis),
                 random_anomaly_duration(), owner, pct, ChanceSource::SoulMark);
-            if (r != ApplyAnomalyResult::ROLL_FAILED) {
+            if (anomaly_triggered(r)) {
                 return;
             }
             // 未触发补偿：附加对手最大体力 1/db[2] 的固定伤害（K372 max/分母同款；
@@ -306,8 +300,8 @@ EffectResult k1015_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                     c, 1 - owner, static_cast<int>(AbnormalStatusId::Burn),
                     random_anomaly_duration(), owner, burn_pct, ChanceSource::SoulMark);
-                if (r != ApplyAnomalyResult::ROLL_FAILED) {
-                    return;   // 烧伤落地（或免烧等非掷败档）→ 失明不掷（串联，记档②）
+                if (anomaly_triggered(r)) {
+                    return;
                 }
             }
             // 烧伤掷败（burn_pct=0 直落此支）→ 失明 50%（第二次独立掷点）。
@@ -378,7 +372,7 @@ EffectResult k1040_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             }
             c->plugin_storage.erase(pit);   // 触发即消费
             c->plugin_storage[kAudit1040 + owner] = 100;   // 审计槽（恒 100 申报）
-            const bool landed = anomaly_landed(g_core->apply_anomaly_checked(
+            const bool landed = anomaly_triggered(g_core->apply_anomaly_checked(
                 c, 1 - owner, static_cast<int>(AbnormalStatusId::Fear),
                 random_anomaly_duration(), owner, 100, ChanceSource::SoulMark));
             // 未落地（免怕/抗性）→ 当场断对手回合类（K238 读法一）。
@@ -410,15 +404,12 @@ EffectResult k1040_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
             (void)g_core->heal_amount(ctx, owner, lost * pct / 100);
         }
     }
-    // ② 兜底断（旗仍在 = 满体且本回合未受击）。
+    // ② 兜底断（旗未消费 = 未满体或未受击）。
     if (g_core->break_round_effects) {
         const auto pit = ctx->plugin_storage.find(kPending1040 + owner);
         if (pit != ctx->plugin_storage.end()) {
-            const bool pending = any_int_or(pit->second, 0) == 1;
             ctx->plugin_storage.erase(pit);
-            if (pending) {
-                (void)g_core->break_round_effects(ctx, 1 - owner);
-            }
+            (void)g_core->break_round_effects(ctx, 1 - owner);
         }
     }
     return EffectResult::kOk;

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K448 · 万霆神律·雷伊 4946 残段 —— 2576「{0}回合内自身受到的固定伤害、百分比伤害
 // 不超过{1}点」（args_num=2）+ 2591「未击败对手则恢复自身所有技能{0}点PP值且1回合内
 // 造成的攻击伤害提升{1}%」（args_num=2）（2026-11-10，worktree k448 接续段；场景
@@ -204,8 +205,9 @@ EffectResult effect_2576_pink_cap_window(BattleContext* ctx, const EffectArgs& a
     const int cap = args.int_args[3];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1, 2576, args, "需要 owner ∈ {0,1}");
     EFFECT_ARG_GUARD(rounds > 0 && cap > 0, 2576, args, "需要 rounds/cap > 0");
-    // 窗末回合（InRounds：授予回合为第 1 回合；roundCount 0-based → 含 grant+rounds-1）。
-    const int win_end = ctx->roundCount + rounds - 1;
+    // 先手本轮能挡，后手从下一轮计满有效轮数。
+    const int start = ctx->round_effect_start_round(owner, rounds);
+    const int win_end = start + rounds - 1;
     set_st(ctx, k2576WinBase + owner, win_end);
     set_st(ctx, k2576CapLedger + owner, cap);   // cap 入台账（回调实时读）
     // 授予回合活性即刻成立（本回合 ROUND_START 已过 → 锚补不到授予回合）。
@@ -220,7 +222,7 @@ EffectResult effect_2576_pink_cap_window(BattleContext* ctx, const EffectArgs& a
         Effect e(2576, 0, owner, -1, EffectArgs(std::vector<int>{owner}),
                  &leiyi_2576_window_tick);
         auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_ROUND_START, owner,
-                                                     /*duration=*/rounds, ctx->roundCount);
+                                                     /*duration=*/rounds, start);
         ce->source_id_ = 2576;
         ctx->register_skill_effect(State::BATTLE_ROUND_START, owner, std::move(ce));
     }
@@ -228,7 +230,7 @@ EffectResult effect_2576_pink_cap_window(BattleContext* ctx, const EffectArgs& a
     return EffectResult::kOk;
 }
 
-// ── 2591 增伤写手（InRounds 即时写；下回合 ws reset 自动清窗）────────────────
+// ── 2591 增伤写手（下回合初生效）────────────────
 EffectResult leiyi_2591_boost_tick(BattleContext* c, const EffectArgs& a) {
     if (!c || !a.int_args || a.int_count < 2) {
         return EffectResult::kOk;
@@ -244,7 +246,7 @@ EffectResult leiyi_2591_boost_tick(BattleContext* c, const EffectArgs& a) {
     return EffectResult::kOk;
 }
 
-// ── 2591 AFTER_ACTION 探针：未击败 → 全槽 PP+{0} + 本回合剩余增伤窗 ──────────
+// ── 2591 AFTER_ACTION 探针：未击败 → 全槽 PP+{0} + 下一回合增伤窗 ──────────
 EffectResult leiyi_2591_probe(BattleContext* c, const EffectArgs& a) {
     if (!c || !a.int_args || a.int_count < 4) {
         return EffectResult::kOk;
@@ -269,15 +271,10 @@ EffectResult leiyi_2591_probe(BattleContext* c, const EffectArgs& a) {
         restored = g_core->pp_restore(c, me, pp, /*only_empty=*/false);
     }
     set_st(c, audit_key_of(k2591AuditBase, me, 2), restored);
-    // ② "1回合内造成的攻击伤害提升{pct}%"：**InRounds(1) = [R, R]**（窗口家族默认档
-    //    "先出手本回合就结算一次"，495 条模板族口径）——即时写 ws.damage_add_pct：
-    //    触发后同回合的额外行动（追加行动/多段后手）读同一 ws 槽立即吃到增幅；
-    //    下回合 ws.reset 自动清 → 恰好一回合（K448 验收修正：旧 NextRounds 取
-    //    "下回合整窗"无机制依据，且漏同回合额外行动半区）。
-    //    仲裁注记：若官方实测为"下回合"窗，只改本写点为 NextRounds 注册（一处）。
-    leiyi_2591_boost_tick(c, EffectArgs(std::vector<int>{me, pct}));
-    set_st(c, audit_key_of(k2591AuditBase, me, 3), c->roundCount);   // 窗起点=R（当回合）
-    (void)pp;  // pp 已消费于 pp_restore
+    // 万霆神律·雷伊 M1-5：PP 立即恢复，增伤用于下一回合的攻击。
+    const int start = register_next_rounds_effect(c, State::BATTLE_ROUND_START, me,
+        2591, 1, {me, pct}, &leiyi_2591_boost_tick);
+    set_st(c, audit_key_of(k2591AuditBase, me, 3), start);
     return EffectResult::kOk;
 }
 

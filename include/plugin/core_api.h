@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef CORE_API_H
 #define CORE_API_H
 
@@ -40,7 +41,11 @@
 //   v11：语义概率闸、区间和有序加权选择；红伤区间落 BattleWorkspace。
 //   v12：不放回的槽位选择可保留旧拒绝重掷，同时只向回放暴露合法结果。
 //   v13：BattleContext 的原生分支回放独占持有本段记录。
-constexpr uint32_t kPluginAbiVersion = 13;
+//   v14：秒杀可指定后备目标，落血记录携带魂印主体。
+//   v15：插件可以复用已有的固定点数吸取原语。
+//   v16：按指定威力另算一次不经过受击管线的追加攻击。
+constexpr uint32_t kPluginAbiVersion = 17; // 新增本系与同系判定，随核心一起重编插件。
+class Skills;
 
 // Core 原语函数指针集合。由 sim_core 填充（见 src/effects/core_api.cpp 的 core_api()）。
 struct CoreApi {
@@ -177,7 +182,7 @@ struct CoreApi {
                                             int duration_rounds, int actor) = nullptr;
     // 吸取体力：目标掉 max_hp/{denom} 固定伤害，actor 恢复等量（恢复走 heal_impl，
     // 封回血生效）。"{0}回合内每回合使用技能吸取对手最大体力的1/{1}"（597）与
-    // 无相谛 1257 同族。另有无参数版 drain_hp_amount（暂无调用方，未暴露）。
+    // 无相谛 1257 同族。固定点数版见末尾 drain_hp_amount。
     DrainHpResult (*drain_hp)(BattleContext*, int actor, int target, int fraction_denom) = nullptr;
     // ── 精灵生命周期（存活/死亡/消逝，见 effects/spirit_lifecycle.h）──
     // 阵亡计数（四口径 ROSTER/OFF_FIELD/NOT_ON_STAGE/ALL，额外精灵只进后两个，
@@ -292,7 +297,14 @@ struct CoreApi {
     int (*choose_legacy_range)(BattleContext*, int low, int high, ChancePoint, ChanceSingleton) = nullptr;
     int (*choose_legacy_slot)(BattleContext*, std::span<const ChanceOption>, ChancePoint, ChanceSingleton) = nullptr;
     int (*choose_legacy_rejection_slot)(BattleContext*, std::span<const ChanceOption>, ChancePoint) = nullptr;
+    HpZeroResult (*force_hp_to_zero_at)(BattleContext*, int target, int slot, int actor) = nullptr;
     int (*sample_legacy_range)(BattleContext*, int low, int high, ChanceSingleton) = nullptr;
+    DrainHpResult (*drain_hp_amount)(BattleContext*, int actor, int target, int amount) = nullptr;
+    // 不修改原招的威力视图。按当前攻防、系别和增伤计算，返回值不直接扣血。
+    int (*extra_attack_damage)(BattleContext*, int side, const Skills&, int power, int boost_pct) = nullptr;
+    // 同系要求系别完全一致，本系沿用伤害公式的分量相交判定。
+    bool (*same_element)(const int actor[2],const int skill[2]) = nullptr;
+    bool (*native_element)(const int actor[2],const int skill[2]) = nullptr;
 };
 
 // sim_core 暴露的 CoreApi 单例（具名填充 + 完整性检查，见 src/effects/core_api.cpp）。

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J129 · 命中掷骰兜底族 —— 1000×12（2026-10-04，worktree ../agents/j129）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对）：
@@ -27,17 +28,11 @@
 // 场景回归：test/scenario/scenario_2230_hit_roll_fallback.cpp（2230 号段）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
-
-// 申报制"落地"三档（j85_landed 同口径；匿名空间不跨 TU，就地重写）。
-bool j129_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 // 本 AFTER_ACTION 桶属哪一方（J23 j23_bucket_acting_side 同判据，就地重写）。
 int j129_bucket_acting_side(const BattleContext* ctx) {
@@ -82,7 +77,7 @@ EffectResult j129_1000_probe(BattleContext* c, const EffectArgs& a) {
     }
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         c, opp, anomaly, random_anomaly_duration(), self, chance, ChanceSource::Skill);
-    if (j129_landed(r)) {
+    if (anomaly_triggered(r)) {
         return EffectResult::kOk;
     }
     (void)g_core->fixed_damage(c, opp, fixed);   // 未触发 → 附加固伤

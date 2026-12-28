@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K467 · 闪避回补族 —— 2067×6（2026-11-13，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k467，分支 feat/k467，基点 31fe17d7；
 // 场景 test/scenario/scenario_8540_k467.cpp，号段 8540-8549）
@@ -10,7 +11,7 @@
 // ══ 载体切片（unity 库 SQL 现查 + side_effect_arg 按 effect_info.args_num 顺序
 //   切分，6 载体全链零剩余；场景 T8540-pre 以实际加载器 load_skill_effects 逐载体
 //   锁定；实现读行参不硬编码）══
-//   2067 [{0}=回合,{1}=%,{2}=PP点,{3}=体力点]：
+//   2067 [{0}=回合,{1}=%,{2}=PP点,{3}=恢复体力分母]：
 //     28418 天幕浮云   [191(1),2067(4),847(1),1342(1)]=[4|**3,70,1,3**|300|300]
 //       （cat4 属性技 must_hit=1、链上兄弟全良性——掷点差分腿主载体）、
 //     28441 净世新生   [2063(0),2059(2),2068(2),2067(4)]=∅|[2,200]|[100,6]|**3,100,40,1**
@@ -34,7 +35,7 @@
 //     dodge_rate=0 结构性不翻转、必不闪避；100% → hit_chance=100-accuracy ≤0
 //     必 miss——两档确定性，区间档统计带定标）。必中凭证绕过整条命中率链
 //     （skills.cpp ①(b) `else if (!cred.must_hit)`，K7 口径）——引擎内生正确行为。
-//   · **回补 = "效果结束后"（窗过期时点）一次性**：register_round_effect(ROUND_END,
+//   · **回补 = "效果结束后"（窗过期时点）一次性**：register_round_effect(回合扣减点,
 //     InRounds, rounds) 与闪避窗同折起点（同一 round_effect_start_round 折算值进
 //     payload），tick 只在**窗末回合**（roundCount == start+rounds-1）回补——官方
 //     "{0}回合内…，效果结束后…"：窗 [start, start+rounds-1] 走完的回合末即"效果
@@ -48,7 +49,7 @@
 //   · 回补体 = **pp_restore(self, {2}, only_empty=false)**（battle_primitives.h:777
 //     "恢复目标方所有技能的 PP…只补不削 clamp ≤ maxPP、无限 PP 槽不参与"——
 //     "恢复自身所有技能{2}PP值"逐槽 +{2} 直系原语；不 emit 事件=原语内生）+
-//     **heal_amount(self, {3})**（K453/K462 直系：吃 HEAL_BLOCK 封回血 +
+//     **heal_amount(self, max_hp / {3})**（K453/K462 直系：吃 HEAL_BLOCK 封回血 +
 //     heal_mod_pct 修正% + 记 last_heal——封回血交互由原语内生）。次序按官方语序
 //     PP 先体力后。{2}/{3}=0 自然 no-op（pp_restore amount<=0 返回 0 /
 //     heal_impl amount<=0 归零）——在位即消费不回退默认。
@@ -143,8 +144,8 @@ EffectResult k467_2067_dodge_tick(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 2067 的 ROUND_END tick（回补面；K458 1565 同桶同守卫 + 窗末单发）──
-// payload = {owner, pp, hp, start, rounds}。三重门（次序即消费序，全在副作用前）：
+// ── 2067 的回合扣减点 tick（回补面；K458 1565 同桶同守卫 + 窗末单发）──
+// payload = {owner, pp, hp_divisor, start, rounds}。三重门（次序即消费序，全在副作用前）：
 //   ① start 实时门（后手施放回合伪进——K458 sanctioned）；
 //   ② 窗末判定（roundCount == start+rounds-1 才回补——"效果结束后"单发）；
 //   ③ 存活门（自身 hp<=0 不回补——K453 alive gate 同款）。
@@ -154,7 +155,7 @@ EffectResult k467_2067_refund_tick(BattleContext* ctx, const EffectArgs& args) {
     }
     const int owner = args.int_args[0];
     const int pp = args.int_args[1];
-    const int hp = args.int_args[2];
+    const int hp_divisor = args.int_args[2];
     const int start = args.int_args[3];
     const int rounds = args.int_args[4];
     if (owner < 0 || owner > 1) {
@@ -168,12 +169,15 @@ EffectResult k467_2067_refund_tick(BattleContext* ctx, const EffectArgs& args) {
     if (ctx->roundCount != start + rounds - 1) {
         return EffectResult::kOk;   // 窗内非末格 / 理论不可达（isExpired 主挡）
     }
+    if (storage_int_local(ctx, audit_key_of(k2067AuditBase, owner, 7), -1) == ctx->roundCount) {
+        return EffectResult::kOk;   // 对手 2068 断回合前已先结过，本回合不再回补
+    }
     if (ctx->getPet(owner).hp <= 0) {
         set_storage_int_local(ctx, audit_key_of(k2067AuditBase, owner, 9), 3);
         return EffectResult::kOk;   // 存活门：自身已倒不回补（官方"恢复自身"前提）
     }
     // 回补体：PP 先（官方语序）逐槽 +{2}（只补不削/无限槽跳过=原语内生），
-    // 体力后 heal_amount({3})（吃 HEAL_BLOCK/heal_mod_pct=封回血交互原语内生）。
+    // 圣谕邪魇 M2-4、时点一览 §7①，参考 endHealFrac。末参为分母，1 代表全部体力。
     // {2}=0 → pp_restore 不调（amount<=0 原语本就 no-op）→ 实变槽数记 0。
     int pp_changed = 0;
     if (pp > 0) {
@@ -183,12 +187,12 @@ EffectResult k467_2067_refund_tick(BattleContext* ctx, const EffectArgs& args) {
         }
         pp_changed = g_core->pp_restore(ctx, owner, pp, /*only_empty=*/false);
     }
-    if (hp > 0) {
+    if (hp_divisor > 0) {
         if (!g_core || !g_core->heal_amount) {
             set_storage_int_local(ctx, audit_key_of(k2067AuditBase, owner, 9), 2);
             return EffectResult::kOk;
         }
-        (void)g_core->heal_amount(ctx, owner, hp);
+        (void)g_core->heal_amount(ctx, owner, max_hp_of(ctx, owner) / hp_divisor);
     }
     set_storage_int_local(ctx, audit_key_of(k2067AuditBase, owner, 6),
                           storage_int_local(ctx, audit_key_of(k2067AuditBase, owner, 6)) + 1);
@@ -221,11 +225,11 @@ EffectResult effect_2067_dodge_window_with_refund(BattleContext* ctx, const Effe
     // 闪避窗：ROUND_START InRounds ×rounds（426 直系；ws reset → 逐回合重写）。
     register_round_effect(ctx, State::BATTLE_ROUND_START, self, /*effect_id=*/2067, rounds,
                           {self, opp, pct}, &k467_2067_dodge_tick);
-    // 回补窗：ROUND_END InRounds ×rounds，与闪避窗同折起点（同参同 kind → 同
+    // 回补窗：回合扣减点（时点一览 §7①「效果结束后回满血和pp」，战阶中断也走），InRounds ×rounds，与闪避窗同折起点（同参同 kind → 同
     // start；折算值进 payload 供 tick 实时门配对）。末格 tick 即"效果结束后"。
     const int start_round = ctx->round_effect_start_round(self, rounds,
                                                           EffectWindowKind::InRounds);
-    register_round_effect(ctx, State::BATTLE_ROUND_END, self, /*effect_id=*/2067, rounds,
+    register_round_effect(ctx, State::BATTLE_ROUND_REDUCTION_ALL_ROUND_MINUS, self, /*effect_id=*/2067, rounds,
                           {self, pp, hp, start_round, rounds}, &k467_2067_refund_tick);
     set_storage_int_local(ctx, audit_key_of(k2067AuditBase, self, 3), pp);
     set_storage_int_local(ctx, audit_key_of(k2067AuditBase, self, 4), hp);

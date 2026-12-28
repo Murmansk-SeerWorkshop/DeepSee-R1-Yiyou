@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K225 零伤吸取族 —— effect 341（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 341，2026-10-07）：
@@ -16,6 +17,7 @@
 // 场景回归：test/scenario/scenario_3700_zerodmg_drain.cpp（号段 3700-3709）。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -83,11 +85,7 @@ EffectResult k225_341_round_completion(BattleContext* ctx, const SoulNodeArgs& a
     const int opp = ctx->opponent(owner);
     ElfPet& foe = ctx->getPet(opp);
     const int drain = resolve_pet_max_hp(foe) / 3;
-    if (drain <= 0) {
-        return EffectResult::kOk;
-    }
-    (void)g_core->deal_pink_damage(ctx, opp, drain, DamageKind::PERCENT_VALUE, owner);
-    (void)g_core->heal_amount(ctx, owner, drain);
+    (void)absorb_hp::take(ctx, owner, opp, drain, DamageKind::PERCENT_VALUE);
     return EffectResult::kOk;
 }
 

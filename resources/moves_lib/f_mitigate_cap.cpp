@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // F2 · 减伤封顶族 —— 766×36 / 811×34 / 1034×32（2026-09-29，worktree ../agents/f2）
 //
 // 家族形状：数值削减/免伤类防御效果，全部走既有范式、不改内核——
@@ -36,10 +37,7 @@
 //   - DAMAGE 票回合窗（794 直系同款：break_round_effects SUCCESS 门槛 +
 //     grant_immune(DAMAGE, duration={0}, counts=0)——crawford 46 是 counts 型先例，
 //     本条是窗口型；沧岚 4 滴抑制门自动覆盖票据）；
-//   - ⚠️ 口径记档："下{0}回合"按 794 同款 **含当回合**落（窗口 [R, R+{0}-1]）——
-//     IMMUNE 票的 window_expired 只有终门没有起算门（rule_center.h:1738，
-//     current-register>=duration 即过期、无"起点前不生效"判定），915/979 的
-//     NextRounds 起点语义在票模型上表达不了；协调者指令"794 直系同款"，照办记档。
+//   - 下 N 回合由规则中心的起算门与到期门共同限定。
 //   - 载体：破碎铁拳冲 31285 [1034,132]|[1]、翔空天意决 19936 [1034,192]|[1,33]
 //    （全库 32+ 载体）。
 //
@@ -169,7 +167,7 @@ EffectResult effect_1034_break_then_immune_window(BattleContext* ctx, const Effe
     // duration={0}——沧岚 4 滴抑制门自动覆盖（DAMAGE 票走 BLOCK 阶段同一道门）。
     ctx->rule_center_.grant_immune(
         owner, static_cast<int>(ImmunityType::DAMAGE), ~0ULL, /*anomaly_mask=*/0,
-        /*duration_rounds=*/rounds, ctx->roundCount, /*source_id=*/0, /*soul=*/false,
+        /*duration_rounds=*/rounds, ctx->round_effect_start_round(owner, rounds, EffectWindowKind::NextRounds), /*source_id=*/0, /*soul=*/false,
         EffectScope::ON_STAGE, /*source_slot=*/-1, /*counts=*/0,
         /*source_effect_id=*/1034);
     return EffectResult::kOk;

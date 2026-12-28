@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K322 强化态免耗 PP 族 —— effect 353（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 353，2026-10-21）：
@@ -12,10 +13,10 @@
 //
 //   门 = 自身**处于能力提升状态**（任一能力槽 > 0，K213 316 / K255 320 直系判据）。
 //   效果 = ws.skill_pp_cost_multiplier[owner] = 0（**PP 消耗倍率槽**：内核 PP 消耗点
-//     AFTER_ACTION 的 consume_selected_skill_pp 读它，≤0 时**不扣 PP**——
+//     ACTION_END 的 consume_selected_skill_pp 读它，≤0 时**不扣 PP**——
 //     battleFsm.cpp:451-452）。
 //   时点 = BATTLE_FIRST/SECOND_SKILL_EFFECT（**必须在此**）：PP 消耗点在
-//     AFTER_ACTION（battleFsm.cpp:457 扣 pp），而 SKILL_EFFECT 在其之前 → 本次使用
+//     ACTION_END（battleFsm.cpp 扣 pp），而 SKILL_EFFECT 在其之前 → 本次使用
 //     免耗。412「体力小于1/N则每次攻击不消耗PP」（batch_c_skills.cpp）同款时点。
 //     ⚠️ "使用技能"不限攻击技——故**不加攻击技类型门**（412 的文案是"每次攻击"、
 //       它取"本技能每次使用"落；本行字面就是"使用技能"，故全部技能都免耗）。
@@ -65,7 +66,7 @@ EffectResult k322_353_skill_effect(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!self_has_boost(ctx, owner)) {
         return EffectResult::kOk;   // 门闭：不处于能力提升状态
     }
-    // PP 消耗倍率槽写 0 → 内核 PP 消耗点（AFTER_ACTION）读到 ≤0 → 不扣 PP。
+    // PP 消耗倍率槽写 0 → 内核 PP 消耗点（ACTION_END）读到 ≤0 → 不扣 PP。
     ctx->ws.skill_pp_cost_multiplier[owner] = 0;
     return EffectResult::kOk;
 }

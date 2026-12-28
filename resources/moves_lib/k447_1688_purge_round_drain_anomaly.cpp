@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K447 · 1688 重盘落地 ——「消除敌我双方能力提升状态和回合类效果，消除任意一项成功
 // 则吸取对手最大体力的1/{0}且{1}%令对手{2}」×5（K444 记档"1688（1477 超集，待重盘）"
 // 转正；场景 test/scenario/scenario_8350_k447_1688.cpp，号段 8350-8359）
@@ -253,7 +254,7 @@ EffectResult effect_1688_purge_round_drain_anomaly(BattleContext* ctx, const Eff
         return EffectResult::kOk;
     }
     // ① 双向四清（消除不掷骰，k414 1195 M8 直系：own/opp × 提升/回合类）。
-    const int cleared_self = g_core->clear_stat_boosts(ctx, owner);
+    const int cleared_self = g_core->clear_stat_boosts_as(ctx, owner, owner);
     const int cleared_opp = g_core->clear_stat_boosts(ctx, opp);
     const BreakResult own_break = g_core->break_round_effects(ctx, owner);
     const BreakResult opp_break = g_core->break_round_effects(ctx, opp);

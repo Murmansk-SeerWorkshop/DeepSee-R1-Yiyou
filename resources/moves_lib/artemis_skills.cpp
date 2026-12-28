@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 阿尔忒弥斯 4745 技能组（2026-09-20）
 //
 // 官方技能全文 = reference/scrape_4399/out/pets_full.jsonl（阿尔忒弥斯节）；模板 = DB effect_info。
@@ -24,6 +25,7 @@
 //   2275/2279 挽风游天歌「流血/未触发必暴/击败狩杀之的时下只被标记」——流血状态族与
 //        "击败后标记下只"需 EVENT_DEATH 归因接线（击杀线已有 find_defeated_foe_slot 可复用）；
 //   1600(已有·流血) / 1747(已有·消回合)。
+#include "foe_bound.h"
 #include "common.h"
 
 namespace {
@@ -80,35 +82,8 @@ EffectResult effect_1279_reverse_then_seal(BattleContext* ctx, const EffectArgs&
     if (g_core->stat_reversal(ctx, owner) != StatReversalResult::REVERSED) {
         return EffectResult::kOk;   // 无下降可反转 → 不封
     }
-    // "使对手下{0}次技能无效"：攻击+属性都封（两次挂载，各按类型响应）。
-    g_core->seal_skill(ctx, owner, target, /*effect_id=*/1279, /*attribute=*/true,
-                       /*attack=*/false, counts, /*duration_rounds=*/0,
-                       /*penetrable=*/false, /*source_slot=*/-1, EffectScope::ON_STAGE,
-                       /*hit_invalid=*/true, /*chance_pct=*/100, /*consumed_when_pierced=*/false);
-    g_core->seal_skill(ctx, owner, target, /*effect_id=*/1279, /*attribute=*/false,
-                       /*attack=*/true, counts, /*duration_rounds=*/0,
-                       /*penetrable=*/false, /*source_slot=*/-1, EffectScope::ON_STAGE,
-                       /*hit_invalid=*/true, /*chance_pct=*/100, /*consumed_when_pierced=*/false);
-    return EffectResult::kOk;
-}
-
-// ── 881 若自身处于能力下降状态则技能先制+3 ──
-// 时点 = MOVE_RIGHT（先手权判定；条件成立才加）。
-EffectResult effect_881_priority_when_dropped(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    const int bonus = args.int_args[2] > 0 ? args.int_args[2] : 3;
-    if (owner < 0 || owner > 1) {
-        return EffectResult::kOk;
-    }
-    for (int stat = 0; stat < BattleContext::kAbilityLevelSlotCount; ++stat) {
-        if (ctx->ability_level(owner, stat) < 0) {
-            ctx->ws.preemptive_level[owner] += bonus;
-            return EffectResult::kOk;
-        }
-    }
+    // 词条433：一次技能无效，不按攻击/属性各发一次。
+    foe_bound::counted(ctx, owner, 1279, SealKind::SEAL_ALL, counts, false);
     return EffectResult::kOk;
 }
 
@@ -195,7 +170,10 @@ EffectResult effect_2273_priority_vs_attack(BattleContext* ctx, const EffectArgs
         == SkillType::Attribute) {
         return EffectResult::kOk;   // 对手选的是属性技能 → 不触发
     }
-    ctx->ws.preemptive_level[owner] += 3;
+    if (ctx->currentState == State::BATTLE_FIRST_MOVE_RIGHT) {
+        ctx->ws.preemptive_level[owner] += 3;
+        return EffectResult::kOk;
+    }
     if (g_core && g_core->apply_anomaly && is_valid_abnormal_status_id(anomaly)
         && roll_skill_percent(*ctx, 2273, 0, owner, target, pct)) {
         g_core->apply_anomaly(ctx, target, anomaly, random_anomaly_duration(), owner);
@@ -417,7 +395,6 @@ EffectResult effect_2277_mark_lowest(BattleContext* ctx, const EffectArgs& args)
     SKILL_EFFECT(2198, effect_2198_shield_sleep);         // 抿叶扬音：任一方有护盾→睡眠
     SKILL_EFFECT(405, effect_405_first_move_fixed);       // 信步嶙峋：先出手额外固伤
     SKILL_EFFECT(721, effect_721_second_move_miss);       // 信步嶙峋：后出手→对手攻击MISS
-    SKILL_EFFECT(881, effect_881_priority_when_dropped);  // 森语百兽谣：自身下降→先制+3
     SKILL_EFFECT(1279, effect_1279_reverse_then_seal);    // 森语百兽谣：反转自身下降→封对手技能
     SKILL_EFFECT(2278, effect_2278_hunt_target_damage);   // 森语百兽谣：狩杀之的增伤联动
     SKILL_EFFECT(2276, effect_2276_mark_highest);         // 神驰天苍：标记克制最高的场下精灵

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J263 · 未受击门比例粉伤族二 —— 2 宏/16 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -11,8 +12,7 @@
 //     （"攻击伤害"字面；粉/真/属性伤不置旗），键 = roundCount*2+side。
 //     watcher 一次武装、全战场长（plugin_storage 守卫防重复注册）。
 //   - 1801 时点 = SKILL_EFFECT：读**上一回合**旗（roundCount-1）；无上一回合（首回合）
-//     不触发。⚠️ 首施放盲区（同 j153 记档）：watcher 自首次施放才武装，施放前发生的
-//     受击不可见——首回合施放天然读不到上一回合，场景避开该面。
+//     不触发。1801 携带时开始按精灵保留最近两轮红伤，1631 仍使用原受击旗。
 //   - 1631 = 持续 {0} 回合的 BATTLE_OLD_ROUND_END_1 tick：每回合末读**当回合**旗；
 //     未受击 → deal_pink_damage(对手, 对手maxHP/{1}, PERCENT_VALUE)。
 //     tick 不读自身当前体力，故"自身体力为0时也可触发"在 tick 仍执行的场合自然满足
@@ -69,6 +69,16 @@ bool took_attack_damage(const BattleContext* ctx, int side, int round) {
     return it != ctx->plugin_storage.end() && any_int_or(it->second) != 0;
 }
 
+// 当前回合若先挨打，仍要能回看前一回合。使用实际承伤宠的两格历史。
+constexpr int kHit1801 = 18010001;
+void arm_1801(BattleContext* ctx, int owner, int, int id) {
+    ctx->event_center_.register_watcher(EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount,
+        0, false, [owner](BattleContext* c, const BattleEvent& ev) {
+            if (ev.target == owner && ev.amount > 0 && ev.damage_kind == int(DamageKind::NORMAL))
+                c->getPet(owner).soulmark_storage[kHit1801 + (c->roundCount & 1)] = c->roundCount;
+        }, WatcherScope::TEAM, 0, id, BattleCallbackCopy::Audited);
+}
+
 // ── 1801 —— 上回合未受攻击伤害 → 附加对手最大体力1/{0} 粉伤 ──
 // int_args = [owner, target, 分母]（args_num=1）。
 EffectResult effect_1801_last_round_untouched_pink(BattleContext* ctx, const EffectArgs& args) {
@@ -81,12 +91,13 @@ EffectResult effect_1801_last_round_untouched_pink(BattleContext* ctx, const Eff
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && target >= 0 && target <= 1 && owner != target,
                      1801, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(denom > 0, 1801, args, "需要 分母 > 0");
-    arm_attack_flag_watcher(ctx, owner);
     const int last_round = ctx->roundCount - 1;
     if (last_round < 0) {
         return EffectResult::kOk;   // 首回合没有"上回合"
     }
-    if (took_attack_damage(ctx, owner, last_round)) {
+    const auto& history = ctx->getPet(owner).soulmark_storage;
+    const auto hit = history.find(kHit1801 + (last_round & 1));
+    if (hit != history.end() && any_int_or(hit->second) == last_round) {
         ctx->plugin_storage[kAudit1801 + owner] = 0;
         return EffectResult::kOk;   // 门：上回合受过攻击伤害
     }
@@ -153,5 +164,6 @@ EffectResult effect_1631_window_untouched_pink(BattleContext* ctx, const EffectA
 
 }  // namespace
 
+CARRY_EFFECT(1801, arm_1801)
 SKILL_EFFECT(1801, effect_1801_last_round_untouched_pink)
 SKILL_EFFECT(1631, effect_1631_window_untouched_pink)

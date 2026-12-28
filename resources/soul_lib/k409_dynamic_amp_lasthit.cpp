@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K409 动态增幅/上回合伤害附加族 —— effect 1398/1006（2 宏 / 4 行，双行档位差，
 // 看板 K409 加时单 2026-11-03，a01-knight13，worktree ../agents/k409；号段 7690-7699。
 // 通道=1398 动态 damage_add_pct（K399 1264 采样账本同构：RS 快照已损百分比→梯度写入）
@@ -47,7 +48,7 @@
 //     → 场景以高伤 atk1200 [348,408] 门外对照替，记档）。多刀回合取末刀（每刀覆写语义，
 //     K406 1463② 同款记档）。
 //   7.【翻倍+瘫痪窗口】「下回合攻击造成的伤害翻倍」= 翻倍戳 until=roundCount+1，RS 消费
-//     ws.damage_add_pct[owner]+=100（+100%=翻倍，K396 模式切换快照+次回合生效）+ 置瘫痪窗
+//     攻击伤害乘 2（K396 模式切换快照+次回合生效）+ 置瘫痪窗
 //     旗；「有50%概率使对手瘫痪」挂在攻击技上=EVENT_SKILL_USED（own+攻击技、miss 也算使用，
 //     K399 1470④「下回合自身攻击 X% 令对手诅咒」直系同窗）逐次掷 apply_anomaly_checked
 //     （Paralysis=0，K396 996 已验 checked 通道）+掷前写审计槽（F9 782，K662 技巧）。
@@ -65,6 +66,7 @@
 // 场景回归：test/scenario/scenario_7690_dynamic_amp_lasthit.cpp（号段 7690-7699）。
 
 #include "common.h"
+#include "../damage_amp.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -277,7 +279,7 @@ EffectResult k409_1006_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
     const int until = read_int(ctx, base + k1006DoubleUntil);
     if (until > 0) {
         if (until == ctx->roundCount) {
-            ctx->ws.damage_add_pct[owner] += 100.0f;   // +100% = 伤害翻倍
+            amp_extra(ctx, owner, 100);   // 伤害翻倍是乘算
             write_int(ctx, base + k1006ParaWin, 1);
         }
         erase_int(ctx, base + k1006DoubleUntil);   // 消费即清（过期同清）

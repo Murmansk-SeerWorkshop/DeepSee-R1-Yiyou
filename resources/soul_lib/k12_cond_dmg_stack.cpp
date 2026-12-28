@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K12 条件增减伤/击杀成长族 —— effect 319/310/762（3 宏 / 5 行）
 //
 // 行清单（tools/soul_effects_dump.py 319 310 762，2026-10-05）：
@@ -29,6 +30,7 @@
 //   J23 36（HIT 门）、K6 k_hit_suppress_cond（SOUL_PROGRAM 声明式节点形态）。
 // 场景回归：test/scenario/scenario_2920_cond_dmg_stack.cpp（号段 2920-2929）。
 
+// 本人每次登场装一次在场管线。开场由登场桶执行，中途由换人入口补执行。
 #include "common.h"
 
 #include <abnormal-system/abnormal-types.h>
@@ -36,20 +38,10 @@
 namespace {
 
 // ── 键段（990168xxx 族后续，grep 全库无撞）───────────────────────────────
-constexpr int kWiredBase    = 990169000;   // +宏*10+owner：管线已接线旗
 constexpr int k319Kills     = 990169100;   // +owner：319 击败计数
 constexpr int k319Counted   = 990169150;   // +opp*8+slot：319 槽级已计旗
 constexpr int k310Streak    = 990169200;   // +owner：310 对手连续先手计数
 constexpr int k319Audit     = 990169300;   // +roundCount：319 本次申报 pct（F9 审计槽）
-
-bool watcher_wired(BattleContext* ctx, int macro, int owner) {
-    const auto key = static_cast<unsigned long long>(kWiredBase + macro * 10 + owner);
-    if (ctx->plugin_storage.count(key)) {
-        return true;
-    }
-    ctx->plugin_storage.emplace(key, 1);
-    return false;
-}
 
 struct HostRow {
     const std::vector<int>* db = nullptr;
@@ -94,9 +86,8 @@ int owner_of(BattleContext* ctx, const EffectArgs& args) {
 
 // ENTER 节点：接线 AMP + REDUCE_PCT 零状态票（双侧，回调实时读击杀计数）。
 EffectResult k12_319_enter(BattleContext* ctx, const EffectArgs& args) {
-    fprintf(stderr, "[DBG319] enter owner=%d\n", ctx ? resolve_owner_from_args(ctx, args) : -1);
     const int owner = owner_of(ctx, args);
-    if (owner < 0 || owner > 1 || watcher_wired(ctx, 319, owner)) {
+    if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
     const HostRow row = host_row(ctx, args, 319);
@@ -104,7 +95,7 @@ EffectResult k12_319_enter(BattleContext* ctx, const EffectArgs& args) {
     const int step = db_at(row, 1, 10);
     {
         const int side = owner;
-        ctx->register_default_damage_effect(
+        ctx->register_damage_effect(
             DamagePhase::AMP, side, DamageEffectCategory::AMP,
             [side, base, step](BattleContext* c, int bucket_owner) {
                 if (bucket_owner != side) {
@@ -116,8 +107,6 @@ EffectResult k12_319_enter(BattleContext* ctx, const EffectArgs& args) {
                 const int kills =
                     it == c->plugin_storage.end() ? 0 : std::any_cast<int>(it->second);
                 const int pct = base + step * kills;
-                fprintf(stderr, "[DBG] amp319 side=%d kills=%d pct=%d rc=%d\n", side, kills,
-                        pct, c->roundCount);
                 if (pct <= 0) {
                     return;
                 }
@@ -127,12 +116,11 @@ EffectResult k12_319_enter(BattleContext* ctx, const EffectArgs& args) {
                 }
                 const unsigned long long wkey =
                     static_cast<unsigned long long>(k319Audit + c->roundCount);
-                fprintf(stderr, "[DBG] amp write key=%llu val=%d\n", wkey, pct);
                 c->plugin_storage[wkey] = pct;
                 d.addPct += pct;
                 d.final = d.final * (100 + pct) / 100;
             });
-        ctx->register_default_damage_effect(
+        ctx->register_damage_effect(
             DamagePhase::REDUCE_PCT, side, DamageEffectCategory::MITIGATE,
             [side, base, step](BattleContext* c, int bucket_owner) {
                 if (bucket_owner != side) {
@@ -151,7 +139,7 @@ EffectResult k12_319_enter(BattleContext* ctx, const EffectArgs& args) {
                 if (d.defenderId != side || !d.isRed || d.final <= 0) {
                     return;
                 }
-                d.final -= d.final * pct / 100;
+                d.reduce_general(pct);
             });
     }
     return EffectResult::kOk;
@@ -162,15 +150,6 @@ EffectResult k12_319_enter(BattleContext* ctx, const EffectArgs& args) {
 // last_damage_actor 归因持有方 → 计数 ++（槽级幂等旗：复活/换入清旗可再计）。
 EffectResult k12_319_after_defeated(BattleContext* ctx, const EffectArgs& args) {
     const int owner = owner_of(ctx, args);
-    const int opp_dbg = 1 - (owner < 0 ? 0 : owner);
-    const int slot_dbg = ctx ? ctx->on_stage[opp_dbg] : -1;
-    fprintf(stderr, "[DBG319] after_def R=%d owner=%d slot=%d hp=%d actor=%d counted=%d\n",
-            ctx ? ctx->roundCount : -1, owner, slot_dbg,
-            ctx ? ctx->seerRobot[opp_dbg].elfPets[slot_dbg].hp : -1,
-            ctx ? (int)ctx->last_damage_actor[opp_dbg][slot_dbg] : -1,
-            ctx ? (int)ctx->plugin_storage.count(
-                      static_cast<unsigned long long>(k319Counted + opp_dbg * 8 + slot_dbg))
-                : -1);
     if (owner < 0 || owner > 1 || !onstage_has_soul_mark(ctx, owner, 319)) {
         return EffectResult::kOk;
     }
@@ -212,7 +191,6 @@ EffectResult k12_310_rc(BattleContext* ctx, const EffectArgs& args) {
     const auto key = static_cast<unsigned long long>(k310Streak + owner);
     const auto it = ctx->plugin_storage.find(key);
     int streak = it == ctx->plugin_storage.end() ? 0 : std::any_cast<int>(it->second);
-    fprintf(stderr, "[DBG310] rc pr=%d owner=%d\n", (int)ctx->preemptive_right, owner);
     const bool opp_first = ctx->preemptive_right == PreemptiveRight::SEER_ROBOT_2
         ? opp == 1
         : opp == 0;
@@ -223,14 +201,12 @@ EffectResult k12_310_rc(BattleContext* ctx, const EffectArgs& args) {
     } else {
         streak = 0;
     }
-    fprintf(stderr, "[DBG310] streak=%d\n", streak);
     ctx->plugin_storage[key] = streak;
     return EffectResult::kOk;
 }
 
 // FMR 节点：streak ≥ 阈值 → 50% 封技（hit_invalid）→ 清零。
 EffectResult k12_310_fmr(BattleContext* ctx, const EffectArgs& args) {
-    fprintf(stderr, "[DBG310] fmr enter\n");
     if (!g_core || !g_core->seal_skill) {
         return EffectResult::kOk;
     }
@@ -245,7 +221,6 @@ EffectResult k12_310_fmr(BattleContext* ctx, const EffectArgs& args) {
     const auto key = static_cast<unsigned long long>(k310Streak + owner);
     const auto it = ctx->plugin_storage.find(key);
     int streak = it == ctx->plugin_storage.end() ? 0 : std::any_cast<int>(it->second);
-    fprintf(stderr, "[DBG310] fmr streak=%d threshold=%d\n", streak, threshold);
     if (streak < threshold || streak <= 0) {
         return EffectResult::kOk;
     }
@@ -266,12 +241,8 @@ EffectResult k12_310_fmr(BattleContext* ctx, const EffectArgs& args) {
 
 // ENTER 节点：接线零状态票（回调实时比对双方 hp——高体 AMP/低体 REDUCE_PCT）。
 EffectResult k12_762_enter(BattleContext* ctx, const EffectArgs& args) {
-    fprintf(stderr, "[DBG762] enter wired=%d\n",
-            (int)ctx->plugin_storage.count(
-                static_cast<unsigned long long>(kWiredBase + 762 * 10 +
-                                                resolve_owner_from_args(ctx, args))));
     const int owner = owner_of(ctx, args);
-    if (owner < 0 || owner > 1 || watcher_wired(ctx, 762, owner)) {
+    if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
     const HostRow row = host_row(ctx, args, 762);
@@ -279,7 +250,7 @@ EffectResult k12_762_enter(BattleContext* ctx, const EffectArgs& args) {
     const int reduce_pct = db_at(row, 1, 49);
     {
         const int side = owner;
-        ctx->register_default_damage_effect(
+        ctx->register_damage_effect(
             DamagePhase::AMP, side, DamageEffectCategory::AMP,
             [side, amp_pct](BattleContext* c, int bucket_owner) {
                 if (bucket_owner != side) {
@@ -295,7 +266,7 @@ EffectResult k12_762_enter(BattleContext* ctx, const EffectArgs& args) {
                 d.addPct += amp_pct;
                 d.final = d.final * (100 + amp_pct) / 100;
             });
-        ctx->register_default_damage_effect(
+        ctx->register_damage_effect(
             DamagePhase::REDUCE_PCT, side, DamageEffectCategory::MITIGATE,
             [side, reduce_pct](BattleContext* c, int bucket_owner) {
                 if (bucket_owner != side) {
@@ -308,7 +279,7 @@ EffectResult k12_762_enter(BattleContext* ctx, const EffectArgs& args) {
                 if (c->getPet(side).hp >= c->getPet(1 - side).hp) {
                     return;   // 低体门：自身体力**低于**对方
                 }
-                d.final -= d.final * reduce_pct / 100;
+                d.reduce_general(reduce_pct);
             });
     }
     return EffectResult::kOk;
@@ -320,9 +291,9 @@ EffectResult k12_762_enter(BattleContext* ctx, const EffectArgs& args) {
 // 319 = ENTER 接线 + AFTER_DEFEATING 计数节点；310 = FMR 节点；762 = ENTER 接线。
 // ⚠️ 2346 皮神同族行仅 boss 有效（PvE 专属）——不立单（工单口径记档）。
 SOUL_PROGRAM(319, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &k12_319_enter,
-                    /*once=*/false, /*early=*/true),
+                    /*once=*/false, /*early=*/false),
                    SoulMarkNodeRef(State::BATTLE_AFTER_DEFEATED, &k12_319_after_defeated)});
 SOUL_PROGRAM(310, {SoulMarkNodeRef(State::BATTLE_ROUND_COMPLETION, &k12_310_rc),
                    SoulMarkNodeRef(State::BATTLE_FIRST_MOVE_RIGHT, &k12_310_fmr)});
 SOUL_PROGRAM(762, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &k12_762_enter,
-                    /*once=*/false, /*early=*/true)});
+                    /*once=*/false, /*early=*/false)});

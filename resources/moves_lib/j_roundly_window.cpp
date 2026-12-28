@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J70 · 每回合窗族 —— 1181×14 / 1766×4（2026-10-03，worktree ../agents/j70）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对）：
@@ -25,6 +26,7 @@
 // 场景回归：test/scenario/scenario_1570_roundly_window.cpp（1570 号段）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -48,13 +50,6 @@ int j70_bucket_acting_side(const BattleContext* ctx) {
     }
 }
 
-// 申报制"落地"三档（j14_landed 同口径）。
-bool j70_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
-
 // ── 窗 tick：自身每回合用技 → {1}%令对手{2}，未触发 → 兜底 ──
 // payload = [owner, opp, rounds, chance, anomaly, fallback, kind, arm_round]
 // （kind 0=全属性降兜底 / 1=PP 减兜底；arm_round=武装回合，防同回合早执行——
@@ -75,14 +70,13 @@ EffectResult j70_window_tick(BattleContext* c, const EffectArgs& a) {
     if (c->roundCount <= a.int_args[7]) {
         return EffectResult::kOk;   // 武装当回合不掷（"每回合"从下回合起）
     }
-    if (j70_bucket_acting_side(c) != self || !used_skill_this_round(c, self)) {
-        return EffectResult::kOk;   // 每回合用技才掷（嗑药/空转不算，J6 口径）
-    }
+    if (!executed_skill_this_round(c, self) || j70_bucket_acting_side(c) != self)
+        return EffectResult::kOk;
     bool landed = false;
     if (chance > 0 && is_valid_abnormal_status_id(anomaly) && g_core->apply_anomaly_checked) {
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             c, opp, anomaly, random_anomaly_duration(), self, chance, ChanceSource::Skill);
-        landed = j70_landed(r);
+        landed = anomaly_triggered(r);
     }
     if (landed) {
         return EffectResult::kOk;

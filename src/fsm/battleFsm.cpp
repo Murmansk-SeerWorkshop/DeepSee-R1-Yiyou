@@ -1,5 +1,10 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+#include <utility>
+#include <effects/add11_anomaly.h>
+#include <effects/add18_round_start.h>
 #include <fsm/battleFsm.h>
 #include <fsm/battleContext.h>
+#include <fsm/switch_rules.h>
 #include <fsm/state_snapshot.h>
 #include <fsm/iControlBlock.h>
 #include <effects/continuousEffect.h>
@@ -7,6 +12,7 @@
 #include <numerical-calculation/calculation.h>
 #include <primitives/battle_primitives.h>
 #include <algorithm>
+#include <limits>
 #include <chrono>
 #include <cstring>
 #include <cstdlib>
@@ -15,6 +21,7 @@
 #include <iostream>
 #include <iterator>
 #include <mutex>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 
@@ -76,6 +83,18 @@ bool field_has_on_stage_death(const BattleContext* ctx) {
 // 终局评估（D4/D5 结束标志位模型）——定义在漏斗下方；漏斗尾部先调用。
 void evaluate_battle_end(BattleContext* ctx);
 
+// 时点一览 §5.1、§5.2、§9：双亡按当前出手方保留 1 点，回合末按先手方。
+// 只管尚未裁决的在场双方，不恢复已判死的宠，也不走治疗。
+void protect_mutual_ko(BattleContext* ctx, int survivor) {
+    const int victim = 1 - survivor;
+    const int a = ctx->on_stage[survivor], b = ctx->on_stage[victim];
+    if (a < 0 || a >= 6 || b < 0 || b >= 6 ||
+        ctx->pet_death_notified[survivor][a] || ctx->pet_death_notified[victim][b] ||
+        ctx->is_vanished(survivor, a) || ctx->is_vanished(victim, b)) return;
+    if (ctx->getPet(survivor).hp <= 0 && ctx->getPet(victim).hp <= 0)
+        ctx->getPet(survivor).hp = 1;
+}
+
 // 死亡漏斗（defeat_pet）的调用点：把"体力已归零的在场精灵"登记为阵亡，
 // 期间逐个询问死亡拦截器（残留体力免死 / 真2命复活），拦下则不死、回合照常继续。
 //
@@ -99,27 +118,11 @@ void funnel_on_stage_deaths(BattleContext* ctx, DefeatCause cause) {
     if (!ctx) {
         return;
     }
-    // ── 同归保护（2026-09-30 死亡模型，用户定稿，内核层）─────────────────────
-    // 进入死亡时点时**双方在场都 ≤0** → 本回合先把对手打到 ≤0 的一方（ws.first_to_exhaust_foe，
-    // 预死亡信号计数）**直写保留 1 点体力**。这是流程保护不是恢复：直写、不走 heal_amount，
-    // 封回血不适用（官方时点表"残留 1 点体力防止对战流程卡死"的通用化）。
-    // ⚠️ 边界：① 无标志（双方都倒在瞬杀/体力修正等非管线通道）不救，维持原判；
-    // ② 任一方已被登记（机盖式拦截器同步子判定的同归，如希拓/机盖）不经此分支——
-    //    那条路由盖亚 path B（解禁重判 + 反同归拉 1）处理；③ 幸存者自身随后照常被
-    //    defeat_pet 问询，hp>0 自然 NOT_DOWN，其拦截器不再被问（无事可拦）。
-    if (cause == DefeatCause::DAMAGE
-        && (ctx->ws.first_to_exhaust_foe == 0 || ctx->ws.first_to_exhaust_foe == 1)) {
-        const int survivor = ctx->ws.first_to_exhaust_foe;
-        const int victim = 1 - survivor;
-        const int s_slot = ctx->on_stage[survivor];
-        const int v_slot = ctx->on_stage[victim];
-        if (s_slot >= 0 && s_slot < 6 && v_slot >= 0 && v_slot < 6
-            && ctx->seerRobot[survivor].elfPets[s_slot].hp <= 0
-            && ctx->seerRobot[victim].elfPets[v_slot].hp <= 0
-            && !ctx->pet_death_notified[survivor][s_slot]
-            && !ctx->pet_death_notified[victim][v_slot]) {
-            ctx->seerRobot[survivor].elfPets[s_slot].hp = 1;
-        }
+    // 沿用原有伤害入口。回合初直接令双方归零、没有出手伤害时，两侧照常补位。
+    // 标记只用于判定有无对手伤害，不能用它判定谁正在出手。
+    if (cause == DefeatCause::DAMAGE && ctx->ws.first_to_exhaust_foe >= 0) {
+        protect_mutual_ko(ctx, ctx->currentState == State::BATTLE_SECOND_MOVER_DEATH
+                                  ? resolve_second_mover_id(ctx) : resolve_first_mover_id(ctx));
     }
     for (int pass = 0; pass < 8; ++pass) {
         bool asked = false;
@@ -191,6 +194,9 @@ bool has_blocking_control_status(const BattleContext* ctx, int robot_id) {
         if (!ctx->has_active_abnormal_status(robot_id, status_id)) {
             continue;
         }
+        // effect_des 12（icon 3）寄生是弱化，不禁止行动。保留 3/4 两个寄生槽的
+        // 既有结算分工，不能把随机附加到的 3 号标记当成控场。
+        if (status_id == static_cast<int>(AbnormalStatusId::ParasitizeOpponent)) continue;
         if (!is_control_abnormal_status(static_cast<AbnormalStatusId>(status_id))) {
             continue;
         }
@@ -258,7 +264,7 @@ void anomaly_on_attack_hit_hook(BattleContext* ctx, int mover) {
 
     // ② 易燃 → 烧伤（条件转化；火系 id = 3，见 elemental-attributes 的 skill_types 映射）
     constexpr int kElementFire = 3;
-    if (!ctx->has_active_abnormal_status(victim,
+    if (!add11::anomaly_effect(ctx, victim,
             static_cast<int>(AbnormalStatusId::Flammable))) {
         return;
     }
@@ -269,9 +275,9 @@ void anomaly_on_attack_hit_hook(BattleContext* ctx, int mover) {
     }
     constexpr int kBurn = static_cast<int>(AbnormalStatusId::Burn);
     constexpr int kFlammable = static_cast<int>(AbnormalStatusId::Flammable);
+    // 烧伤沿用易燃的剩余回合数（seer-fight-lab docs/design/status-catalog.md:57，helper 4002/130）。
+    ctx->set_abnormal_status_end_round(victim, kBurn, ctx->get_abnormal_status_end_round(victim, kFlammable));
     ctx->set_abnormal_status_end_round(victim, kFlammable, 0);       // 源形态消失
-    const int rounds = random_anomaly_duration();
-    ctx->set_abnormal_status_end_round(victim, kBurn, ctx->roundCount + rounds);
     // 与 apply_anomaly 的成功路径同款事件（EVENT_ANOMALY_APPLIED=任意异常落地、
     // EVENT_CONTROLLED=控场类额外发；烧伤是弱化类 → 只发前者）。emit 只入队，
     // FSM 在本 State 桶之后统一 drain。
@@ -317,35 +323,6 @@ void overclock_restore_selected_pp(BattleContext* ctx, int side) {
 }
 
 
-// 能否**主动**切换精灵。
-//
-// 官方 effect_des kind=2：
-//   19 瘫痪「控制类异常状态，**限制类**异常状态，该状态下精灵无法行动、**主动切换**」
-//   32 凝滞「弱化类异常状态，**限制类**异常状态，该状态下精灵**无法切换**，同时免疫受到的控制类异常状态」
-// 魇昧(44)也归限制类，但本轮不实现操作封锁；这里只查询实际锁主动切换的异常。
-//
-// ⚠️ 只拦**主动**切换：死后换宠（必须补位，否则对局卡死）走 `is_forced=true` 绕过。
-// ⚠️ 与 `ElfPet::is_locked` 无关，别混：那个是 pet 级"能否被换**上场**"且引擎从不 set
-//    （语义方向相反）。目前"限制切换"的两个来源：锁切换异常（凝滞 32 / 瘫痪 19）与
-//    **回合类锁切票**（RuleCenter SWITCH_LOCK，「下N回合无法主动切换精灵」族，
-//    2026-09-20 莫塔里安第五技能接入）——两条独立来源，同在下面这个函数里查。
-bool is_active_switch_blocked(const BattleContext* ctx, int robot_id) {
-    if (!ctx || robot_id < 0 || robot_id > 1) {
-        return false;
-    }
-    // ① 实际锁主动切换的异常（凝滞 / 瘫痪）
-    for (int status_id = 0; status_id <= kOfficialAbnormalStatusMaxId; ++status_id) {
-        if (!abnormal_status_blocks_active_switch(static_cast<AbnormalStatusId>(status_id))) {
-            continue;
-        }
-        if (ctx->has_active_abnormal_status(robot_id, status_id)) {
-            return true;
-        }
-    }
-    // ② 回合类锁切票（RuleCenter SWITCH_LOCK：莫塔里安第五技能"下1回合令对手无法主动切换"）
-    return ctx->rule_center_.is_switch_locked(robot_id, ctx->roundCount);
-}
-
 int resolve_selected_skill_index(const BattleContext* ctx, int robot_id) {
     if (!ctx || robot_id < 0 || robot_id > 1) {
         return -1;
@@ -359,16 +336,24 @@ int resolve_selected_skill_index(const BattleContext* ctx, int robot_id) {
 
 // 技能替换的统一解析：kFull（context pending，米修莉式）优先于 kExecOnly（ws 描述符，
 // 艾欧丽娅式）。返回 nullptr = 无替换生效。
-// 两个载体只在"active 与槽位合法性"上判活——有效性检查收口在这一处。
+// 负槽号 -id（-1 仍为无替换）引用栏外的数据库技能，例如入魅。只缓存技能模板，
+// PP 仍从点选的原栏扣除，不给任何精灵新增实际可选槽。
 Skills* resolve_replacement_skill(BattleContext* ctx, int robot_id) {
     const SkillReplaceSource* carriers[2] = {&ctx->pending_skill_replacement[robot_id],
                                              &ctx->ws.skill_effect_source[robot_id]};
     for (const SkillReplaceSource* src : carriers) {
+        if (src->active && src->slot < -1 && src->slot != std::numeric_limits<int>::min()
+            && src->source_owner >= 0 && src->source_owner <= 1) {
+            static thread_local std::map<int, Skills> templates;
+            const int id = -src->slot;
+            return &templates.try_emplace(id, id).first->second;
+        }
         if (src->active && src->slot >= 0 && src->slot < 5 && src->source_owner >= 0
             && src->source_owner <= 1) {
-            // 替换技能取自 source_owner 方**场上**精灵（跨精灵替换：艾欧丽娅=施放方第五技能）
-            ElfPet& source_pet =
-                ctx->seerRobot[src->source_owner].elfPets[ctx->on_stage[src->source_owner]];
+            // 固定来源用于再现已解析技能。旧替换不指定宠位，继续跟随在场者。
+            const int party_slot = src->party_slot < 0 ? ctx->on_stage[src->source_owner] : src->party_slot;
+            if (party_slot >= 6) continue;
+            ElfPet& source_pet = ctx->seerRobot[src->source_owner].elfPets[party_slot];
             return &source_pet.skills[src->slot];
         }
     }
@@ -446,7 +431,12 @@ int consume_selected_skill_pp(BattleContext* ctx, int robot_id) {
         return 0;
     }
 
-    const int skill_index = resolve_selected_skill_index(ctx, robot_id);
+    // 指定本人当前在场槽的转招（骑士决斗）扣实际招式。
+    // 普通执行期替代没有指定 party_slot，复制他人招式也保留点选槽扣费。
+    const auto& source = ctx->ws.skill_effect_source[robot_id];
+    const int skill_index = source.active && source.source_owner == robot_id &&
+        source.party_slot == ctx->on_stage[robot_id] && source.slot >= 0 && source.slot < 5
+        ? source.slot : resolve_selected_skill_index(ctx, robot_id);
     if (skill_index < 0) {
         return 0;
     }
@@ -469,7 +459,8 @@ int consume_selected_skill_pp(BattleContext* ctx, int robot_id) {
         return skill.pp - original;  // 本次"变化量"（日志用）
     }
 
-    const int pp_cost = std::max(0, ctx->ws.skill_pp_cost_multiplier[robot_id]);
+    const int pp_cost = std::max(0, ctx->ws.skill_pp_cost_multiplier[robot_id]) *
+                        ctx->ws.round_pp_multiplier[robot_id];
     if (pp_cost <= 0 || skill.pp <= 0) {
         return 0;
     }
@@ -479,7 +470,7 @@ int consume_selected_skill_pp(BattleContext* ctx, int robot_id) {
     return consumed;
 }
 
-void resolve_skill_execution(BattleContext* ctx, int robot_id, State trigger_state) {
+void resolve_skill_execution(BattleContext* ctx, int robot_id, State trigger_state, bool copied=false) {
     if (!ctx || robot_id < 0 || robot_id > 1) {
         return;
     }
@@ -506,23 +497,24 @@ void resolve_skill_execution(BattleContext* ctx, int robot_id, State trigger_sta
     // 每方技能使用序号：真的执行了一次技能主流程 +1（供"连续使用"类效果判连用，
     // 见 BattleContext::skill_use_seq 注释）。位置在物化之前的效果注册之前都行，
     // 与威力物化同点最直观。
-    ++ctx->skill_use_seq[robot_id];
+    if (!copied) ++ctx->skill_use_seq[robot_id];
     // 烧伤(2)「攻击技能的威力会减少50%」（官方 effect_des 2）——在**引擎打底**这一层施减：
     // ⚠️ 必须走 `materialize()` 而**不是**赋/加（那会置 rewritten → 白送一次"变威力重算"，
     //    连带暴击破防与伤害浮动重掷，见 battleWorkspace.h 的 SkillView 注释）。
-    // ⚠️ 先后：威力物化在 ON_SKILL_HIT，而效果改威力在 SKILL_EFFECT（更晚）→ 烧伤减的是
-    //    **面板值**，效果再在其上 `+delta`（= power/2 + delta）。"先加成再减半"要改到
-    //    SKILL_EFFECT 之后，那会引入 rewritten，不采纳。
+    // 《术语一览·六①》:20–25。烧伤只改初伤。技效重算以面板为底，未触发时仍保留这里的半点。
     {
         int base_power = skill.power;
+        double rest = 0.0;
         if (skill.type != SkillType::Attribute && is_burn_effective(ctx, robot_id)) {
             // 烧伤(2) 与**虚拟烧伤**（上古炎兽 4875「对手免弱视为处于烧伤」）在"威力减半 /
             // 行动开始 1/8 真伤"这两件**伴生效果**上行为一致（语料《机制解析—永烬劫炎·
             // 上古炎兽》：「"视为处于烧伤"的精灵会扣 1/8 真伤和威力减半」）→ 判据统一走
             // burn_perception.h 的 is_burn_effective（真实 ∪ 虚拟，同一异常语义**不双算**）。
+            // 「减少50%」不取整：奇数威力留半点进公式（85→42.5）。
+            rest = base_power % 2 / 2.0;
             base_power = base_power / 2;
         }
-        ctx->ws.skill_power_view[robot_id].materialize(base_power);
+        ctx->ws.skill_power_view[robot_id].materialize(base_power, rest);
     }
     // 连击次数视图层：**每次技能使用掷一次**（"1回合做 x~y 次攻击"的 x~y 是随机区间），
     // 第一次/第二次结算与多段共用同一个 N。无连击模板的技能是 1~1，掷点短路不消耗随机数。
@@ -540,7 +532,14 @@ void resolve_skill_execution(BattleContext* ctx, int robot_id, State trigger_sta
     // 技能类别视图（物理/特殊/属性）：通用特性「精神」特攻增伤、「瞬杀」进攻类门控读它。
     // 与威力/连击/系别视图同点物化（见 battleWorkspace.h skill_type_view 注释）。
     ctx->ws.skill_type_view[robot_id] = static_cast<int>(skill.type);
+    const bool already_replaced = ctx->ws.skill_effect_source[robot_id].active;
     const auto [result, flags] = skill.execute(ctx, robot_id, trigger_state);
+    if (!copied && !already_replaced && ctx->ws.skill_effect_source[robot_id].active) {
+        // 1619：重建复制招的威力、类别、系别与命中判定。只扣一次原槽 PP。
+        ctx->pending_skill_replacement[robot_id] = SkillReplaceSource{};
+        resolve_skill_execution(ctx, robot_id, trigger_state, true);
+        return;
+    }
     write_skill_resolution(ctx, robot_id, result, flags);
     // 变威力标记清零：`execute()` 里的**强制执行置 0**（query_usage ②.0）是引擎行为不是效果改写，
     // 连同上面的物化一起在这里清掉。此后 SKILL_EFFECT / ATTACK_DAMAGE 桶里的任何写入都算
@@ -550,7 +549,16 @@ void resolve_skill_execution(BattleContext* ctx, int robot_id, State trigger_sta
     // 米修莉式转换"用后即耗"：本次技能（无论命中/miss/被盔封）已按替换技能结算完毕，
     // pending 到此消费（"对手**下次**技能转化为摸摸"——下次再触发需要重新施加印记）。
     // 只在"真的结算了一次技能"时消费：被控/切宠跳过主流程不经过这里，转换留给下次。
+    // 保留这次执行的栏外技能至本轮伤害读取结束，防止公式再次取回玩家原招。
+    const auto& pending = ctx->pending_skill_replacement[robot_id];
+    if (pending.active && pending.slot < -1) ctx->ws.skill_effect_source[robot_id] = pending;
     ctx->pending_skill_replacement[robot_id] = SkillReplaceSource{};
+}
+
+// 技能命中：从这里起升降的能力等级不进初始伤害公式（见 battleWorkspace.h 的 hit_levels）。
+void keep_hit_levels(BattleContext* ctx) {
+    std::fill_n(&ctx->ws.hit_levels_after[0][0], 12, std::numeric_limits<int>::min());  // 还没改过
+    ctx->ws.hit_levels_set = true;
 }
 
 void clear_damage_snapshot(DamageSnapshot& snapshot) {
@@ -592,18 +600,23 @@ void sync_workspace_from_on_stage(BattleContext* ctx) {
 // cause = 本次下场的成因（SwitchCause，2026-11-21 驱逐线）：只进 EVENT_ENTER_STAGE 的
 // switch_cause 载荷，离场侧清理（清异常/等级/on_stage_storage/魂印离场钩子）对成因无感——
 // 官方口径"死亡下场、下场时之类的都不受影响"，成因只服务"主动 vs 驱逐"键控面。
-void perform_switch(BattleContext* ctx, int robot_id, int target_slot,
-                    SwitchCause cause = SwitchCause::ACTIVE) {
+bool place_switch(BattleContext* ctx, int robot_id, int target_slot) {
     if (!ctx || robot_id < 0 || robot_id > 1 || target_slot < 0 || target_slot >= 6) {
-        return;
+        return false;
     }
     if (ctx->on_stage[robot_id] == target_slot) {
-        return;  // 切到同一只，无事发生（主动切换在操作选择时点已做完；这里只是 no-op 兜底）
+        return false;  // 切到同一只，无事发生（主动切换在操作选择时点已做完；这里只是 no-op 兜底）
     }
     // 旧宠引用（on_stage 改写后 getPet 就指向新宠了，故先取）
     ElfPet& old_pet = ctx->seerRobot[robot_id].elfPets[ctx->on_stage[robot_id]];
     // ① 清旧宠公共状态：ON_STAGE 效果 + 穿透授予 + 命中失效 + 魂印信号 + 拦截桶
     ctx->invalidate_on_stage_effects(robot_id);
+    // 这里处于换人边界，未在遍历时点桶。先摘掉旧在场节点，再装新宠。
+    // 否则同轮消回合的 refresh_permanent_epoch 会把旧宠的常驻节点一并续回。
+    for (auto* bucket : {&ctx->skills_effects, &ctx->soul_mark_effects,
+                         &ctx->suit_effects, &ctx->passive_effects}) {
+        bucket->cleanup(ctx->roundCount, ctx->round_effect_valid_id);
+    }
     // ①'' 清旧宠身上的消耗全部体力印记（死亡印记下场即解除——赛学必修15口径）：
     //     下场宠是**被标者** → 它身上的印记解除；是**挂印者** → 它挂出去的印记一并
     //     失效（结算节点 ON_STAGE 已随上面 invalidate 的 epoch bump 作废，表条目在此
@@ -634,10 +647,18 @@ void perform_switch(BattleContext* ctx, int robot_id, int target_slot,
     // ③' 新精灵登场：死亡登记复位（这只宠若再次阵亡要能再发一次 EVENT_DEATH。
     //     per-slot 而非 per-side——场下精灵也会死，per-side 一个布尔表达不了）
     ctx->pet_death_notified[robot_id][target_slot] = false;
+    return true;
+}
+
+void enter_switch(BattleContext* ctx, int robot_id, SwitchCause cause) {
+    // §1 出战先于 §2 登场。新在场槽已确定，登场魂免尚未生效。
+    ctx->passive_effects.execute_at(State::OPERATION_ENTER_EXIT_STAGE, robot_id, ctx);
+    const int target_slot = ctx->on_stage[robot_id];
     // ④ 新精灵魂印激活（登场：STAGE 节点注册 + early 信号 + on_enter 钩子）+ 登记更新器
     {
         ElfPet& new_pet = ctx->getPet(robot_id);
-        new_pet.soulMark.activate_soul_mark(ctx, robot_id, /*owner_on_stage=*/true, target_slot);
+        new_pet.soulMark.activate_soul_mark(ctx, robot_id, /*owner_on_stage=*/true, target_slot,
+                                            /*switched_in=*/true);
         new_pet.soulMark.register_updater(ctx, robot_id);
     }
     // ⑤ ws 同步新精灵数值（伤害/先手判定用）
@@ -660,6 +681,11 @@ void perform_switch(BattleContext* ctx, int robot_id, int target_slot,
     // "对方主动切换"，均不 emit。神印/朝曦/2040 窗等"主动"键控 watcher 天然不触发
     // （玄武 2553「双方的主动下场均视为驱逐下场」的压制面即由此成立，零 watcher 改动）。
     // 如未来需要"对方看到我方死亡/驱逐换宠"的事件再补 emit。
+}
+
+void perform_switch(BattleContext* ctx, int robot_id, int target_slot,
+                    SwitchCause cause = SwitchCause::ACTIVE) {
+    if (place_switch(ctx, robot_id, target_slot)) enter_switch(ctx, robot_id, cause);
 }
 
 // op 记录 → 下场成因（收包转化后 roundChoice[side][0]==EXPEL 即驱逐档，否则主动档）。
@@ -785,37 +811,65 @@ void stage_simple_attack_damage(BattleContext* ctx, int attacker_id) {
     snapshot.defenderId = defender_id;
     // base 为原始伤害；减伤不再在此同步结算，改由 DamagePipeline 的 REDUCE 阶段施加
     // （install_default_damage_reduction 注册，可被 damage_suppress_mask 抑制）。
-    // 最优系别视图（圣莫 K7）：armed 时在 {对手在场系别, 对方上只在场系别} 候选中
-    // 取克制最优者，经 ws.restraint_view 覆盖槽喂给伤害公式；算完还原（多段逐段重算）。
-    bool optimal_armed = false;
+    // 最优系别（effect_des 489）：在指定系别及其子系别里，攻击方取克制最高的，受击方取最低的；
+    // 双方都有时按当前系别算。指定范围：攻击方看对手在场和上只在场精灵，受击方只看自己。
+    // 经 ws.restraint_view 覆盖槽喂给伤害公式，算完还原（多段逐段重算）。
     const double saved_restraint_view = ctx->ws.restraint_view[attacker_id];
-    if (ctx->ws.optimal_elem_rounds[attacker_id] > 0
-        && ctx->ws.restraint_view[attacker_id] < 0.0
-        && ctx->prev_on_stage_slot[1 - attacker_id] >= 0) {
-        const int defender = 1 - attacker_id;
+    const bool attack_optimal = ctx->ws.optimal_elem_rounds[attacker_id] > 0;
+    const bool defend_optimal = ctx->ws.optimal_elem_rounds[defender_id] > 1;
+    const bool optimal_armed = saved_restraint_view < 0.0 && attack_optimal != defend_optimal;
+    if (optimal_armed) {
         const auto& elem_view = ctx->ws.skill_element_view[attacker_id];
-        const double cur = Calculation::calculateRestraintMultiples(
-            elem_view, ctx->ws.view_elementalAttributes[defender]);
-        const int prev_pair[2] = {ctx->prev_on_stage_elem[defender][0],
-                                  ctx->prev_on_stage_elem[defender][1]};
-        const double prev = Calculation::calculateRestraintMultiples(elem_view, prev_pair);
-        ctx->ws.restraint_view[attacker_id] = cur > prev ? cur : prev;
-        optimal_armed = true;
+        double best = Calculation::calculateRestraintMultiples(
+            elem_view, ctx->ws.view_elementalAttributes[defender_id]);
+        const auto consider = [&](int first, int second) {
+            const int pair[2] = {first, second};
+            if (first == 0 && second == 0) return;
+            const double x = Calculation::calculateRestraintMultiples(elem_view, pair);
+            best = attack_optimal ? std::max(best, x) : std::min(best, x);
+        };
+        const auto consider_split = [&](int first, int second) {
+            consider(first, second);
+            for (int id : {first, second}) {
+                consider(id, 0);
+                const auto parts = ElementalAttributes::componentsOf(id);
+                consider(parts.first, 0);
+                consider(parts.second, 0);
+            }
+        };
+        const auto& now = ctx->ws.view_elementalAttributes[defender_id];
+        consider_split(now[0], now[1]);
+        if (attack_optimal && ctx->prev_on_stage_slot[defender_id] >= 0) {
+            consider_split(ctx->prev_on_stage_elem[defender_id][0], ctx->prev_on_stage_elem[defender_id][1]);
+        }
+        ctx->ws.restraint_view[attacker_id] = best;
+    }
+    // 初伤用命中那一刻的能力等级；变威力重算（第二次进来）用当时的等级。
+    int levels_now[2][6];
+    std::copy_n(&ctx->ws.view_levels[0][0], 12, &levels_now[0][0]);
+    if (std::exchange(ctx->ws.hit_levels_set, false)) {
+        for (int side = 0; side < 2; ++side) {
+            for (int i = 0; i < 6; ++i) {
+                int& level = ctx->ws.view_levels[side][i];
+                if (level == ctx->ws.hit_levels_after[side][i]) level = ctx->ws.hit_levels[side][i];
+            }
+        }
     }
     auto rolls = Calculation::calculateDamage(attacker_id, ctx->ws, skill, [ctx] {
         return ctx->sample_red_damage_variance();
     });
+    std::copy_n(&levels_now[0][0], 12, &ctx->ws.view_levels[0][0]);
     if (optimal_armed) {
         ctx->ws.restraint_view[attacker_id] = saved_restraint_view;
     }
     // 次数型攻击增伤（attack_boost_grants，"下N次攻击伤害提升X%"）：累加该攻击方所有 active 增伤 %。
-    // 成功后由 consume_attack_boost_grants_after_attack 消费（见 skills.cpp），此处只累加不扣次数。
+    // 只累加，变威力重算也纳入相同增伤；整个攻击结束再扣次数。
     {
         int boost_sum = 0;
         ab_audit(ctx, 2, attacker_id, ctx->attack_boost_grants[attacker_id].size(),
                  ctx->attack_boost_grants[attacker_id].data());
         for (const auto& g : ctx->attack_boost_grants[attacker_id]) {
-            boost_sum += g.pct;
+            if (g.stage == BattleContext::BoostStage::Formula) boost_sum += g.pct;
         }
         if (boost_sum > 0) {
             scale_red_damage(rolls, 100LL + boost_sum, 100, boost_sum);
@@ -844,6 +898,8 @@ void stage_simple_attack_damage(BattleContext* ctx, int attacker_id) {
         const int crit_resist = crit_resist_pierced
             ? ctx->ws.base_resist_pct[defender_id][0]
             : ctx->ws.eff_crit_resist_pct[defender_id];
+        if (crit_resist > 0 && ctx->event_center_.has_watchers(EventType::EVENT_RESISTANCE_TRIGGERED))
+            ctx->event_center_.emit({EventType::EVENT_RESISTANCE_TRIGGERED,attacker_id,defender_id,crit_resist});
         scale_red_damage(rolls, 100 - crit_resist, 100);              // 乘整段
         snapshot.isCrit = true;
     }
@@ -981,13 +1037,39 @@ bool variable_power_rewritten_by_effect(const BattleContext* ctx, int attacker_i
         || ctx->ws.combo_view[attacker_id].rewritten;
 }
 
+// 烧伤在命中时已物化，稍后可能被技能解除。以当时的值识别减半，
+// 不在这里重查异常，也不把强制执行时引擎置零的威力恢复成面板。
+bool restore_panel_power(BattleContext* ctx, int actor) {
+    auto& power = ctx->ws.skill_power_view[actor];
+    if (power.rewritten || power.value < 0) return false;
+    const Skills* skill = resolve_executing_skill(ctx, actor);
+    if (!skill || skill->power <= 0 || (power.value + power.fraction) * 2 != skill->power)
+        return false;
+    power.materialize(skill->power);
+    return true;
+}
+
+// 条件变威力用面板参与加算、乘算。若没有效果实际写入，初伤仍按烧伤结算。
+void run_power_effects(BattleContext* ctx, int actor, State state) {
+    auto& power = ctx->ws.skill_power_view[actor];
+    const auto initial = power;
+    const bool restored = restore_panel_power(ctx, actor);
+    ctx->execute_registered_actions(actor, state);
+    if (restored && !power.rewritten) power = initial;
+}
+
 void apply_variable_power_recalc(BattleContext* ctx, int attacker_id) {
     if (!variable_power_requested(ctx, attacker_id)) {
         return;
     }
+    // 《术语一览·六②》 新连击即使只改段数也要重算。旧连击 31、612 属于乘算增伤。
+    if (!ctx->ws.skill_power_view[attacker_id].rewritten) {
+        const Skills* skill = resolve_executing_skill(ctx, attacker_id);
+        if (skill && std::none_of(skill->rawEffectRecords.begin(), skill->rawEffectRecords.end(),
+            [](const auto& r) { return r.effect_id == 31 || r.effect_id == 612; }))
+            restore_panel_power(ctx, attacker_id);
+    }
     stage_simple_attack_damage(ctx, attacker_id);   // 第二次：以当前状态重算，覆盖第一次
-    ctx->ws.skill_power_view[attacker_id].consume();
-    ctx->ws.combo_view[attacker_id].consume();
 }
 
 void apply_resolved_damage(BattleContext* ctx) {
@@ -1016,7 +1098,7 @@ void apply_resolved_damage(BattleContext* ctx) {
     // 统一走伤害原语：护盾吸收 + EVENT_TAKE_DAMAGE（护盾被击破发 EVENT_SHIELD_BROKEN）
     const DamageKind kind = damage.isTrueDamage ? DamageKind::TRUE_DMG
                          : (damage.isFixed ? DamageKind::FIXED : DamageKind::NORMAL);
-    deal_damage(ctx, damage.defenderId, damage.final, kind, damage.attackerId);
+    land_resolved_attack(ctx, damage.defenderId, damage.final, kind, damage.attackerId);
 
     // ★ 本回合被攻击实扣累计（K443 查询面，全引擎唯一写入点——见 battleWorkspace.h
     //   `round_taken_attack_damage` 头注）：实扣 = 净掉血（护盾吸收不计、钳 0 后），
@@ -1059,23 +1141,22 @@ void apply_resolved_damage(BattleContext* ctx) {
 // 两条出口共用（正常出口 / 技能无效出口），区别只在之前有没有跑 ATTACK_DAMAGE 时点桶。
 void finish_attack_damage(BattleContext* ctx, int attacker_id) {
     apply_variable_power_recalc(ctx, attacker_id);
-    // 「攻击技能无法造成伤害」票（effect 1090 族，2026-09-21 口径）：在伤害管线**之前**
-    // 强制归零——护盾/护罩不消耗（它们还没介入）、裸伤台账记 0（雷解这类"造成伤害后"
-    // 族不触发）。命中效果失效那半边走 ③层（resolve_skill_execution 里物化
-    // ws.hit_invalid_detected + kFullNull：force 标记外的效果不执行——无相谛的强制
-    // 断回合正是靠"force 效果照常执行"先拆掉缔笙的光环，变威力重结算才打得动）。
-    // ⚠️ 与下方 ③层 kFullNull 的"管线后归零"是两回事：那条是防御方按次挂的命中失效
-    //    （护盾照常消耗）；本条是持续票，官方口径连护盾都不碰。
-    if (ctx->rule_center_.is_attack_nullified(attacker_id, ctx->roundCount)) {
-        ctx->resolvedDamage.final = 0;
-    }
+    // 术语二「封攻击」：减伤前判定必须看原伤害，锁伤后、规范挡伤前再归零。
     // ★ 裸伤台账（**唯一写入点**，见 battleWorkspace.h 的三值说明）：必须在变威力重算
     // 之后（重算会重跑公式并覆盖第一次结果）、管线之前（管线会逐阶段改写 final）。
     // 消费方：effect 422「附加所造成伤害值{0}%的固定伤害」族——实测口径是"挡伤/锁伤
     // 改变不了它"，所以这里取的是公式值而非管线后的值。
     ctx->ws.raw_attack_damage[attacker_id] = ctx->resolvedDamage.final;
     // 伤害修正管线：按 DamagePhase 顺序执行双方伤害效果，读写 resolvedDamage
-    ctx->damage_pipeline_.run(ctx, attacker_id, 1 - attacker_id);
+    // 保底只抬"攻击技能"的伤害；属性技能本身没有攻击伤害，不能被抬起来（effect_des 292、304）。
+    const bool attribute_skill =
+        ctx->ws.skill_type_view[attacker_id] == static_cast<int>(SkillType::Attribute);
+    ctx->damage_pipeline_.run(ctx, attacker_id, 1 - attacker_id,
+                              attribute_skill ? ~DamagePipeline::phase_bit(DamagePhase::FLOOR)
+                                              : DamagePipeline::kAllPhases);
+    // 单属性特性需要区分本次是否重算；管线用完标记再消费。
+    ctx->ws.skill_power_view[attacker_id].consume();
+    ctx->ws.combo_view[attacker_id].consume();
     // 白板（③层 kFullNull）：命中效果失效且伤害归 0（保留伤害 kEffectsOnly 不动）
     if (ctx->ws.hit_invalid_zero_damage[attacker_id]) {
         ctx->resolvedDamage.final = 0;
@@ -1102,7 +1183,7 @@ void finish_attack_damage(BattleContext* ctx, int attacker_id) {
     // ⚠️ 附的是**真伤** → 不吃护盾/护罩/抗性，也**不被臣服拦**（臣服只拦红伤/粉伤，
     //    官方与用户 2026-09-18 口径：真伤拦不住）——`deal_damage(TRUE)` 天然如此。
     // ⚠️ 末尾再判一次归零后的存活：防御方已被打死者不再补一段（避免多出一条归因）。
-    if (ctx->has_active_abnormal_status(
+    if (add11::anomaly_effect(ctx,
             attacker_id, static_cast<int>(AbnormalStatusId::ThunderRelease))) {
         const int dealt = ctx->ws.raw_attack_damage[attacker_id];
         const int victim = 1 - attacker_id;
@@ -1177,6 +1258,9 @@ void run_invalid_skill_damage_hooks(BattleContext* ctx, int attacker_id) {
     if (!ctx || ctx->invalid_skill_damage_hooks.empty()) {
         return;
     }
+    if (ctx->ws.skill_type_view[attacker_id] == static_cast<int>(SkillType::Attribute)) {
+        return;   // 这些钩子只为攻击技能补结算；属性技能置了保底旗会漏到下一次攻击
+    }
     if (variable_power_rewritten_by_effect(ctx, attacker_id)) {
         return;   // 变威力路径已接管（run_attack_damage_from_invalid_skill 已结算过）
                   // （R8：守卫与上面同源窄化——静态连击基数不再"接管"，钩子照常被询问）
@@ -1205,7 +1289,7 @@ int resolve_pet_max_hp(const ElfPet& pet) {
 //
 // 官方 effect_des kind=2 逐条给出时点与档位，语料 idx=472 归纳为三档：
 //   TruePercent 真实百分比（中毒/烧伤/冻伤/寄生）—— 1/8 最大体力、**真实伤害**；
-//   Fixed       固定档（流血 80 / 混乱 50×5%）；
+//   固定点数真伤（流血 80 / 混乱 50×5%）；
 //   Percent     百分比档（沉默/烈焰诅咒/束缚）—— 不在本档（分别在回合扣减点/结束时，见
 //               tick_abnormal_statuses）。
 // 旧实现的问题：每条各 `max(1, max_hp/8)` 求和、填进一个 DamageSnapshot、**裸 `pet.hp -=`**，
@@ -1233,7 +1317,7 @@ void stage_action_start_abnormal_damage(BattleContext* ctx, int robot_id) {
 
     int count = 0;
     for (int status_id = 0; status_id <= kOfficialAbnormalStatusMaxId; ++status_id) {
-        if (!ctx->has_active_abnormal_status(robot_id, status_id)) {
+        if (!add11::anomaly_effect(ctx, robot_id, status_id)) {
             continue;
         }
         const auto status = static_cast<AbnormalStatusId>(status_id);
@@ -1263,7 +1347,7 @@ void stage_action_start_abnormal_damage(BattleContext* ctx, int robot_id) {
     // 与真实烧伤同样扣 1/8 最大体力的**真实伤害** → 复用烧伤档位（id=Burn，settle 期按
     // TruePercent 走 deal_damage(TRUE)）。⚠️ **真实烧伤在时不追加**——同一异常语义不双算
     // （is_burn_effective 是 OR，具体落脚在这里的互斥）。
-    if (count < 8 && !ctx->has_active_abnormal_status(robot_id, static_cast<int>(AbnormalStatusId::Burn))
+    if (count < 8 && !add11::anomaly_effect(ctx, robot_id, static_cast<int>(AbnormalStatusId::Burn))
         && has_virtual_burn(ctx, robot_id)) {
         ctx->ws.action_start_abnormal_damage_ids[robot_id][count] =
             static_cast<int>(AbnormalStatusId::Burn);
@@ -1468,6 +1552,7 @@ bool BattleFsm::runInternal(BattleContext* battleContext) {
     auto it = stateHandlerMap.find(battleContext->currentState);
     if (it != stateHandlerMap.end()) {
         const State before_state = battleContext->currentState;
+        const int previous[2] = {battleContext->on_stage[0], battleContext->on_stage[1]};
         trace_fsm(battleContext, "before");
         HandlerType handler = it->second;
         (this->*handler)(battleContext);
@@ -1479,6 +1564,31 @@ bool BattleFsm::runInternal(BattleContext* battleContext) {
         // 事件投递点：State 桶执行完后、推进下一个 State 前统一 drain。
         // 原语成功路径末尾只 emit 入队，由这里投递给 watcher。
         battleContext->event_center_.drain(battleContext, battleContext->roundCount);
+        // 主动换下、驱逐和死亡补位均清旧宠盾罩。先让 2543 等登场监听转交余盾，
+        // 再清旧槽；这不是击破，且不能清掉 2213、芳馨之祝刚交给接替者的盾。
+        for (int s : {0, 1}) {
+            if (previous[s] < 0 || previous[s] >= 6 || previous[s] == battleContext->on_stage[s]) continue;
+            auto& old = battleContext->seerRobot[s].elfPets[previous[s]];
+            old.shield_bank_.clear();
+            old.hood_bank_.clear();
+        }
+        // 补位者会被登场事件击倒（如 2481），死亡事件也能使等待方复活。
+        // 两个入口都等事件结算完再发补位提示，不能把已经全灭的一方交还给玩家。
+        if ((before_state == State::BATTLE_AFTER_DEFEATED || before_state == State::CHOOSE_AFTER_DEATH)
+            && battleContext->is_empty && !battleContext->finish_flag) {
+            for (int pass = 0; pass < 8 && field_has_on_stage_death(battleContext); ++pass) {
+                funnel_on_stage_deaths(battleContext, DefeatCause::EFFECT);
+                if (battleContext->event_center_.quiescent()) break;
+                battleContext->event_center_.drain(battleContext, battleContext->roundCount);
+                if (battleContext->finish_flag) break;
+            }
+            if (!battleContext->finish_flag && field_has_on_stage_death(battleContext)) {
+                battleContext->currentState = State::CHOOSE_AFTER_DEATH;
+                const bool dead0 = battleContext->getPet(0).hp <= 0;
+                const bool dead1 = battleContext->getPet(1).hp <= 0;
+                if (dead0 != dead1) battleContext->set_current_player(dead0 ? 0 : 1);
+            }
+        }
         // 效果参数解包错误检查点（2026-09-28）：时点跳转处把登记的错误写报告；
         // fail_fast（场景 harness 开）时对局在此终止——解包失效=假绿，宁可真红。
         if (battleContext->effect_arg_faulted) {
@@ -1672,6 +1782,10 @@ void BattleFsm::General_Handler(BattleContext* battleContext, int robotId) {
 }
 
 void BattleFsm::handle_GameStart(BattleContext* battleContext) {
+    // 实测结束原因为 9。进入第 50 回合前判存活数。
+    // 仅转换竞技旧配置，保留无限对局、非竞技和自定回合数。
+    if (battleContext->is_pvp_battle && battleContext->max_rounds == 50)
+        battleContext->max_rounds = 49;
     log("Game Start.");
     battleContext->execute_registered_actions(-1, State::GAME_START);
     battleContext->generateState();
@@ -1934,19 +2048,6 @@ void BattleFsm::handle_OperationEnterStage(BattleContext* battleContext) {
 }
 
 void BattleFsm::handle_BattleRoundStart(BattleContext* battleContext) {
-    // ★ D3 回合上限内建（2026-10-01 终局改造）：进入新回合先查上限（0 = 无限）。
-    //   位置在 workspace 重置/时点桶之前——终局回合不执行任何回合效果。
-    //   回合计数语义：round N 的 ROUND_START 时 roundCount == N-1（advanceRound 在
-    //   ROUND_COMPLETION）→ 本判据在第 max_rounds+1 回合入口触发，恰好打满 N 回合。
-    if (battleContext->max_rounds > 0
-        && battleContext->roundCount >= battleContext->max_rounds) {
-        if (phase_logging_enabled()) {
-            log("Battle round cap reached (round " + std::to_string(battleContext->roundCount + 1)
-                + " > max_rounds " + std::to_string(battleContext->max_rounds) + ") → finish.");
-        }
-        battleContext->finish_battle();
-        return;
-    }
     log("Battle round start.");
     int preserved_round_choice[2][2];
     std::memcpy(preserved_round_choice, battleContext->roundChoice, sizeof(preserved_round_choice));
@@ -1979,10 +2080,13 @@ void BattleFsm::handle_BattleRoundStart(BattleContext* battleContext) {
     //   "回合开始时魂印断回合 vs 回合开始时魂印免断续上"的房主先手交互
     //   （语料《机制解析—免断》：魔灵王式每回合开始续 1 回合免断，房主侧枫眠式
     //   断回合先结算就能断掉它——角色位决定胜负，与操作速度无关）。
-    battleContext->execute_registered_actions(battleContext->host_side,
-                                              State::BATTLE_ROUND_START);
-    battleContext->execute_registered_actions(battleContext->challenger_side(),
-                                              State::BATTLE_ROUND_START);
+    // 只有显式提升了共享时点先制的一方可以抢先，同级仍由房主先结算。
+    const int host = battleContext->host_side;
+    const int other = battleContext->challenger_side();
+    const int first = round_start_order::priority(*battleContext, other)
+                    > round_start_order::priority(*battleContext, host) ? other : host;
+    battleContext->execute_registered_actions(first, State::BATTLE_ROUND_START);
+    battleContext->execute_registered_actions(1-first, State::BATTLE_ROUND_START);
     battleContext->generateState();
 }
 
@@ -1990,7 +2094,7 @@ void BattleFsm::handle_BattleFirstMoveRight(BattleContext* battleContext) {
     log("Battle: Determine First Move Right.");
     auto &pr = battleContext->preemptive_right;
     pr = PreemptiveRight::NONE;
-    memset(battleContext->ws.preemptive_level, 0, sizeof(battleContext->ws.preemptive_level));
+    // 本轮工作区已在回合开始前清零。保留回合开始获得的先制（乔列尼德等）。
     memset(battleContext->ws.guaranteed_first, 0, sizeof(battleContext->ws.guaranteed_first));
     battleContext->execute_registered_actions(0, State::BATTLE_FIRST_MOVE_RIGHT);
     battleContext->execute_registered_actions(1, State::BATTLE_FIRST_MOVE_RIGHT);
@@ -2007,7 +2111,7 @@ void BattleFsm::handle_BattleFirstMoveRight(BattleContext* battleContext) {
     // ⚠️ 必先（`guaranteed_first`）**不动**：官方"必先"比"先制"更强，是独立比较项（见下面几行）。
     //    若实测要求束缚也废必先，改的是必先比较那一行，不是这里。
     for (int side = 0; side < 2; ++side) {
-        if (battleContext->has_active_abnormal_status(
+        if (add11::anomaly_effect(battleContext,
                 side, static_cast<int>(AbnormalStatusId::Bind))) {
             battleContext->ws.preemptive_level[side] = 0;
         }
@@ -2016,10 +2120,20 @@ void BattleFsm::handle_BattleFirstMoveRight(BattleContext* battleContext) {
         if (battleContext->ws.priority_nullified[side]) {
             battleContext->ws.preemptive_level[side] = 0;
         }
-        if (battleContext->has_active_abnormal_status(
+        if (add11::anomaly_effect(battleContext,
                 side, static_cast<int>(AbnormalStatusId::Overclock))) {
             battleContext->ws.preemptive_level[side] += 1;
         }
+    }
+    // §4 先制仍可供其他效果读取。放弃出手绕过必先、先制和速度比较；
+    // 被控的合法选招仍参加比较。双方都放弃时挑战方持权。
+    const bool cast0 = is_skill_action(battleContext, 0);
+    const bool cast1 = is_skill_action(battleContext, 1);
+    if (!cast0 || !cast1) {
+        const int first = cast0 ? 0 : cast1 ? 1 : battleContext->challenger_side();
+        pr = first == 0 ? PreemptiveRight::SEER_ROBOT_1 : PreemptiveRight::SEER_ROBOT_2;
+        battleContext->generateState();
+        return;
     }
     // 回合类效果的先手权已经被写入ws.preemptive_level供后续使用，这里先判断是否有效果直接决定先手权
     if (pr != PreemptiveRight::NONE) {
@@ -2027,31 +2141,7 @@ void BattleFsm::handle_BattleFirstMoveRight(BattleContext* battleContext) {
         battleContext->generateState();
         return;
     }
-    if (battleContext->roundChoice[0][0] == battleContext->roundChoice[1][0] && battleContext->roundChoice[0][0] == static_cast<int>(ActionType::USE_MEDICINE)) {
-        const ChanceOption seats[] = {{1, 1}, {0, 1}};
-        const int first = battleContext->choose_legacy_slot(seats,
-            engine_chance(EngineChanceRule::MedicineTie, 0, -1, -1), ChanceSingleton::ConsumeDraw);
-        pr = first == 0 ? PreemptiveRight::SEER_ROBOT_1 : PreemptiveRight::SEER_ROBOT_2;
-        log(pr == PreemptiveRight::SEER_ROBOT_1 ? "Use medicine tie-break: player0 wins."
-                                               : "Use medicine tie-break: player1 wins.");
-        battleContext->generateState();
-        return;
-    }
-
-    if (battleContext->roundChoice[0][0] == static_cast<int>(ActionType::USE_MEDICINE)) {
-        battleContext->preemptive_right = PreemptiveRight::SEER_ROBOT_2;
-        log("Preemptive right determined by use medicine: player0 used medicine, player1 wins.");
-        battleContext->generateState();
-        return;
-    }
-    if (battleContext->roundChoice[1][0] == static_cast<int>(ActionType::USE_MEDICINE)) {
-        battleContext->preemptive_right = PreemptiveRight::SEER_ROBOT_1;
-        log("Preemptive right determined by use medicine: player1 used medicine, player0 wins.");
-        battleContext->generateState();
-        return;
-    }
-    // 必先等级比较（优先于先制/速度）：仅一方有必先 → 它有；双方都有 → 比等级；
-    // 相等/都无 → 落回先制比较。必先由回合效果在 FIRST_MOVE_RIGHT 时点置位（可被断回合移除）。
+    // 同级必先由被挑战方取得先手权，不再比较先制和速度。
     const int kGf0 = battleContext->ws.guaranteed_first[0];
     const int kGf1 = battleContext->ws.guaranteed_first[1];
     if (kGf0 > 0 || kGf1 > 0) {
@@ -2061,8 +2151,10 @@ void BattleFsm::handle_BattleFirstMoveRight(BattleContext* battleContext) {
         } else if (kGf0 < kGf1) {
             pr = PreemptiveRight::SEER_ROBOT_2;
             log("Preemptive right determined by guaranteed-first tier: player1 wins.");
+        } else {
+            pr = battleContext->host_side == 0 ? PreemptiveRight::SEER_ROBOT_1
+                                               : PreemptiveRight::SEER_ROBOT_2;
         }
-        // 双方同等级必先 → 落回先制比较
     }
     if (pr == PreemptiveRight::NONE) {
     // 都使用了技能，比较先制等级
@@ -2077,10 +2169,23 @@ void BattleFsm::handle_BattleFirstMoveRight(BattleContext* battleContext) {
         // 先制等级相同，比较速度。
         // 套装线（2026-09-19 晨曦之星 447）："当回合忽略对手10点速度"——有效速度
         // = 面板速度 − ws.speed_ignore_points[side]（被对手忽略的点数，ROUND_START 写入）。
-        const int spd0 = battleContext->ws.getTempAbilityValue(0, NumericalPropertyIndex::SPEED)
-                         - battleContext->ws.speed_ignore_points[0];
-        const int spd1 = battleContext->ws.getTempAbilityValue(1, NumericalPropertyIndex::SPEED)
-                         - battleContext->ws.speed_ignore_points[1];
+        // 1767 只影响当前比较。不能改写实际速度等级，也不提前翻转其余攻防。
+        const auto speed = [&](int side) {
+            auto& ws = battleContext->ws;
+            const int foe = 1 - side;
+            const auto& skills = battleContext->getPet(foe).skills;
+            const int slot = battleContext->roundChoice[foe][1];
+            auto& level = ws.view_levels[side][static_cast<int>(NumericalPropertyIndex::SPEED)];
+            const bool invert = level > 0 && slot >= 0 && slot < int(skills.size()) &&
+                std::any_of(skills[slot].rawEffectRecords.begin(), skills[slot].rawEffectRecords.end(),
+                            [](const auto& rec) { return rec.effect_id == 1767; });
+            if (invert) level = -level;
+            const int value = ws.getTempAbilityValue(side, NumericalPropertyIndex::SPEED);
+            if (invert) level = -level;
+            return value - ws.speed_ignore_points[side];
+        };
+        const int spd0 = speed(0);
+        const int spd1 = speed(1);
         if (spd0 > spd1) {
             pr = PreemptiveRight::SEER_ROBOT_1;
             log("Preemptive right determined by speed: player0 wins.");
@@ -2108,9 +2213,14 @@ void BattleFsm::handle_BattleFirstActionStart(BattleContext* battleContext) {
     log("Battle: First Action Start.");
     const int first_mover_id = resolve_first_mover_id(battleContext);
     overclock_restore_selected_pp(battleContext, first_mover_id);   // 超频(35)：行动开始时回满所选技能 PP
-    stage_action_start_abnormal_damage(battleContext, first_mover_id);
+    // 官方词条 1/2/3/4/10/12：携带者在对手行动开始时扣血。
     battleContext->execute_registered_actions(first_mover_id, State::BATTLE_FIRST_ACTION_START);
-    settle_staged_action_start_abnormal_damage(battleContext, first_mover_id);
+    stage_action_start_abnormal_damage(battleContext, 1 - first_mover_id);
+    settle_staged_action_start_abnormal_damage(battleContext, 1 - first_mover_id);
+    if (field_has_on_stage_death(battleContext)) {
+        battleContext->currentState = State::BATTLE_FIRST_MOVER_DEATH;
+        return;
+    }
     if (should_skip_action_flow(battleContext, first_mover_id)) {
         // 跳过主流程的原因：选了 CHOOSE_PET/USE_MEDICINE（操作结果在 OPERATION_CHOOSE_SKILL_MEDICAMENT
         // 收到时已同步完成——CHOOSE_PET 的 perform_switch + EVENT_SWAP emit；USE_MEDICINE 的
@@ -2157,8 +2267,9 @@ void BattleFsm::handle_BattleFirstOnSkillHit(BattleContext* battleContext) {
     log("Battle: First On Skill Hit.");
     const int first_mover_id = resolve_first_mover_id(battleContext);
     resolve_skill_execution(battleContext, first_mover_id, State::BATTLE_FIRST_ON_SKILL_HIT);
+    keep_hit_levels(battleContext);
     if (battleContext->ws.skill_exec_result[first_mover_id] != SkillExecResult::SKILL_INVALID) {
-        battleContext->execute_registered_actions(first_mover_id, State::BATTLE_FIRST_ON_SKILL_HIT);
+        run_power_effects(battleContext, first_mover_id, State::BATTLE_FIRST_ON_SKILL_HIT);
         // 接触毒特性（主动毒+被动毒）：命中时、技能效果结算之前掷点施加（必修6）。
         trait_contact_poison_hook(battleContext, first_mover_id);
         // 被动属性降低特性（反抗/反驳/忽略/草率/慌张）：受**特殊攻击**命中时令对方降 1 级。
@@ -2172,7 +2283,7 @@ void BattleFsm::handle_BattleFirstSkillEffect(BattleContext* battleContext) {
     log("Battle: First Skill Effect.");
     const int first_mover_id = resolve_first_mover_id(battleContext);
     if (battleContext->ws.skill_resolution_flags[first_mover_id].registerSkillEffects) {
-        battleContext->execute_registered_actions(first_mover_id, State::BATTLE_FIRST_SKILL_EFFECT);
+        run_power_effects(battleContext, first_mover_id, State::BATTLE_FIRST_SKILL_EFFECT);
     }
     battleContext->generateState();
 }
@@ -2201,17 +2312,30 @@ void BattleFsm::handle_BattleFirstAttackDamage(BattleContext* battleContext) {
     //   技能特效生效之前）。放在这里（而不是本处理器末尾）是为了给**变威力**让路——
     //   变威力会"推翻第一次、按重置后的双防重算第二次"，重算必须在破防之后。
     apply_crit_defense_break(battleContext, first_mover_id);
-    battleContext->execute_registered_actions(first_mover_id, State::BATTLE_FIRST_ATTACK_DAMAGE);
+    run_power_effects(battleContext, first_mover_id, State::BATTLE_FIRST_ATTACK_DAMAGE);
     finish_attack_damage(battleContext, first_mover_id);
+    if (battleContext->ws.skill_type_view[first_mover_id] != static_cast<int>(SkillType::Attribute)) {
+        battleContext->consume_attack_boosts(first_mover_id, BattleContext::BoostConsumption::AfterDamage);
+    }
     battleContext->ws.has_attacked[first_mover_id] = true;
     battleContext->ws.skill_used[first_mover_id] = true;
     battleContext->generateState();
 }
 
+// 攻击技能命中且红伤已结算（EVENT_ATTACK_RESOLVED）：在行动方自己的「行动后」效果之前派发。
+static void emit_attack_resolved(BattleContext* ctx, int mover) {
+    if (ctx->ws.skill_exec_result[mover] == SkillExecResult::SKILL_INVALID
+        || ctx->ws.skill_type_view[mover] == static_cast<int>(SkillType::Attribute)) {
+        return;
+    }
+    ctx->event_center_.emit(BattleEvent{EventType::EVENT_ATTACK_RESOLVED, mover, 1 - mover});
+    ctx->event_center_.drain(ctx, ctx->roundCount);
+}
+
 void BattleFsm::handle_BattleFirstAfterAction(BattleContext* battleContext) {
     log("Battle: First After Action.");
     const int first_mover_id = resolve_first_mover_id(battleContext);
-    consume_selected_skill_pp(battleContext, first_mover_id);
+    emit_attack_resolved(battleContext, first_mover_id);
     battleContext->execute_registered_actions(first_mover_id, State::BATTLE_FIRST_AFTER_ACTION);
     // 通用特性·强攻/强念的**保底红伤**：这里是命中/被盔/Miss/白板四个分支唯一的公共收口
     //（伤害管线在 miss/被盔时整段不跑，故不能在管线里做——见 common_trait_effects.h）。
@@ -2222,6 +2346,8 @@ void BattleFsm::handle_BattleFirstAfterAction(BattleContext* battleContext) {
 void BattleFsm::handle_BattleFirstActionEnd(BattleContext* battleContext) {
     log("Battle: First Action End.");
     const int first_mover_id = resolve_first_mover_id(battleContext);
+    // 时点一览 §5.1「自然扣除pp时点」在行动结束时，晚于技效时和行动后的回 PP。
+    consume_selected_skill_pp(battleContext, first_mover_id);
     battleContext->execute_registered_actions(first_mover_id, State::BATTLE_FIRST_ACTION_END);
     battleContext->generateState();
 }
@@ -2233,6 +2359,7 @@ void BattleFsm::handle_BattleFirstAfterActionEnd(BattleContext* battleContext) {
     // E11 无视强化旗标是"本次命中"语义（SKILL_EFFECT 写 → ATTACK_DAMAGE 消费），
     // 行动结束即清——不清会跨行动泄漏到对手/额外行动的下一次攻击。
     battleContext->ws.boost_pierced[0] = battleContext->ws.boost_pierced[1] = false;
+    battleContext->ws.hit_levels_set = false;
     battleContext->generateState();
 }
 
@@ -2275,9 +2402,13 @@ void BattleFsm::handle_BattleSecondActionStart(BattleContext* battleContext) {
     log("Battle: Second Action Start.");
     const int second_mover_id = resolve_second_mover_id(battleContext);
     overclock_restore_selected_pp(battleContext, second_mover_id);   // 超频(35)：同上（后手镜像）
-    stage_action_start_abnormal_damage(battleContext, second_mover_id);
     battleContext->execute_registered_actions(second_mover_id, State::BATTLE_SECOND_ACTION_START);
-    settle_staged_action_start_abnormal_damage(battleContext, second_mover_id);
+    stage_action_start_abnormal_damage(battleContext, 1 - second_mover_id);
+    settle_staged_action_start_abnormal_damage(battleContext, 1 - second_mover_id);
+    if (field_has_on_stage_death(battleContext)) {
+        battleContext->currentState = State::BATTLE_SECOND_MOVER_DEATH;
+        return;
+    }
     if (should_skip_action_flow(battleContext, second_mover_id)) {
         // 同 handle_BattleFirstActionStart：跳过主流程原因（CHOOSE_PET/USE_MEDICINE/死宠/控异常），
         // 操作结果都在 OPERATION_CHOOSE_SKILL_MEDICAMENT 时点已同步完成。直接跳到 EXTRA_ACTION。
@@ -2302,8 +2433,9 @@ void BattleFsm::handle_BattleSecondOnSkillHit(BattleContext* battleContext) {
     log("Battle: Second On Skill Hit.");
     const int second_mover_id = resolve_second_mover_id(battleContext);
     resolve_skill_execution(battleContext, second_mover_id, State::BATTLE_SECOND_ON_SKILL_HIT);
+    keep_hit_levels(battleContext);
     if (battleContext->ws.skill_exec_result[second_mover_id] != SkillExecResult::SKILL_INVALID) {
-        battleContext->execute_registered_actions(second_mover_id, State::BATTLE_SECOND_ON_SKILL_HIT);
+        run_power_effects(battleContext, second_mover_id, State::BATTLE_SECOND_ON_SKILL_HIT);
         // 接触毒特性（主动毒+被动毒）：命中时、技能效果结算之前掷点施加（必修6）。
         trait_contact_poison_hook(battleContext, second_mover_id);
         // 被动属性降低特性（反抗/反驳/忽略/草率/慌张）：受**特殊攻击**命中时令对方降 1 级。
@@ -2317,7 +2449,7 @@ void BattleFsm::handle_BattleSecondSkillEffect(BattleContext* battleContext) {
     log("Battle: Second Skill Effect.");
     const int second_mover_id = resolve_second_mover_id(battleContext);
     if (battleContext->ws.skill_resolution_flags[second_mover_id].registerSkillEffects) {
-        battleContext->execute_registered_actions(second_mover_id, State::BATTLE_SECOND_SKILL_EFFECT);
+        run_power_effects(battleContext, second_mover_id, State::BATTLE_SECOND_SKILL_EFFECT);
     }
     battleContext->generateState();
 }
@@ -2344,8 +2476,11 @@ void BattleFsm::handle_BattleSecondAttackDamage(BattleContext* battleContext) {
     stage_simple_attack_damage(battleContext, second_mover_id);
     // ★ 暴击破防：同第一行动方——第一次公式算完就重置双防（为变威力重算让路）。
     apply_crit_defense_break(battleContext, second_mover_id);
-    battleContext->execute_registered_actions(second_mover_id, State::BATTLE_SECOND_ATTACK_DAMAGE);
+    run_power_effects(battleContext, second_mover_id, State::BATTLE_SECOND_ATTACK_DAMAGE);
     finish_attack_damage(battleContext, second_mover_id);
+    if (battleContext->ws.skill_type_view[second_mover_id] != static_cast<int>(SkillType::Attribute)) {
+        battleContext->consume_attack_boosts(second_mover_id, BattleContext::BoostConsumption::AfterDamage);
+    }
     battleContext->ws.has_attacked[second_mover_id] = true;
     battleContext->ws.skill_used[second_mover_id] = true;
     battleContext->generateState();
@@ -2354,7 +2489,7 @@ void BattleFsm::handle_BattleSecondAttackDamage(BattleContext* battleContext) {
 void BattleFsm::handle_BattleSecondAfterAction(BattleContext* battleContext) {
     log("Battle: Second After Action.");
     const int second_mover_id = resolve_second_mover_id(battleContext);
-    consume_selected_skill_pp(battleContext, second_mover_id);
+    emit_attack_resolved(battleContext, second_mover_id);
     battleContext->execute_registered_actions(second_mover_id, State::BATTLE_SECOND_AFTER_ACTION);
     // 通用特性·强攻/强念的**保底红伤**：这里是命中/被盔/Miss/白板四个分支唯一的公共收口
     //（伤害管线在 miss/被盔时整段不跑，故不能在管线里做——见 common_trait_effects.h）。
@@ -2365,6 +2500,8 @@ void BattleFsm::handle_BattleSecondAfterAction(BattleContext* battleContext) {
 void BattleFsm::handle_BattleSecondActionEnd(BattleContext* battleContext) {
     log("Battle: Second Action End.");
     const int second_mover_id = resolve_second_mover_id(battleContext);
+    // 时点一览 §5.1「自然扣除pp时点」在行动结束时，晚于技效时和行动后的回 PP。
+    consume_selected_skill_pp(battleContext, second_mover_id);
     battleContext->execute_registered_actions(second_mover_id, State::BATTLE_SECOND_ACTION_END);
     battleContext->generateState();
 }
@@ -2375,6 +2512,7 @@ void BattleFsm::handle_BattleSecondAfterActionEnd(BattleContext* battleContext) 
     battleContext->execute_registered_actions(second_mover_id, State::BATTLE_SECOND_AFTER_ACTION_END);
     // 同 First：无视强化旗标行动末清（E11）。
     battleContext->ws.boost_pierced[0] = battleContext->ws.boost_pierced[1] = false;
+    battleContext->ws.hit_levels_set = false;
     battleContext->generateState();
 }
 
@@ -2401,15 +2539,10 @@ void BattleFsm::handle_BattleSecondExtraAction(BattleContext* battleContext) {
 
 void BattleFsm::handle_BattleRoundEnd(BattleContext* battleContext) {
     log("Battle: Round End.");
-    if (battleContext->preemptive_right == PreemptiveRight::SEER_ROBOT_1) {
-        battleContext->execute_registered_actions(1, State::BATTLE_ROUND_END);
-        battleContext->execute_registered_actions(0, State::BATTLE_ROUND_END);
-    } else if (battleContext->preemptive_right == PreemptiveRight::SEER_ROBOT_2) {
-        battleContext->execute_registered_actions(0, State::BATTLE_ROUND_END);
-        battleContext->execute_registered_actions(1, State::BATTLE_ROUND_END);
-    } else {
-        battleContext->execute_registered_actions(-1, State::BATTLE_ROUND_END);
-    }
+    // 官方 317：按双方行动顺序。中断由第一死亡点直接跳过此处。
+    const int first = resolve_first_mover_id(battleContext);
+    battleContext->execute_registered_actions(first, State::BATTLE_ROUND_END);
+    battleContext->execute_registered_actions(1 - first, State::BATTLE_ROUND_END);
     battleContext->generateState();
 }
 
@@ -2438,11 +2571,10 @@ void BattleFsm::handle_BattleRoundReductionAllRoundMinus(BattleContext* battleCo
     //    再回合扣减**」，且 cleanup_expired_effects 会先扫一遍规则表，放后面次第就反了。
     // ⚠️ 官方顺序（idx=429 时点表「①看挑战方机制：房主方先判定，挑战方后判定」）：
     //    按存活顺序逐方结算，两方都跑（异常是 per-side 的，不存在"只跑一方"）。
-    for (int side = 0; side < 2; ++side) {
-        tick_abnormal_statuses(battleContext, side);
-    }
+    tick_abnormal_statuses(battleContext, battleContext->host_side);
+    tick_abnormal_statuses(battleContext, battleContext->challenger_side());
     // 回合型盔/威/封属每回合递减，到 0 注销（次数型不动）
-    battleContext->rule_center_.tick_rounds();
+    battleContext->rule_center_.tick_rounds(battleContext->roundCount);
     // 然后统一清理所有已过期的回合类效果
     battleContext->cleanup_expired_effects();
     battleContext->generateState();
@@ -2463,6 +2595,10 @@ void BattleFsm::handle_BattleOldRoundEnd2(BattleContext* battleContext) {
 void BattleFsm::handle_BattleDeathTiming(BattleContext* battleContext) {
     log("Battle: Death Timing.");
     battleContext->execute_registered_actions(-1, State::BATTLE_DEATH_TIMING);
+    protect_mutual_ko(battleContext, resolve_first_mover_id(battleContext));
+    // §9 死亡在此时点裁决。不登记的话，后面 §10 会把回合末倒下的一方当成未裁决留 1 点。
+    // 成因同 AFTER_DEFEATED 的对账，双亡保护上面已按先手方做过。
+    funnel_on_stage_deaths(battleContext, DefeatCause::EFFECT);
     battleContext->generateState();
 }
 
@@ -2481,6 +2617,13 @@ void BattleFsm::handle_BattleOpponentDefeatStatus(BattleContext* battleContext) 
 void BattleFsm::handle_BattleNewDefeatMechanism(BattleContext* battleContext) {
     log("Battle: New Defeat Mechanism.");
     battleContext->execute_registered_actions(-1, State::BATTLE_NEW_DEFEAT_MECHANISM);
+    // §10 保护只适用于进入未击败区间时还存活的精灵。
+    for (int side : {0, 1}) {
+        const int slot = battleContext->on_stage[side];
+        if (slot >= 0 && slot < 6 && !battleContext->pet_death_notified[side][slot]
+            && !battleContext->is_vanished(side, slot) && battleContext->getPet(side).hp <= 0)
+            battleContext->getPet(side).hp = 1;
+    }
     battleContext->generateState();
 }
 
@@ -2584,6 +2727,36 @@ void BattleFsm::handle_ChooseAfterDeath(BattleContext* battleContext) {
             actor, "Error: invalid death replacement\n", battleContext, this);
         return;
     }
+    // 双倒：像 Fight Lab runForcedSwitchPhase 一样，双方换好槽再按提交顺序登场。
+    // 首回合中切的暂存槽在出手前已清空。复用它保留选择，第二席选完前不改
+    // on_stage、roundChoice、可见事件和旧宠盾罩。槽随 BattleContext 一起复制。
+    if (dead0 && dead1) {
+        const int first = 1 - actor;
+        auto& chosen = battleContext->deferred_switch_slot;
+        if (chosen[actor] >= 0) {
+            battleContext->control_block_->async_write(
+                actor, "Error: death replacement already submitted\n", battleContext, this);
+            return;
+        }
+        if (chosen[first] < 0) {
+            chosen[actor] = target;
+            battleContext->set_current_player(first);
+            return;
+        }
+        const int slot = chosen[first];
+        chosen[first] = -1;
+        operation(battleContext, first, ActionType::CHOOSE_PET, slot, /*is_forced=*/true);
+        operation(battleContext, actor, ActionType::CHOOSE_PET, target, /*is_forced=*/true);
+        place_switch(battleContext, first, slot);
+        place_switch(battleContext, actor, target);
+        for (int side : {first, actor}) {
+            if (battleContext->getPet(side).hp > 0)
+                enter_switch(battleContext, side, SwitchCause::DEATH);
+        }
+        // run() 在投递登场事件后统一处理连倒、继续补位及全灭。
+        battleContext->generateState();
+        return;
+    }
     // Forced replacement bypasses voluntary switch locks, but never slot/HP validation.
     operation(battleContext, actor, ActionType::CHOOSE_PET, target, /*is_forced=*/true);
     // 死亡换宠：死宠离场 → 实际执行换宠（清死宠公共状态 → 新宠登场激活）。成因 = 死亡档
@@ -2637,6 +2810,15 @@ void BattleFsm::handle_BattleRoundCompletion(BattleContext* battleContext) {
     battleContext->deferred_switch_slot[0] = -1;
     battleContext->deferred_switch_slot[1] = -1;
     battleContext->set_current_player(0);
+
+    // 回合上限（0 = 无限）：刚打满 max_rounds 个整回合就终局，不再进下一次选招——
+    // 放在 ROUND_START 会先多收双方一手操作（选择期嗑药当场生效）。
+    // 本回合内全灭已在更早的终局评估收掉，优先于到顶。
+    if (battleContext->max_rounds > 0
+        && battleContext->roundCount >= battleContext->max_rounds) {
+        battleContext->finish_battle();
+        return;
+    }
 
     // 回合首时点：执行更新器桶，刷新各魂印节点（once 复位）。
     // 放在 advanceRound 之后、跳 CHOOSE 之前——玩家进入选择期时本回合魂印效果已就位

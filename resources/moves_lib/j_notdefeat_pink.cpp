@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J58 · 未击败/回合末粉伤族 —— 3 宏/54 载体（2026-10-03，worktree ../agents/j58）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -164,14 +165,18 @@ EffectResult effect_411_ramp_cur_pct_pink(BattleContext* ctx, const EffectArgs& 
                              : 0;
     const int key = k411UsesKeyBase + owner * 40000 + (skill_id % 40000);
     const auto it = ctx->plugin_storage.find(key);
-    const int uses = (it == ctx->plugin_storage.end() ? 0 : any_int_or(it->second)) + 1;
+    int uses = (it == ctx->plugin_storage.end() ? 0 : any_int_or(it->second)) + 1;
+    // 原文「连续使用」：中途改用其他招就从首档重新起算。
+    auto& previous = ctx->getPet(owner).soulmark_storage[411000000 + skill_id];
+    if (any_int_or(previous, -1) + 1 != ctx->skill_use_seq[owner]) uses = 1;
+    previous = ctx->skill_use_seq[owner];
     ctx->plugin_storage[key] = uses;
     const int pct = std::min(base + (uses - 1) * step, cap);   // 首用 = base
     ctx->plugin_storage[k411PctAuditBase + owner] = pct;
     const int cur = ctx->getPet(target).hp;   // 实扣前快照（SKILL_EFFECT 在伤害管线前）
     const int amount = cur * pct / 100;
     if (amount > 0 && cur > 0 && g_core && g_core->deal_pink_damage) {
-        (void)g_core->deal_pink_damage(ctx, target, amount, DamageKind::FIXED, owner);
+        (void)g_core->deal_pink_damage(ctx, target, amount, DamageKind::PERCENT_VALUE, owner);
     }
     return EffectResult::kOk;
 }

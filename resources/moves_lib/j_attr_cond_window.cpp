@@ -1,4 +1,6 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
+#include "add09_carrier.h"
 // J 组 J8 · 属性技条件窗族 —— 9 宏/73 载体（2026-10-01，worktree ../agents/j8）
 //
 // 家族形状（H6 469/152/526 直系）："{0}回合内若对手使用属性技能则X" —— EVENT_SKILL_USED
@@ -15,9 +17,7 @@
 //           landed==0 保守补偿）+ break_round_effects 纯消除
 //   1391×10 {1}异常，未触发则消除回合类 → 同上单异常版。⚠️ 模板"造成伤害前令对手{1}":
 //           属性技本无伤害阶段（速查 §五），"造成伤害前"按使用时点落地即天然满足，记档
-//   1637×7  使用属性技能后的下{1}回合其属性技命中效果失效 → grant_hit_invalid 直通
-//           （rule_center 票，跨回合稳定；count={1}≈回合数次近似，738 同款偏差记档：
-//           {1} 回合内多次属性技会多耗）
+//   1637×7 使用属性技能后，下{1}回合属性技命中效果失效。
 //   1717×7  使用属性技能后的下{1}回合攻击伤害-{2}点 → REDUCE_FLAT 管线回调（766 同款
 //           attackerId 判定），回合界 [r0+1, r0+{1}]（NextRounds 语义，lambda 内判）
 //   1266×7  使用属性技能后令对手下{1}次攻击技无效 → seal_skill 次数盔（1293 同款参数：
@@ -41,26 +41,14 @@
 // 场景回归：test/scenario/scenario_925_attr_cond_window.cpp（段 925-929）。
 
 #include "common.h"
+#include "add18_window.h"
+#include "limited_skill.h"
 
 #include <memory>
 
 namespace {
 
 constexpr int kActionSelectSkill = 1;   // = BattleFsm::ActionType::SELECT_SKILL
-
-// "未触发"判定（J1 j_purge_round 同款保守档）：落地=SUCCESS/替换/延长/转化；
-// 免疫/被挡/抗性/弹回/掷点未中均记未触发。
-inline bool anomaly_landed_shared(ApplyAnomalyResult r) {
-    switch (r) {
-        case ApplyAnomalyResult::SUCCESS:
-        case ApplyAnomalyResult::REPLACED_EXISTING:
-        case ApplyAnomalyResult::DURATION_EXTENDED:
-        case ApplyAnomalyResult::CONVERTED:
-            return true;
-        default:
-            return false;
-    }
-}
 
 // 163/1100 的随机池：官方模板字面六种（烧伤、冻伤、中毒、麻痹、害怕、睡眠）。
 constexpr ChanceOption kPool6[] = {{2, 1}, {5, 1}, {1, 1}, {0, 1}, {6, 1}, {8, 1}};
@@ -69,10 +57,8 @@ constexpr ChanceOption kPool6[] = {{2, 1}, {5, 1}, {1, 1}, {0, 1}, {6, 1}, {8, 1
 // fn 回调约定：args=[self, ...]，回调内部自判 ev.target/used_attribute/actor。
 template <typename Fn>
 inline void watch_attr_use(BattleContext* ctx, int self, int rounds, std::vector<int> payload,
-                           Fn fn) {
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_SKILL_USED, self, ctx->roundCount, rounds, /*once=*/false,
-        [self, payload, fn](BattleContext* c, const BattleEvent& ev) {
+                           Fn fn, int effect = 0) {
+    auto on_use = [self, payload, fn](BattleContext* c, const BattleEvent& ev) {
             if (!c || !g_core) {
                 return;
             }
@@ -89,8 +75,13 @@ inline void watch_attr_use(BattleContext* ctx, int self, int rounds, std::vector
             args.int_args = ints.data();
             args.int_count = static_cast<int>(ints.size());
             fn(c, args);
-        },
-        WatcherScope::TEAM);   // 跨回合窗口必须 TEAM（469/1219 同款选型）
+        };
+    if (effect) {
+        limited_skill::during(ctx, self, effect, EventType::EVENT_SKILL_USED, rounds, on_use);
+    } else {
+        ctx->event_center_.register_watcher(EventType::EVENT_SKILL_USED, self, ctx->roundCount,
+            rounds, false, on_use, WatcherScope::TEAM);
+    }
 }
 
 // ── 163 —— {0}回合内若对手使用属性技能则随机附加六选一异常 ──
@@ -132,23 +123,29 @@ EffectResult effect_1100_attr_random_or_amp(BattleContext* ctx, const EffectArgs
     if (!g_core || !g_core->apply_anomaly_checked) {
         return EffectResult::kOk;
     }
+    limited_skill::otherwise(ctx, self, 1100, rounds, {boost_rounds, pct},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            register_next_rounds_effect(c, State::BATTLE_ROUND_START, owner, 1100, p[0],
+                                        {owner, 0, p[1]}, &effect_1100_amp_tick);
+        });
     watch_attr_use(ctx, self, rounds, {boost_rounds, pct},
                    [](BattleContext* c, const EffectArgs& a) {
         const int self2 = a.int_args[0];
         const int user = a.int_args[1];
+        limited_skill::responded(c, self2, 1100);
         const int br = a.int_args[2];
         const int p = a.int_args[3];
         const int pick = choose_skill_slot(*c, 1100, 0, self2, user, kPool6);
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             c, user, pick, random_anomaly_duration(), self2, 100, ChanceSource::Skill);
-        if (anomaly_landed_shared(r)) {
+        if (anomaly_triggered(r)) {
             return;   // 触发：无补偿
         }
         // 未触发：下{1}回合自身伤害提高{2}%（789 同款 NextRounds + ROUND_START tick）
         const std::vector<int> tick{self2, 0, p};
         register_next_rounds_effect(c, State::BATTLE_ROUND_START, self2, 1100, br, tick,
                                     &effect_1100_amp_tick);
-    });
+    }, 1100);
     return EffectResult::kOk;
 }
 
@@ -178,24 +175,29 @@ EffectResult effect_1102_attr_anomaly_or_shrink(BattleContext* ctx, const Effect
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && rounds > 0 && denom > 0, 1102, args,
                      "需要侧位合法且回合/分母>0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1102, args, "异常码非法");
-    if (!g_core || !g_core->apply_anomaly_checked || !g_core->reduce_max_hp_pct) {
+    if (!g_core || !g_core->apply_anomaly_checked || !g_core->reduce_max_hp_flat) {
         return EffectResult::kOk;
     }
+    limited_skill::otherwise(ctx, self, 1102, rounds, {denom},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            g_core->reduce_max_hp_flat(c, foe, c->on_stage[foe], max_hp_of(c, foe) / p[0], 1);
+        });
     watch_attr_use(ctx, self, rounds, {anomaly, denom},
                    [](BattleContext* c, const EffectArgs& a) {
         const int self2 = a.int_args[0];
         const int user = a.int_args[1];
+        limited_skill::responded(c, self2, 1102);
         const int anomaly2 = a.int_args[2];
         const int denom2 = a.int_args[3];
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             c, user, anomaly2, random_anomaly_duration(), self2, 100, ChanceSource::Skill);
-        if (anomaly_landed_shared(r)) {
+        if (anomaly_triggered(r)) {
             return;
         }
         // 未触发：减对手 1/{2} 最大体力（d5_D3 同款：slot=on_stage，floor=1）
         const int slot = c->on_stage[user];
-        (void)g_core->reduce_max_hp_pct(c, user, slot, 100 / denom2, /*floor=*/1);
-    });
+        (void)g_core->reduce_max_hp_flat(c, user, slot, max_hp_of(c, user) / denom2, /*floor=*/1);
+    }, 1102);
     return EffectResult::kOk;
 }
 
@@ -212,9 +214,14 @@ EffectResult effect_1348_attr_random_or_break(BattleContext* ctx, const EffectAr
     if (!g_core || !g_core->attach_random_anomalies || !g_core->break_round_effects) {
         return EffectResult::kOk;
     }
+    limited_skill::otherwise(ctx, self, 1348, rounds, {},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            g_core->break_round_effects(c, foe);
+        });
     watch_attr_use(ctx, self, rounds, {kinds}, [](BattleContext* c, const EffectArgs& a) {
         const int self2 = a.int_args[0];
         const int user = a.int_args[1];
+        limited_skill::responded(c, self2, 1348);
         const int k = a.int_args[2];
         const RandomAnomalyResult r = g_core->attach_random_anomalies(
             c, user, anomaly_pool_all(), k, /*probability_pct=*/100, self2,
@@ -224,7 +231,7 @@ EffectResult effect_1348_attr_random_or_break(BattleContext* ctx, const EffectAr
             return;   // 触发（1367 同款：landed==0 才补偿）
         }
         (void)g_core->break_round_effects(c, user);   // 纯消除，无后续子句
-    });
+    }, 1348);
     return EffectResult::kOk;
 }
 
@@ -243,23 +250,25 @@ EffectResult effect_1391_attr_anomaly_or_break(BattleContext* ctx, const EffectA
     if (!g_core || !g_core->apply_anomaly_checked || !g_core->break_round_effects) {
         return EffectResult::kOk;
     }
+    limited_skill::otherwise(ctx, self, 1391, rounds, {},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            g_core->break_round_effects(c, foe);
+        });
     watch_attr_use(ctx, self, rounds, {anomaly}, [](BattleContext* c, const EffectArgs& a) {
         const int self2 = a.int_args[0];
         const int user = a.int_args[1];
+        limited_skill::responded(c, self2, 1391);
         const int anomaly2 = a.int_args[2];
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             c, user, anomaly2, random_anomaly_duration(), self2, 100, ChanceSource::Skill);
-        if (!anomaly_landed_shared(r)) {
+        if (!anomaly_triggered(r)) {
             (void)g_core->break_round_effects(c, user);
         }
-    });
+    }, 1391);
     return EffectResult::kOk;
 }
 
 // ── 1637 —— 使用属性技能后的下{1}回合其属性技命中效果失效 ──
-// rule_center grant_hit_invalid 票（跨回合稳定；选型记档：g_core->hit_effect_invalid
-// 落 ws 每回合重置——2390 同坑，R2 实测失效）。count={1} ≈ "下{1}回合"（738 同款次
-// 近似，多次属性技多耗）。kEffectsOnly：属性技本无红伤，效果失效即全效失效。
 EffectResult effect_1637_attr_hit_invalid(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1637, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 4, 1637, args,
@@ -272,14 +281,12 @@ EffectResult effect_1637_attr_hit_invalid(BattleContext* ctx, const EffectArgs& 
     if (!g_core) {
         return EffectResult::kOk;
     }
-    watch_attr_use(ctx, self, rounds, {null_rounds}, [](BattleContext* c, const EffectArgs& a) {
-        const int user = a.int_args[1];
-        const int nr = a.int_args[2];
-        c->rule_center_.grant_hit_invalid(/*target=*/user, /*source_slot=*/-1,
-                                          /*source_effect_id=*/1637,
-                                          /*mode=*/static_cast<int>(HitInvalidMode::kEffectsOnly),
-                                          /*count=*/nr, /*is_attribute_skill=*/true);
-    });
+    limited_skill::during(ctx, self, 1637, EventType::EVENT_SKILL_USED, rounds,
+        [self, null_rounds](BattleContext* c, const BattleEvent& ev) {
+            if (ev.target != self || ev.actor != 1 - self || !ev.used_attribute) return;
+            c->grant_skill_invalid(self, ev.actor, -1, 1637, SealKind::SEAL_ATTRIBUTE_HIT,
+                0, null_rounds, false, EffectScope::ON_STAGE, EffectWindowKind::NextRounds);
+        });
     return EffectResult::kOk;
 }
 
@@ -298,24 +305,23 @@ EffectResult effect_1717_attr_flat_reduce(BattleContext* ctx, const EffectArgs& 
     if (!g_core) {
         return EffectResult::kOk;
     }
-    watch_attr_use(ctx, self, rounds, {rd, flat}, [](BattleContext* c, const EffectArgs& a) {
-        const int user = a.int_args[1];
-        const int rd2 = a.int_args[2];
-        const int flat2 = a.int_args[3];
-        const int r0 = c->roundCount;
-        c->register_damage_effect(
-            DamagePhase::REDUCE_FLAT, a.int_args[0], DamageEffectCategory::MITIGATE,
-            [user, flat2, r0, rd2](BattleContext* cc, int) {
-                if (!cc || cc->roundCount <= r0 || cc->roundCount > r0 + rd2) {
-                    return;   // "下{1}回合"：[r0+1, r0+{1}]
-                }
-                if (cc->resolvedDamage.attackerId != user || !cc->resolvedDamage.isRed) {
-                    return;   // 只减该用户打出的红伤
-                }
-                cc->resolvedDamage.final =
-                    std::max(0, cc->resolvedDamage.final - flat2);
-            });
-    });
+    limited_skill::during(ctx, self, 1717, EventType::EVENT_SKILL_USED, rounds,
+        [self, rd, flat](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != 1 - self || !ev.used_attribute) return;
+            // 同一只精灵重复触发只刷新截止回合。
+            static constexpr int until = 17170001;
+            auto& state = c->getPet(self).on_stage_storage;
+            if (!state.insert_or_assign(until, c->roundCount + rd).second) return;
+            c->register_damage_effect(DamagePhase::REDUCE_FLAT, self, DamageEffectCategory::MITIGATE,
+                [flat](BattleContext* b, int owner) {
+                    auto& d = b->resolvedDamage;
+                    if (d.attackerId != 1 - owner || !d.isRed) return;
+                    const auto& vars = b->getPet(owner).on_stage_storage;
+                    const auto it = vars.find(until);
+                    if (it == vars.end() || b->roundCount > any_int_or(it->second)) return;
+                    d.final = std::max(0, d.final - flat);
+                }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
+        });
     return EffectResult::kOk;
 }
 
@@ -362,23 +368,21 @@ EffectResult effect_1890_attr_pink_reduce(BattleContext* ctx, const EffectArgs& 
     if (!g_core) {
         return EffectResult::kOk;
     }
-    watch_attr_use(ctx, self, rounds, {counts, pct}, [](BattleContext* c, const EffectArgs& a) {
-        const int self2 = a.int_args[0];
-        const int n = a.int_args[2];
-        const int p = a.int_args[3];
-        auto remaining = std::make_shared<int>(n);
+    add18_window::watch(ctx, self, 1890, rounds, true, [self, counts, pct](BattleContext* c) {
+        auto& storage = c->getPet(self).on_stage_storage;
+        constexpr int left = 4450187;
+        storage[left] = counts;
+        if (storage.count(4450188)) return;
+        storage[4450188] = 1;
         c->register_pink_damage_effect(
-            PinkDamagePhase::REDUCE_EXTRA, self2,
-            [self2, p, remaining](BattleContext* cc, int bucket_owner) {
-                if (!cc || bucket_owner != self2 || *remaining <= 0) {
-                    return;
-                }
-                PinkDamageResolved& pk = cc->resolvedPink;
-                if (pk.target != self2 || pk.final <= 0) {
-                    return;   // 只减自身受到的固伤/百分伤（模板无限定施加方，不查 actor）
-                }
-                pk.final -= pk.final * p / 100;
-                --*remaining;
+            PinkDamagePhase::REDUCE_EXTRA, self,
+            [pct](BattleContext* b, int side) {
+                auto& value = b->getPet(side).on_stage_storage[4450187];
+                int n = any_int_or(value);
+                auto& pk = b->resolvedPink;
+                if (n <= 0 || pk.target != side || pk.final <= 0) return;
+                pk.final = pk.final * (100 - pct) / 100;
+                value = n - 1;
             });
     });
     return EffectResult::kOk;

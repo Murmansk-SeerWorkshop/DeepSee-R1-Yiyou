@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J84 · 下回合反击族 —— 560×15 / 715×15（2026-10-03，worktree ../agents/j84）
 //
@@ -11,8 +12,8 @@
 //     （used_skill_this_round，J6 口径）且是**攻击技能**（selected_skill_is_attack，
 //     common.h——属性技不附加）→ fixed_damage({0})。"其他"=窗口从下回合起算，
 //     载体当次天然不在窗内；对手已倒不附加（956 同守卫）。
-//   - 715 = EVENT_TAKE_DAMAGE watcher（535/817 通道：TEAM scope；"受攻击"=红伤
-//     NORMAL、amount>0、actor=对手）+ **下回合门槛**（lambda 内 roundCount > 施放
+//   - 715 = EVENT_TAKE_DAMAGE watcher（535/817 通道：TEAM scope；「受到攻击」
+//     判据见 limited_skill.h 的 attacked，0 伤害也算）+ **下回合门槛**（lambda 内 roundCount > 施放
 //     回合，排除当回合受击）+ **一次性**（plugin_storage 武装旗，触发即清——
 //     once=true 会被过滤前事件烧掉，故手动）。后果 = Fisher-Yates 洗牌取前 {0} 槽
 //     （1235/batch_b 同款）逐槽 stat_drop {1}（弱化原语查免弱）。
@@ -33,6 +34,7 @@
 #include <memory>
 
 #include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -137,8 +139,8 @@ EffectResult j84_715_arm(BattleContext* ctx, const EffectArgs& args) {
     const int drop_abs = drop < 0 ? -drop : drop;   // 降幅=带符号增量约定（惰殆迷思 [4,-1]）
     const int arm_rc = ctx->roundCount;
     ctx->plugin_storage[k715ArmBase + owner] = 1;
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/2,
+    for (const EventType type : limited_skill::kAttackedEvents) ctx->event_center_.register_watcher(
+        type, owner, ctx->roundCount, /*duration_rounds=*/2,
         /*once=*/false,
         [owner, opp, slots, drop_abs, arm_rc](BattleContext* c, const BattleEvent& ev) {
             if (!c || !g_core || !g_core->stat_drop) {
@@ -152,9 +154,8 @@ EffectResult j84_715_arm(BattleContext* ctx, const EffectArgs& args) {
             if (c->roundCount <= arm_rc) {
                 return;   // "下回合"：当回合受击不算
             }
-            if (ev.target != owner || ev.actor != opp || ev.amount <= 0
-                || ev.damage_kind != static_cast<int>(DamageKind::NORMAL)) {
-                return;   // "受到攻击"=对手打来的红伤（535/817 同判据）
+            if (!limited_skill::attacked(c, ev, owner, 715)) {
+                return;
             }
             c->plugin_storage.erase(it);
             // Fisher-Yates 洗牌取前 {0} 槽（1235/batch_b 同款），逐槽 -{1}（查免弱）。

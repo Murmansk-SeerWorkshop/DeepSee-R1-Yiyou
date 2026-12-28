@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J173 · 随机恢复族 —— 1132×12 / 70×13（2026-10-04，worktree ../agents/j173）
 //
@@ -60,18 +61,6 @@ EffectResult effect_1132_rand_heal(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 70 —— 威力随机，随机范围150~220（零参；118 直系零参版）──
-EffectResult effect_70_random_power(BattleContext* ctx, const EffectArgs& args) {
-    EFFECT_ARG_GUARD(ctx != nullptr, 70, args, "需要 ctx");
-    EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 2, 70, args,
-                     "70 布局=[owner,target]（on_selected 绑定）");
-    const int owner = args.int_args[0];
-    EFFECT_ARG_GUARD(owner >= 0 && owner <= 1, 70, args, "需要 owner ∈ {0,1}");
-    ctx->ws.skill_power_view[owner] = choose_skill_range(*ctx, 70, 0, owner, args.int_args[1], 150, 220);   // 150..220 绝对置
-    return EffectResult::kOk;
-}
-
 }  // namespace
 
 SKILL_EFFECT(1132, effect_1132_rand_heal)
-SKILL_EFFECT(70, effect_70_random_power)

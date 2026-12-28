@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 场域 · 常驻 roster 族（薇尔诗 2513 场下源抑制、瀚宇星皇 903 之赐之佑）
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；代码零改动，行为由全量场景回归守护。）
@@ -5,6 +6,10 @@
 // 阻断门；星皇首发在场天然放行——2513 场域同款门形）。覆盖矩阵见 K449 完成报告，
 // 场景回归 scenario_8370 T8374.e（正：盾活跃阻之赐；负：盾失效/星皇在场两路放行）。
 #include "common.h"
+#include "add09_viers_field.h"
+#include "add02_water.h"
+#include "add05_star.h"
+#include "../add20_rong.h"
 
 #include "../gaia_wudao_runtime.h"   // K449 2574 场地盾查询面（gaia_bench_target_locked）
 
@@ -41,7 +46,7 @@ EffectResult soulmark_2513_open_field(BattleContext* ctx, const EffectArgs& args
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    ElfPet& host = ctx->getPet(owner);
+    ElfPet& host = ctx->seerRobot[owner].elfPets[args.int_args[2]];
     auto& storage = host.soulmark_storage;
     if (!storage.count(kViersFieldMarkId)) {
         storage[kViersFieldMarkId] = ViersFieldRuntime{};
@@ -51,6 +56,7 @@ EffectResult soulmark_2513_open_field(BattleContext* ctx, const EffectArgs& args
     ctx->block_offstage_to_onstage = true;  // 存活于出战阵容即开（ROSTER，跨切换保留）
     if (!rt.watcher_registered) {
         rt.watcher_registered = true;
+        viers09::team(ctx,owner,args.int_args[2]);
         // 死亡监控：任一方宿主死亡后，若双方都无存活 2513 宿主 → 关场域（幂等）。
         ctx->event_center_.register_watcher(
             EventType::EVENT_DEATH,
@@ -85,6 +91,7 @@ constexpr int kStarEmperorMarkId = 903;
 // "拥有星皇之佑"的前提是星皇在背包 → 星皇被消逝时已授予的免疫票要**撤掉**，
 // 不能等它自然到期（3 回合窗口还剩几回合都得停）。
 struct StarEmperorRuntime {
+    int gift_round = -1;              // 同轮至多结算一次星皇之赐
     int bless_sids[2] = {0, 0};       // 免异常 / 免弱 两张票的句柄（revoke 用）
     bool watcher_registered = false;  // 消逝监控只注册一次（重激活幂等）
 };
@@ -100,7 +107,11 @@ EffectResult soulmark_903_star_bless(BattleContext* ctx, const EffectArgs& args)
     if (owner < 0 || owner > 1 || offstage_source_suppressed(ctx, owner, kStarEmperorMarkId)) {
         return EffectResult::kOk;
     }
-    const int rounds = (args.int_args && args.int_count >= 5) ? args.int_args[4] : 3;
+    // 帝皇之戎在场时，双方之佑只能指定帝皇之戎。
+    if (rong20::paired(ctx->getPet(1-owner)) && ctx->getPet(owner).soulMark.id!=2552)
+        return EffectResult::kOk;
+    const int rounds = rong20::paired(ctx->getPet(owner)) ? 0 :
+        (args.int_args && args.int_count >= 5) ? args.int_args[4] : 3;
     const int holder = ctx->find_mark_in_roster(owner, kStarEmperorMarkId);
     if (holder < 0) {
         return EffectResult::kOk;   // 门已挡消逝；此处再取一次槽位是给运行时找宿主对象
@@ -112,6 +123,7 @@ EffectResult soulmark_903_star_bless(BattleContext* ctx, const EffectArgs& args)
     }
     StarEmperorRuntime& rt = std::any_cast<StarEmperorRuntime&>(storage[kStarEmperorMarkId]);
 
+    if (rt.watcher_registered) return EffectResult::kOk; // 只在开战授予，禁止逐轮刷新
     // 免异常（全 36 异常）+ 免弱，挂己方（owner 级免疫内核，ON_STAGE 绑定随换宠清除）。
     // source_id 用**稳定句柄**（mark*10+n，复用更新语义）：重激活刷新不追加，且
     // 消逝 watcher 能按句柄撤票（两种免疫必须各占一条 provider，见下）。
@@ -157,7 +169,9 @@ EffectResult soulmark_903_star_bless(BattleContext* ctx, const EffectArgs& args)
 
 // 之赐：本次行动结束的己方精灵（= mover 方 on_stage）回 1/8 最大体力。
 // 注册在 FIRST/SECOND 两个 AFTER_ACTION_END 时点，各自只在星皇方为该侧 mover 时触发
-// （未行动/切换跳过主流程的回合不经过 AFTER_ACTION_END → 不回血，符合"行动结束后"）。
+// 星皇篇 267，实测用药、换宠的回合也回。
+// 没走出招流程时按 engine.mjs:4614 在回合末补发。魂印先于本方技能窗到期，
+// 故君命 761 等当轮减疗仍有效。同轮正常出招已领过的不能重复领。
 EffectResult soulmark_903_star_gift(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -178,11 +192,16 @@ EffectResult soulmark_903_star_gift(BattleContext* ctx, const SoulNodeArgs& a) {
     if (holder < 0 || holder > 5) {
         return EffectResult::kOk;
     }
+    auto& storage = ctx->seerRobot[owner].elfPets[holder].soulmark_storage;
+    auto it = storage.try_emplace(kStarEmperorMarkId, StarEmperorRuntime{}).first;
+    auto& rt = std::any_cast<StarEmperorRuntime&>(it->second);
+    if (rt.gift_round == ctx->roundCount) return EffectResult::kOk;
+    rt.gift_round = ctx->roundCount;
     // K449 2574 场地盾（「{0}回合内，双方的在场精灵无法成为场下精灵的效果目标」）：
     // 星皇在场下（场下源）→ 本次行动的在场精灵回血（场上目标）属场下效果施加；
     // 盾活跃（严格当轮匹配 stamp）时本施加被阻。星皇亲自首发（源在场）→ 天然放行
     //（2513 场域「源在场放行」同款门形，offstage_source_suppressed 同空间轴读法）。
-    if (holder != ctx->on_stage[owner] && gaia_bench_target_locked(ctx, owner)) {
+    if (holder != ctx->on_stage[owner] && (add02_water_blocks(ctx, owner, owner) || gaia_bench_target_locked(ctx, owner))) {
         return EffectResult::kOk;   // 在场行动精灵是场下效果的锁定目标 → 之赐被场地盾阻
     }
     const auto& host_args = ctx->seerRobot[owner].elfPets[holder].soulMark.args.owned_int_args;
@@ -197,7 +216,14 @@ EffectResult soulmark_903_star_gift(BattleContext* ctx, const SoulNodeArgs& a) {
     if (ctx->is_immune(owner, ImmunityType::HEAL_BLOCK, ctx->currentState)) {
         return EffectResult::kOk;
     }
-    const int amount = max_hp / denom;
+    if (rong20::paired(ctx->getPet(1-owner)) && actor.soulMark.id!=2552)
+        return EffectResult::kOk;
+    // 577 以实际被场下星皇选中为准，场地盾与帝皇的指定限制均在上面判断。
+    if (holder != ctx->on_stage[owner] && any_int_or(actor.on_stage_storage[rong20::verdict])) {
+        auto& source = ctx->seerRobot[owner].elfPets[holder];
+        source.soulmark_storage[rong20::chain] = rong20::get(source, rong20::chain) + 1;
+    }
+    const int amount = max_hp / denom * (rong20::paired(actor) ? 2 : 1);
     if (amount <= 0) {
         return EffectResult::kOk;
     }
@@ -221,17 +247,30 @@ EffectResult soulmark_903_star_gift(BattleContext* ctx, const SoulNodeArgs& a) {
 // ── 效果注册（静态自注册：dlopen 时进本 dylib 的表）──
     // 薇尔诗 2513：场下源抑制场域（ROSTER——宿主在背包也开）。节点：
     //   ① 场域开启 + 战斗开始注册死亡监控（ENTER_EXIT_STAGE）——宿主阵亡清场域
-    //   ② 黄金万象（死亡附加己方存活精灵）：待做
+    //   ② 登场、队形、黄金万象见 add09_viers_field.h
     SOUL_PROGRAM(kViersFieldMarkId, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_2513_open_field,
-                         /*once=*/false, /*early=*/false, SoulScope::ROSTER)});
+                         /*once=*/false, /*early=*/false, SoulScope::ROSTER),
+         SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE,&viers09::enter),
+         SoulMarkNodeRef(State::BATTLE_FIRST_SKILL_EFFECT,&viers09::attack),
+         SoulMarkNodeRef(State::BATTLE_SECOND_SKILL_EFFECT,&viers09::attack),
+         SoulMarkNodeRef(State::BATTLE_OLD_ROUND_END_2,&viers09::end)});
     // 瀚宇星皇 903：星皇之赐/之佑（ROSTER——场下照样提供，统一门在效果入口查）。
     //   之佑（PROTECTION_1）：战斗开始己方首发 3 回合免异常+免弱——放在 ENTER_EXIT_STAGE
     //   会踩桶序坑（source_id 升序 903<2513，先于场域置位执行），PROTECTION_1 恒晚于场域。
-    //   之赐（FIRST/SECOND AFTER_ACTION_END）：行动结束回 1/8，未行动不回血。
-    SOUL_PROGRAM(kStarEmperorMarkId, {SoulMarkNodeRef(State::OPERATION_PROTECTION_MECHANISM_1, &soulmark_903_star_bless,
+    //   之赐（FIRST/SECOND AFTER_ACTION_END）：行动结束回 1/8，跳过行动流程也结算一次。
+    SOUL_PROGRAM(kStarEmperorMarkId, {
+         SOUL_NODE(State::BATTLE_ROUND_START, &pets_a::on_stage<star05::protect>,false,false,SoulScope::STAGE),
+         SOUL_NODE(State::BATTLE_FIRST_MOVE_RIGHT, &pets_a::on_stage<star05::prepare>,false,false,SoulScope::STAGE),
+         SOUL_NODE(State::BATTLE_FIRST_AFTER_ACTION_END, &pets_a::on_stage<star05::invalid>,false,false,SoulScope::STAGE),
+         SOUL_NODE(State::BATTLE_SECOND_AFTER_ACTION_END, &pets_a::on_stage<star05::invalid>,false,false,SoulScope::STAGE),
+         SOUL_NODE(State::BATTLE_FIRST_EXTRA_ACTION, &pets_a::on_stage<star05::extra>,false,false,SoulScope::STAGE),
+         SOUL_NODE(State::BATTLE_SECOND_EXTRA_ACTION, &pets_a::on_stage<star05::extra>,false,false,SoulScope::STAGE),
+         SoulMarkNodeRef(State::OPERATION_PROTECTION_MECHANISM_1, &soulmark_903_star_bless,
                          /*once=*/false, /*early=*/false, SoulScope::ROSTER),
          SOUL_NODE(State::BATTLE_FIRST_AFTER_ACTION_END, &soulmark_903_star_gift,
                    /*once=*/false, /*early=*/false, SoulScope::ROSTER),
+         SOUL_NODE(State::BATTLE_ROUND_END, &soulmark_903_star_gift,
+                   false, false, SoulScope::ROSTER),
          SOUL_NODE(State::BATTLE_SECOND_AFTER_ACTION_END, &soulmark_903_star_gift,
                    /*once=*/false, /*early=*/false, SoulScope::ROSTER)});
 

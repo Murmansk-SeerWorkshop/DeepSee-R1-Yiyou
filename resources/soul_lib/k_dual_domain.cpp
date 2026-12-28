@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K394 贝狄薇尔双领域魂印 —— effect 1780（1 档）/ 1935（2 档）行≠宏（pet 4184 同宠双行）
 //                                                                          （2026-10-29，worktree ../agents/k394）
 //
@@ -31,7 +32,7 @@
 //   ①先出手前 PP-1/-2 = BATTLE_FIRST_ACTION_START 节点（execute_registered_actions
 //     只跑先手方桶——battleFsm:1838，节点即"自身是先手方"门）→ pp_reduce 原语全技循环
 //     （K13 1896 全量减通道）；后出手前随机 1 技归零 = BATTLE_SECOND_ACTION_START 节点 →
-//     pp>0 槽随机直改 pp=0（K7 1639 / K310 直改手法，不 emit——两先例同口径）。
+//     pp>0 槽随机清空，走原语通知金之肃革。
 //     ⚠️ 口径记档（多数读法）：ACTION_START 桶有引擎 acted 守门（battleContext.cpp
 //     is_action_flow_state——"出手前后效果要求出手"）→ 本子句 = 自身本回合选择了技能
 //     （SELECT_SKILL）且持相应出手权时触发；嗑药/空操作/切换不算"出手"。文案无
@@ -62,9 +63,9 @@
 //     次回合 BATTLE_FIRST_MOVE_RIGHT 桶消费 ws.preemptive_level += db[0]（memset 后写，
 //     chaos_mozun/diwang 先制窗直系；只消费"下回合"=回合戳判据，宿主次回合不在场则
 //     不消费、戳过期天然哑火）。
-//   ④封回血 = 条件型 HEAL_BLOCK 票挂对手（xitao 2217 锁疗同通道：TEAM 长挂 + 条件回调
+//   ④封技能回血 = 条件型 SKILL_HEAL_BLOCK 票挂对手（TEAM 长挂 + 条件回调
 //     实时查"次元领域活动 + 宿主在场"——heal_impl 原语入口查询，嗑药不经原语天然不拦，
-//     引擎口径）；"技能恢复"与"一切恢复"在插件面无区分通道，按 heal 原语口径落地（记档）。
+//     引擎口径）。只在技能自疗时查询，星皇之赐和晨曦正常回复。
 //   ④吸取 1/3 = BATTLE_ROUND_END 受击旗 + drain_hp(分母 3)（K7 1639 同句"吸取对手最大
 //     体力1/3"直系；1/3 由行文承载，args 无对应位——记档；heal_impl 溢出经济规则实为
 //     2026-10-21 已修的 int 溢出 bug，1/3 量级正常）。
@@ -80,7 +81,7 @@
 //   ②effect_info 1780/1935 为技能空间异文模板，魂印语义权威 = effect_icon.tips（SOP §六.1）；
 //   ③registry soul=335 无两 id、soul_lib 全库无 SOUL_PROGRAM(1780)/SOUL_PROGRAM(1935)、
 //     无未合并分支撞车（板行三查✓）——真缺口。4399✓4184（id≤5000 真精灵）。
-// 先例：k_guard_family（CAP+697+EpochGuard+在场守卫）、k_spacetime_leap（窗界账本+PP 直改
+// 先例：k_guard_family（CAP+697+EpochGuard+在场守卫）、k_spacetime_leap（窗界账本+PP 清空
 //   +drain_hp 1/3）、k_hit_suppress_cond（pending 先制 FMR 消费）、xitao_4622（条件 HEAL_BLOCK
 //   票）、k364_foe_pp_drain（pp_reduce 原语 + SoulNodeArgs/db_at 现代形）、chaos_mozun_1263
 //   （下回合先制窗）、k374（shield_bank_.add soul 盾）。
@@ -242,14 +243,14 @@ void arm_machine_cap(BattleContext* ctx, int owner, int pct) {
         });
 }
 
-// ── 条件 HEAL_BLOCK 票（④次元领域；xitao 2217 锁疗同通道）────────────────────
+// ── 条件 SKILL_HEAL_BLOCK 票（④次元领域）────────────────────
 template <int MACRO>
 void arm_heal_block_ticket(BattleContext* ctx, int owner) {
     const int opp = 1 - owner;
     const int key = stor_key(MACRO, owner, kSlotHealTicket);
     int sid = stor_get(ctx, key);
     sid = ctx->rule_center_.grant_immune(
-        opp, static_cast<int>(ImmunityType::HEAL_BLOCK), coverage_all(), /*anomaly_mask=*/0,
+        opp, static_cast<int>(ImmunityType::SKILL_HEAL_BLOCK), coverage_all(), /*anomaly_mask=*/0,
         /*duration_rounds=*/0, ctx->roundCount, sid, /*soul=*/false, EffectScope::TEAM,
         /*source_slot=*/-1, /*counts=*/0, /*source_effect_id=*/MACRO,
         static_cast<int>(ImmunityTier::Modern),
@@ -378,7 +379,7 @@ EffectResult dual_first_mover_ppcut(BattleContext* ctx, const SoulNodeArgs& a) {
 }
 
 // ── 节点④：SECOND_ACTION_START——自身后出手前对手随机 db[1] 技 PP 归零 ────────
-// K7 1639/K310 直改手法（不 emit；随机仅在 pp>0 槽里取，去重）。
+// K7 1639/K310 同样走清空原语（随机仅在 pp>0 槽里取，去重）。
 template <int MACRO>
 EffectResult dual_second_mover_ppzero(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1 || !host_onstage(ctx, a.owner, MACRO)) {
@@ -401,7 +402,7 @@ EffectResult dual_second_mover_ppzero(BattleContext* ctx, const SoulNodeArgs& a)
     }
     for (int n = 0; n < count && !slots.empty(); ++n) {
         const int slot = choose_soul_slot(*ctx, MACRO, 0, a.owner, 1 - a.owner, slots);
-        foe.skills[static_cast<std::size_t>(slot)].pp = 0;
+        (void)g_core->pp_zero_slot(ctx, 1 - a.owner, slot, a.owner);
         slots.erase(std::find_if(slots.begin(), slots.end(),
                                  [slot](const ChanceOption& option) { return option.id == slot; }));
     }
@@ -487,6 +488,9 @@ EffectResult dual_round_end_domain_end(BattleContext* ctx, const SoulNodeArgs& a
                               /*duration=*/0);
     }
     if (cover > 0) {
+        // 1935 的面板 cover 不参与粉伤结算。同步登记实际吸收来源，旧版 1780 不变。
+        if constexpr (MACRO == kTier1935)
+            self.hood_bank_.add(ShieldBank::kSoulShieldPriority, cover, MACRO, 0);
         self.cover += cover;   // "获得"=加算；账本已清 → 一周期至多一跳，无叠加失控
     }
     return EffectResult::kOk;

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K362 暴击免疫反弹+瘫痪分支族 —— effect 786（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 786，2026-10-24）：
@@ -45,6 +46,7 @@
 // 场景回归：test/scenario/scenario_7070_crit_immune_reflect_786.cpp（号段 7070-7079）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -204,10 +206,7 @@ EffectResult k362_786_arm_watcher(BattleContext* ctx, const SoulNodeArgs& a) {
                 const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                     wctx, foe, anomaly_id, kParalysisRounds, owner, pct,
                     ChanceSource::SoulMark);
-                landed = r == ApplyAnomalyResult::SUCCESS
-                         || r == ApplyAnomalyResult::REPLACED_EXISTING
-                         || r == ApplyAnomalyResult::DURATION_EXTENDED
-                         || r == ApplyAnomalyResult::CONVERTED;
+                landed = anomaly_triggered(r);
             }
             if (!landed && g_core && g_core->break_round_effects) {
                 // 未触发瘫痪 → 消除对手回合类效果（399 兜底同款，三态原语不分支）

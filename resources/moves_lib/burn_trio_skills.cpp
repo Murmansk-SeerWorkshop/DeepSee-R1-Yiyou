@@ -1,4 +1,6 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
+#include "add09_carrier.h"
 // 烧伤三精灵技能组（2026-09-20）：希拓 4622 / 绮影罗心·织焰 4696 / 永烬劫炎·上古炎兽 4875
 //
 // 官方参数（moves.side_effect / effect_info，2026-09-20 查库；args 按各效果 args_num 顺序切分，
@@ -53,7 +55,7 @@
 //   919  后出手时令对手下{0}回合属性技能无效 .................... 忷魔涸焦血 [2]
 //   2105 未击败对手则令对方场下阵亡的首位精灵消逝 ................ 忷魔涸焦血 []
 //   1959 消除对手回合类效果，消除成功{0}%令对手{1}，未触发则造成的攻击伤害翻倍 鏖火证阳炎(38284·五) [100,2]
-//   2419 解除双方所处的异常状态，触发成功对手2回合内体力恢复效果减少其中烧伤以外异常状态个数的比例，且为自身附加回合数等于其中(对手)烧伤回合数合计的神惧劫炎 鏖火证阳炎 []
+//   2419 解除双方所处的异常状态，触发成功对手2回合内体力恢复效果减少其中烧伤以外异常状态个数的比例，且为自身附加回合数等于其中烧伤回合数合计的神惧劫炎 鏖火证阳炎 []
 //   572  攻击对手时若对手处于{0}状态，则{1}%使对手{2} ............ 鏖火证阳炎 [2,100,22]（条件式：看虚拟烧伤）
 //   1820 造成的攻击伤害若低于{0}则附加给对手{1}点真实伤害 ........ 鏖火证阳炎 [100,200]
 //   （191/1014/843 已有；1268 在本文件补实现）
@@ -80,8 +82,12 @@
 //     acting_side_is_first 早退（同库 d5_D2.cpp 明写"919 同款判据"的极性即正）。
 //     场景 880 双向断言：后手才挂、先手不挂。
 #include "common.h"
+#include "../absorb.h"
+#include "limited_skill.h"
+#include "use_window.h"
 #include <effects/burn_perception.h>
 #include "../burn_trio_runtime.h"
+#include "../gelaorui_runtime.h"
 
 namespace {
 
@@ -108,14 +114,6 @@ inline bool has_real_status(const BattleContext* ctx, int side, int status_id) {
         return false;
     }
     return ctx->roundCount < ctx->abnormal_status_end_round[side][status_id];
-}
-
-// 现代施加的"落地"判定：SUCCESS / 替换控场 / 同种延长都算触发；CONVERTED（被转化成
-// 别的异常）与各挡下属"未触发"。
-bool anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
 }
 
 // AFTER_ACTION 窗口 tick 里判"本桶行动方"（preemptive_right 推，与 FSM 同源；
@@ -166,7 +164,7 @@ EffectResult effect_533_clear_both_stats(BattleContext* ctx, const EffectArgs& a
     }
     for (int side = 0; side < 2; ++side) {
         if (g_core->clear_stat_boosts) {
-            g_core->clear_stat_boosts(ctx, side);
+            g_core->clear_stat_boosts_as(ctx, side, args.int_args[0]);
         }
         if (g_core->clear_stat_drops) {
             g_core->clear_stat_drops(ctx, side);
@@ -187,18 +185,16 @@ EffectResult effect_164_take_hit_status(BattleContext* ctx, const EffectArgs& ar
     if (owner < 0 || owner > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, rounds,
-        /*once=*/false,
+    limited_skill::during(ctx, owner, 164, limited_skill::kAttackedEvents, rounds,
         [owner, chance, status](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != owner || !roll_skill_percent(*c, 164, 0, owner, 1 - owner, chance)) {
+            if (!limited_skill::attacked(c, ev, owner, 164)
+                || !roll_skill_percent(*c, 164, 0, owner, 1 - owner, chance)) {
                 return;
             }
             if (g_core && g_core->apply_anomaly) {
                 g_core->apply_anomaly(c, 1 - owner, status, random_anomaly_duration(), owner);
             }
-        },
-        WatcherScope::TEAM);
+        });
     return EffectResult::kOk;
 }
 
@@ -236,7 +232,7 @@ EffectResult effect_1187_status_or_break(BattleContext* ctx, const EffectArgs& a
     }
     bool landed = false;
     if (roll_skill_percent(*ctx, 1187, 0, owner, target, chance)) {
-        landed = anomaly_landed(g_core->apply_anomaly(ctx, target, status,
+        landed = anomaly_triggered(g_core->apply_anomaly(ctx, target, status,
                                                       random_anomaly_duration(), owner));
     }
     if (!landed && g_core->break_round_effects) {
@@ -246,6 +242,12 @@ EffectResult effect_1187_status_or_break(BattleContext* ctx, const EffectArgs& a
 }
 
 // ── 837 —— 吸取对手{0}点固定体力，每次使用额外附加{1}点，最高{2}点 ──
+// 秘纹护体的两段均为固定点数（DES323）。术语一「吸血」：对手抗性、免疫、护罩不改变治疗量。
+constexpr int kMiwenFixedDrain = 205903;
+void miwen_fixed_drain(BattleContext* ctx, int owner, int target, int amount) {
+    absorb_hp::take(ctx, owner, target, amount, DamageKind::FIXED);
+}
+
 EffectResult effect_837_growing_drain(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 5 || !g_core || !g_core->heal_amount) {
         return EffectResult::kOk;
@@ -267,9 +269,7 @@ EffectResult effect_837_growing_drain(BattleContext* ctx, const EffectArgs& args
     const int bonus = miwen_drain_bonus(self);
     miwen_set_drain_bonus(self, std::min(bonus + growth, std::max(0, cap - base)));
     const int amount = std::min(base + bonus, cap);
-    const int drained = std::min(amount, foe.hp);
-    foe.hp -= drained;
-    g_core->heal_amount(ctx, owner, drained);
+    miwen_fixed_drain(ctx, owner, target, amount);
     return EffectResult::kOk;
 }
 
@@ -307,6 +307,9 @@ EffectResult effect_2059_immune_then_drain(BattleContext* ctx, const EffectArgs&
     // `clear_on_stage` 清掉、记账也随 pet 的 on_stage_storage 一起清零，于是"票没了但
     // 残留记账继续吃别人免疫票的事件"这条错路不会发生（重新上场再用技能才重新记账）。
     miwen_set_immune_remain(ctx->getPet(owner), counts);
+    // 监听跨换人，吸取量和来源则必须跟随本次授予。
+    auto& host = ctx->getPet(owner);
+    host.on_stage_storage[kMiwenFixedDrain] = drain;
     // 监听只挂一次（per side，plugin_storage 旗；WatcherScope::TEAM 跨切换存活）——
     // 每次使用都挂会累积监听器；这里由记账值驱动，记账为 0 时自然 no-op。
     const int watcher_key = 205901 + owner;
@@ -317,7 +320,7 @@ EffectResult effect_2059_immune_then_drain(BattleContext* ctx, const EffectArgs&
     ctx->event_center_.register_watcher(
         EventType::EVENT_ANOMALY_IMMUNED, owner, ctx->roundCount, /*duration_rounds=*/0,
         /*once=*/false,
-        [owner, target, drain](BattleContext* c, const BattleEvent& ev) {
+        [owner, target](BattleContext* c, const BattleEvent& ev) {
             if (!c || ev.target != owner) {
                 return;
             }
@@ -327,14 +330,8 @@ EffectResult effect_2059_immune_then_drain(BattleContext* ctx, const EffectArgs&
                 return;   // 无票（未使用过 / 已扣完 / 已下场被清）
             }
             miwen_set_immune_remain(host, remain - 1);
-            ElfPet& foe = c->getPet(target);
-            const int drained = std::min(drain, foe.hp);
-            if (drained > 0) {
-                foe.hp -= drained;
-                if (g_core && g_core->heal_amount) {
-                    g_core->heal_amount(c, owner, drained);
-                }
-            }
+            if (auto it = host.on_stage_storage.find(kMiwenFixedDrain); it != host.on_stage_storage.end())
+                miwen_fixed_drain(c, owner, target, std::any_cast<int>(it->second));
         },
         WatcherScope::TEAM);
     return EffectResult::kOk;
@@ -370,7 +367,14 @@ EffectResult effect_993_all_stats_burn_double(BattleContext* ctx, const EffectAr
         return EffectResult::kOk;
     }
     all_stats_up(ctx, owner, delta);
-    if (status == kBurnId && is_burn_effective(ctx, 1 - owner)) {
+    // 格劳瑞 实测：裁只遮蔽通用异常判定。
+    // 993 点名麻痹，带裁时仍读实际麻痹；其余使用者和烧伤感知不变。
+    const bool check_paralysis = ctx->getPet(owner).soulMark.id == kGlaMarkId
+        && status == static_cast<int>(AbnormalStatusId::Paralysis)
+        && gla_cai_get(g_core, ctx, 1 - owner) > 0;
+    if (status == kBurnId ? is_burn_effective(ctx, 1 - owner)
+        : check_paralysis ? has_real_status(ctx, 1 - owner, status)
+                          : g_core->has_active_anomaly(ctx, 1 - owner, status)) {
         all_stats_up(ctx, owner, delta);
     }
     return EffectResult::kOk;
@@ -462,14 +466,8 @@ EffectResult effect_1148_random_drain(BattleContext* ctx, const EffectArgs& args
     if (owner < 0 || owner > 1 || target < 0 || target > 1 || low <= 0 || high < low) {
         return EffectResult::kOk;
     }
-    ElfPet& foe = ctx->getPet(target);
-    if (foe.hp <= 0) {
-        return EffectResult::kOk;
-    }
     const int amount = choose_skill_range(*ctx, 1148, 0, owner, target, low, high, ChanceSingleton::SkipDraw);
-    const int drained = std::min(amount, foe.hp);
-    foe.hp -= drained;
-    g_core->heal_amount(ctx, owner, drained);
+    (void)absorb_hp::take(ctx, owner, target, amount, DamageKind::FIXED);
     return EffectResult::kOk;
 }
 
@@ -529,23 +527,7 @@ EffectResult effect_96_burn_power_double(BattleContext* ctx, const EffectArgs& a
     return EffectResult::kOk;
 }
 
-// ── 663 —— {0}回合内若对手使用攻击技能则{1}%使对手{2}（窗口 tick：args=[owner,chance,status]）──
-EffectResult effect_663_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3 || !g_core || !g_core->apply_anomaly) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    const int chance = args.int_args[1];
-    const int status = args.int_args[2];
-    const int opp = 1 - owner;
-    if (acting_side_of_bucket(ctx) != opp || !executed_skill_is_attack(ctx, opp)
-        || !roll_skill_percent(*ctx, 663, 0, owner, opp, chance)) {
-        return EffectResult::kOk;
-    }
-    g_core->apply_anomaly(ctx, opp, status, random_anomaly_duration(), owner);
-    return EffectResult::kOk;
-}
-
+// 663 按对方实际使用的技能类别触发，窗口属于施放者。
 EffectResult effect_663_window(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 5) {
         return EffectResult::kOk;
@@ -555,30 +537,18 @@ EffectResult effect_663_window(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    const std::vector<int> tick_args{owner, args.int_args[3], args.int_args[4]};
-    register_round_effect(ctx, State::BATTLE_FIRST_AFTER_ACTION, owner, 663, rounds, tick_args,
-                          &effect_663_tick);
-    register_round_effect(ctx, State::BATTLE_SECOND_AFTER_ACTION, owner, 663, rounds, tick_args,
-                          &effect_663_tick);
+    const int chance = args.int_args[3], status = args.int_args[4];
+    limited_skill::during(ctx, owner, 663, EventType::EVENT_SKILL_USED, rounds,
+        [owner, chance, status](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != 1 - owner || ev.used_attribute) return;
+            g_core->apply_anomaly_checked(c, ev.actor, status, random_anomaly_duration(),
+                                          owner, chance, ChanceSource::Skill);
+        });
     return EffectResult::kOk;
 }
 
 // ── 800 —— {0}回合内若对手使用属性技能，则下{1}回合自身受到的伤害不超过{2}（窗口 tick）──
-EffectResult effect_800_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    const int next_rounds = args.int_args[1];
-    const int cap = args.int_args[2];
-    const int opp = 1 - owner;
-    if (acting_side_of_bucket(ctx) != opp || next_rounds <= 0 || cap <= 0
-        || !executed_skill_this_round(ctx, opp)) {
-        return EffectResult::kOk;
-    }
-    if (executed_skill_is_attack(ctx, opp)) {
-        return EffectResult::kOk;   // 本次用的不是属性技能（实际物化类型，判据统一 2026-10-03）
-    }
+void cap_after_attribute(BattleContext* ctx, int owner, int next_rounds, int cap) {
     // 下{1}回合 CAP（显式绝对窗口；重复触发叠同款条目，效果幂等）。
     const int start = ctx->roundCount + 1;
     const int expire = start + next_rounds;
@@ -604,7 +574,6 @@ EffectResult effect_800_tick(BattleContext* ctx, const EffectArgs& args) {
                 d.final = cap;
             }
         });
-    return EffectResult::kOk;
 }
 
 EffectResult effect_800_window(BattleContext* ctx, const EffectArgs& args) {
@@ -616,11 +585,12 @@ EffectResult effect_800_window(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    const std::vector<int> tick_args{owner, args.int_args[3], args.int_args[4]};
-    register_round_effect(ctx, State::BATTLE_FIRST_AFTER_ACTION, owner, 800, rounds, tick_args,
-                          &effect_800_tick);
-    register_round_effect(ctx, State::BATTLE_SECOND_AFTER_ACTION, owner, 800, rounds, tick_args,
-                          &effect_800_tick);
+    const int duration = args.int_args[3], cap = args.int_args[4];
+    limited_skill::during(ctx, owner, 800, EventType::EVENT_SKILL_USED, rounds,
+        [owner, duration, cap](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor == 1-owner && ev.used_attribute && duration > 0 && cap > 0)
+                cap_after_attribute(c, owner, duration, cap);
+        });
     return EffectResult::kOk;
 }
 
@@ -694,25 +664,20 @@ EffectResult effect_1032_break_then_seal_attack(BattleContext* ctx, const Effect
     if (owner < 0 || owner > 1 || target < 0 || target > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    if (!ctx->rule_center_.has_round_type(target)) {
-        return EffectResult::kOk;   // 消除没成功 → 不封
-    }
-    if (g_core->break_round_effects) {
-        g_core->break_round_effects(ctx, target);
+    if (!g_core->break_round_effects
+        || g_core->break_round_effects(ctx, target) != BreakResult::SUCCESS) {
+        return EffectResult::kOk;   // 消除没成功（含免断/无可消）→ 不封
     }
     if (g_core->seal_skill) {
-        g_core->seal_skill(ctx, /*source=*/owner, /*target=*/target, /*effect_id=*/1032,
-                           /*attribute=*/false, /*attack=*/true, /*count=*/0,
-                           /*duration_rounds=*/rounds, /*penetrable=*/true,
-                           /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                           /*chance_pct=*/100, /*consumed_when_pierced=*/false);
+        ctx->grant_skill_invalid(owner, target, -1, 1032, SealKind::SEAL_ATTACK, 0, rounds, false,
+                                 EffectScope::ON_STAGE, EffectWindowKind::NextRounds);
     }
     return EffectResult::kOk;
 }
 
-// ── 1845 —— 对手每损失{0}点体力则额外附加{1}点固定伤害（读管线后最终伤害，1306 同款）──
-EffectResult effect_1845_loss_fixed(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4 || !g_core || !g_core->fixed_damage) {
+// ── 1845 —— 对手每损失{0}点体力则额外附加{1}点固定伤害（只计本击实际损失，不计护盾）──
+EffectResult settle_1845(BattleContext* ctx, const EffectArgs& args) {
+    if (!ctx || !args.int_args || args.int_count < 5 || !g_core || !g_core->fixed_damage) {
         return EffectResult::kOk;
     }
     const int owner = args.int_args[0];
@@ -722,14 +687,31 @@ EffectResult effect_1845_loss_fixed(BattleContext* ctx, const EffectArgs& args) 
     if (owner < 0 || owner > 1 || target < 0 || target > 1 || per <= 0) {
         return EffectResult::kOk;
     }
-    const int dealt = ctx->resolvedDamage.final;
-    if (dealt <= 0) {
+    const int dealt = ctx->ws.round_taken_attack_damage[target] - args.int_args[4];
+    if (dealt <= 0 || ctx->getPet(target).hp <= 0) {
         return EffectResult::kOk;
     }
     const int amount = dealt / per * extra;
     if (amount > 0) {
         g_core->fixed_damage(ctx, target, amount);
     }
+    return EffectResult::kOk;
+}
+
+// 1845 的命中节点早于扣血，不能读上一击的快照。只登记本次行动的后置结算。
+EffectResult effect_1845_loss_fixed(BattleContext* ctx, const EffectArgs& args) {
+    EFFECT_ARG_GUARD(args.int_count >= 4 && args.int_args[2] > 0, 1845, args, "损失单位、固伤");
+    int owner = args.int_args[0];
+    State phase = ctx->is_second_mover(owner) ? State::BATTLE_SECOND_AFTER_ACTION
+                                             : State::BATTLE_FIRST_AFTER_ACTION;
+    const int target = args.int_args[1];
+    EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && target == 1 - owner, 1845, args, "行动双方");
+    EffectArgs bound(std::vector<int>{owner, target, args.int_args[2], args.int_args[3],
+                                      ctx->ws.round_taken_attack_damage[target]});
+    Effect fx(1845, 0, owner, 1, std::move(bound), &settle_1845);
+    auto ce = std::make_unique<ContinuousEffect>(fx, phase, owner, 1, ctx->roundCount);
+    ce->once_ = true;
+    ctx->register_skill_effect(phase, owner, std::move(ce));
     return EffectResult::kOk;
 }
 
@@ -752,8 +734,8 @@ EffectResult effect_1853_hood_with_burst(BattleContext* ctx, const EffectArgs& a
     const int watcher_key = kZhiyanHoodWatcherKey + owner;
     const int fired_key = kZhiyanHoodBreakFiredKey + owner;
     ctx->plugin_storage[fired_key] = 0;
-    if (!ctx->plugin_storage.count(watcher_key)) {
-        ctx->plugin_storage[watcher_key] = 1;
+    // 离场清罩时一起撤销监听。重上场重新获罩可以再挂。
+    if (ctx->getPet(owner).on_stage_storage.emplace(watcher_key, 1).second) {
         ctx->event_center_.register_watcher(
             EventType::EVENT_SHIELD_BROKEN, owner, ctx->roundCount, /*duration_rounds=*/0,
             /*once=*/false,
@@ -772,10 +754,10 @@ EffectResult effect_1853_hood_with_burst(BattleContext* ctx, const EffectArgs& a
                 if (g_core && g_core->deal_pink_damage) {
                     g_core->deal_pink_damage(c, target,
                                              pet_max_hp_of(c->getPet(target)) / denom,
-                                             DamageKind::PERCENT, owner);
+                                             DamageKind::PERCENT_VALUE, owner);  // 已按最大体力折成点数
                 }
             },
-            WatcherScope::TEAM);
+            WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner]);
     }
     return EffectResult::kOk;
 }
@@ -790,8 +772,8 @@ EffectResult effect_1355_crit_immune(BattleContext* ctx, const EffectArgs& args)
     if (owner < 0 || owner > 1 || counts <= 0) {
         return EffectResult::kOk;
     }
-    DamageSnapshot& d = ctx->resolvedDamage;
-    if (!d.isRed || !d.isCrit) {
+    // 命中时已判定暴击；伤害快照此刻可能仍是上一招。
+    if (!ctx->crit_happened[owner]) {
         return EffectResult::kOk;
     }
     ctx->rule_center_.grant_immune(
@@ -859,7 +841,7 @@ EffectResult effect_1115_clear_drops_then_seal(BattleContext* ctx, const EffectA
     if (g_core->seal_skill) {
         g_core->seal_skill(ctx, /*source=*/owner, /*target=*/target, /*effect_id=*/1115,
                            /*attribute=*/false, /*attack=*/true, /*count=*/counts,
-                           /*duration_rounds=*/0, /*penetrable=*/true,
+                           /*duration_rounds=*/0, /*penetrable=*/false,
                            /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
                            /*chance_pct=*/100, /*consumed_when_pierced=*/false);
     }
@@ -868,6 +850,8 @@ EffectResult effect_1115_clear_drops_then_seal(BattleContext* ctx, const EffectA
 
 // ── 1378 —— 全属性+{0}，{1}%概率翻倍，未触发则{2}回合内每回合按六槽增量补（窗口 tick）──
 // tick args=[owner, d0..d5]（六项能力等级增量，index = kAbilityLevelIndex）。
+// 每回合只补一次：窗口里再放一次时，回合开始已补过的这一轮不重复补。
+constexpr int k1378TickRoundKey = 990137801;
 EffectResult effect_1378_deltas_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 7 || !g_core || !g_core->stat_change) {
         return EffectResult::kOk;
@@ -876,6 +860,11 @@ EffectResult effect_1378_deltas_tick(BattleContext* ctx, const EffectArgs& args)
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
+    std::any& ticked = ctx->getPet(owner).on_stage_storage[k1378TickRoundKey];
+    if (any_int_or(ticked, -1) == ctx->roundCount) {
+        return EffectResult::kOk;
+    }
+    ticked = ctx->roundCount;
     for (int i = 0; i < 6; ++i) {
         const int delta = args.int_args[1 + i];
         if (delta != 0) {
@@ -901,10 +890,13 @@ EffectResult effect_1378_all_stats_chance_double(BattleContext* ctx, const Effec
         all_stats_up(ctx, owner, delta);
         return EffectResult::kOk;
     }
-    const std::vector<int> tick_args{owner, args.int_args[5], args.int_args[6], args.int_args[7],
-                                     args.int_args[8], args.int_args[9], args.int_args[10]};
-    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, owner, 1378, rounds, tick_args,
-                                &effect_1378_deltas_tick);
+    std::vector<int> tick_args{owner, args.int_args[5], args.int_args[6], args.int_args[7],
+                               args.int_args[8], args.int_args[9], args.int_args[10]};
+    // 圣谕邪魇 M3-2、实测与参考镜像实走：未翻倍的首次提升随技能发生，
+    // 后手也不推迟。下一回合起只剩 rounds-1 次。
+    effect_1378_deltas_tick(ctx, EffectArgs(tick_args));
+    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, owner, 1378, rounds - 1,
+                                std::move(tick_args), &effect_1378_deltas_tick);
     return EffectResult::kOk;
 }
 
@@ -1006,8 +998,16 @@ EffectResult effect_2240_dispel_amp(BattleContext* ctx, const EffectArgs& args) 
     if (owner < 0 || owner > 1 || pct == 0) {
         return EffectResult::kOk;
     }
+    // 术语一览·六① 2240、环·源 M1-4、尤纳斯 实测：解除成功改变本招威力。
+    // 不占通用增伤乘区。环·源持免伤且无异常时由 2566 单独处理。
     if (g_core->dispel_active_anomalies(ctx, owner) > 0) {
-        ctx->ws.damage_add_pct[owner] += static_cast<float>(pct);
+        // 保留烧伤减半带来的半点；没有威力的招式不动。
+        auto& power = ctx->ws.skill_power_view[owner];
+        if (power.value > 0) {
+            const double boosted = (power.value + power.fraction) * (100 + pct) / 100;
+            power = static_cast<int>(boosted);
+            power.fraction = boosted - power.value;
+        }
     }
     return EffectResult::kOk;
 }
@@ -1049,8 +1049,7 @@ EffectResult effect_1605_chance_status(BattleContext* ctx, const EffectArgs& arg
 }
 
 // ── 783 —— {0}回合内自身能力提升状态被消除或吸取时附加对手最大体力1/{1}的百分比伤害 ──
-// 检测点 = EVENT_STAT_CHANGED（所有改等级路径的唯一落点）：本方正等级被压低即命中
-// （消除/吸取/反转全走 write_ability_level）。
+// 无极圣武 M8-2：一次消除或吸取只反一次，不按改动的能力项数重复结算。
 EffectResult effect_783_boost_lost_pink(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 4 || !g_core) {
         return EffectResult::kOk;
@@ -1062,24 +1061,12 @@ EffectResult effect_783_boost_lost_pink(BattleContext* ctx, const EffectArgs& ar
     if (owner < 0 || owner > 1 || target < 0 || target > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_STAT_CHANGED, owner, ctx->roundCount, rounds,
-        /*once=*/false,
+    limited_skill::during(ctx, owner, 783, EventType::EVENT_STAT_BOOSTS_LOST, rounds,
         [owner, target, denom](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != owner) {
-                return;
-            }
-            const int before = ev.level_after - ev.level_delta;
-            if (before <= 0 || ev.level_after >= before) {
-                return;   // 只认"正等级被压低"
-            }
-            if (g_core && g_core->deal_pink_damage) {
-                g_core->deal_pink_damage(c, target,
-                                         pet_max_hp_of(c->getPet(target)) / denom,
-                                         DamageKind::PERCENT, owner);
-            }
-        },
-        WatcherScope::TEAM);
+            if (ev.target != owner || !g_core->deal_pink_damage) return;
+            const int amount = pet_max_hp_of(c->getPet(target)) / denom;
+            g_core->deal_pink_damage(c, target, amount, DamageKind::PERCENT_VALUE, owner);
+        });
     return EffectResult::kOk;
 }
 
@@ -1097,7 +1084,7 @@ EffectResult effect_1676_tick(BattleContext* ctx, const EffectArgs& args) {
     }
     bool landed = false;
     if (roll_skill_percent(*ctx, 1676, 0, owner, 1 - owner, chance)) {
-        landed = anomaly_landed(g_core->apply_anomaly(ctx, 1 - owner, status,
+        landed = anomaly_triggered(g_core->apply_anomaly(ctx, 1 - owner, status,
                                                       random_anomaly_duration(), owner));
     }
     if (!landed && up != 0) {
@@ -1116,9 +1103,9 @@ EffectResult effect_1676_window(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     const std::vector<int> tick_args{owner, args.int_args[3], args.int_args[4], args.int_args[5]};
-    register_round_effect(ctx, State::BATTLE_FIRST_AFTER_ACTION, owner, 1676, rounds, tick_args,
+    register_window_from_now(ctx, State::BATTLE_FIRST_AFTER_ACTION, owner, 1676, rounds, tick_args,
                           &effect_1676_tick);
-    register_round_effect(ctx, State::BATTLE_SECOND_AFTER_ACTION, owner, 1676, rounds, tick_args,
+    register_window_from_now(ctx, State::BATTLE_SECOND_AFTER_ACTION, owner, 1676, rounds, tick_args,
                           &effect_1676_tick);
     return EffectResult::kOk;
 }
@@ -1136,10 +1123,10 @@ EffectResult effect_1674_tick(BattleContext* ctx, const EffectArgs& args) {
     if (acting_side_of_bucket(ctx) != owner || !used_skill_this_round(ctx, owner) || denom <= 0) {
         return EffectResult::kOk;
     }
-    const int before = ctx->getPet(opp).hp;
-    g_core->drain_hp(ctx, owner, opp, denom);
-    if (ctx->getPet(opp).hp == before) {
-        g_core->deal_true_damage(ctx, opp, true_amount, owner);   // 一点没吸进去 → 真伤补刀
+    const auto taken = absorb_hp::take(ctx, owner, opp, max_hp_of(ctx, opp) / denom,
+                                       DamageKind::PERCENT_VALUE);
+    if (taken.immune && ctx->getPet(opp).hp > 0) {
+        g_core->deal_true_damage(ctx, opp, true_amount, owner);   // 对手免疫百分比伤害；护罩吃完不算
     }
     return EffectResult::kOk;
 }
@@ -1154,33 +1141,8 @@ EffectResult effect_1674_window(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     const std::vector<int> tick_args{owner, args.int_args[3], args.int_args[4]};
-    register_round_effect(ctx, State::BATTLE_FIRST_AFTER_ACTION, owner, 1674, rounds, tick_args,
-                          &effect_1674_tick);
-    register_round_effect(ctx, State::BATTLE_SECOND_AFTER_ACTION, owner, 1674, rounds, tick_args,
-                          &effect_1674_tick);
-    return EffectResult::kOk;
-}
-
-// ── 2198 —— 双方任意一方处于护盾状态时{0}%令对手{1} ──
-EffectResult effect_2198_shield_status(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4 || !g_core || !g_core->apply_anomaly) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    const int target = args.int_args[1];
-    const int chance = args.int_args[2];
-    const int status = args.int_args[3];
-    // Keep the legacy roll before the shield check.
-    if (owner < 0 || owner > 1 || target < 0 || target > 1
-        || !roll_skill_percent(*ctx, 2198, 0, owner, target, chance)) {
-        return EffectResult::kOk;
-    }
-    const bool any_shield = !ctx->getPet(0).shield_bank_.empty()
-                         || !ctx->getPet(1).shield_bank_.empty();
-    if (!any_shield) {
-        return EffectResult::kOk;
-    }
-    g_core->apply_anomaly(ctx, target, status, random_anomaly_duration(), owner);
+    register_cast_window<effect_1674_tick>(ctx, State::BATTLE_FIRST_AFTER_ACTION, owner, 1674, rounds, tick_args);
+    register_cast_window<effect_1674_tick>(ctx, State::BATTLE_SECOND_AFTER_ACTION, owner, 1674, rounds, tick_args);
     return EffectResult::kOk;
 }
 
@@ -1217,12 +1179,12 @@ EffectResult effect_909_first_status_or_fixed(BattleContext* ctx, const EffectAr
     const int chance = args.int_args[2];
     const int status = args.int_args[3];
     const int fixed = args.int_args[4];
-    if (owner < 0 || owner > 1 || target < 0 || target > 1 || !acting_side_is_first(ctx)) {
+    if (owner < 0 || owner > 1 || target < 0 || target > 1) {
         return EffectResult::kOk;
     }
     bool landed = false;
-    if (roll_skill_percent(*ctx, 909, 0, owner, target, chance) && g_core->apply_anomaly) {
-        landed = anomaly_landed(g_core->apply_anomaly(ctx, target, status,
+    if (acting_side_is_first(ctx) && roll_skill_percent(*ctx, 909, 0, owner, target, chance) && g_core->apply_anomaly) {
+        landed = anomaly_triggered(g_core->apply_anomaly(ctx, target, status,
                                                       random_anomaly_duration(), owner));
     }
     if (!landed && fixed > 0 && g_core->fixed_damage) {
@@ -1243,11 +1205,8 @@ EffectResult effect_919_second_seal_attribute(BattleContext* ctx, const EffectAr
         || acting_side_is_first(ctx)) {
         return EffectResult::kOk;   // 本方是先手 → 不是"后出手"（2026-10-01 修正反置守卫）
     }
-    g_core->seal_skill(ctx, /*source=*/owner, /*target=*/target, /*effect_id=*/919,
-                       /*attribute=*/true, /*attack=*/false, /*count=*/0,
-                       /*duration_rounds=*/rounds, /*penetrable=*/true,
-                       /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                       /*chance_pct=*/100, /*consumed_when_pierced=*/false);
+    ctx->grant_skill_invalid(owner, target, -1, 919, SealKind::SEAL_ATTRIBUTE, 0, rounds, true,
+                                 EffectScope::ON_STAGE, EffectWindowKind::NextRounds);
     return EffectResult::kOk;
 }
 
@@ -1261,7 +1220,7 @@ EffectResult effect_2105_vanish_first_dead(BattleContext* ctx, const EffectArgs&
     if (owner < 0 || owner > 1 || target < 0 || target > 1) {
         return EffectResult::kOk;
     }
-    if (ctx->getPet(target).hp > 0) {
+    if (ctx->getPet(target).hp <= 0) {
         return EffectResult::kOk;   // 击败了对手 → 不消逝（1307 同款时点判活）
     }
     for (int slot = 0; slot < 6; ++slot) {
@@ -1289,20 +1248,12 @@ EffectResult effect_1959_break_burn_or_double(BattleContext* ctx, const EffectAr
     if (owner < 0 || owner > 1 || target < 0 || target > 1) {
         return EffectResult::kOk;
     }
-    const bool had_round = ctx->rule_center_.has_round_type(target);
-    if (g_core->break_round_effects) {
-        g_core->break_round_effects(ctx, target);
-    }
-    if (had_round) {
-        bool landed = false;
-        if (roll_skill_percent(*ctx, 1959, 0, owner, target, chance) && g_core->apply_anomaly) {
-            landed = anomaly_landed(g_core->apply_anomaly(ctx, target, status,
-                                                          random_anomaly_duration(), owner));
-        }
-        // "未触发则翻倍"只对"消除成功但异常没中"生效；消除本身没成功不翻倍。
-        if (!landed) {
-            ctx->ws.damage_add_pct[owner] += 100.0f;
-        }
+    // 实测未消不翻倍，消除成功后才翻倍。
+    if (g_core->break_round_effects(ctx, target) != BreakResult::SUCCESS)
+        return EffectResult::kOk;
+    if (!anomaly_triggered(g_core->apply_anomaly_checked(
+            ctx, target, status, random_anomaly_duration(), owner, chance, ChanceSource::Skill))) {
+        amp_extra(ctx, owner, 100);
     }
     return EffectResult::kOk;
 }
@@ -1347,44 +1298,34 @@ EffectResult effect_2419_dispel_both_yanshou(BattleContext* ctx, const EffectArg
     if (owner < 0 || owner > 1 || target < 0 || target > 1) {
         return EffectResult::kOk;
     }
-    // 先盘点对手侧（剩余回合数），再解除双方。
-    int opp_total = 0;
-    int opp_non_burn = 0;
-    int opp_burn_rounds = 0;
-    for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
-        if (!has_real_status(ctx, target, id)) {
-            continue;
+    // “解除双方……其中”只统计真正解除掉的异常，包含双方。
+    int total = 0, non_burn = 0, burn_rounds = 0;
+    for (int side : {owner, target}) {
+        std::array<int, kOfficialAbnormalStatusMaxId + 1> before{};
+        for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
+            if (has_real_status(ctx, side, id))
+                before[id] = ctx->abnormal_status_end_round[side][id] - ctx->roundCount;
         }
-        const int remaining = ctx->abnormal_status_end_round[target][id] - ctx->roundCount;
-        ++opp_total;
-        if (id == kBurnId) {
-            opp_burn_rounds += remaining;
-        } else {
-            ++opp_non_burn;
+        g_core->dispel_active_anomalies(ctx, side);
+        for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
+            if (before[id] <= 0 || has_real_status(ctx, side, id)) continue;
+            ++total;
+            if (id == kBurnId) burn_rounds += before[id];
+            else ++non_burn;
         }
     }
-    (void)g_core->dispel_active_anomalies(ctx, owner);
-    const int opp_dispelled = g_core->dispel_active_anomalies(ctx, target);
-    if (opp_dispelled <= 0) {
-        return EffectResult::kOk;   // 对手侧没解除到 → "触发成功"不成立
-    }
-    // 减免比例 = 非烧伤个数 / 总个数（对手 2 回合内体力恢复效果减少）。
-    if (opp_non_burn > 0) {
-        const int pct = 100 * opp_non_burn / opp_total;
+    if (non_burn > 0) {
+        const int pct = 100 * non_burn / total;
         const int start = ctx->round_effect_start_round(owner, 2, EffectWindowKind::InRounds);
         const int expire = start + 2;
         const std::vector<int> tick_args{target, pct, expire};
+        if (start == ctx->roundCount) ctx->heal_mod_pct[target] = -pct;
         register_round_effect(ctx, State::BATTLE_ROUND_START, owner, 2419, 2, tick_args,
                               &effect_2419_healmod_tick);
-        // 回合结束清零槽（独立 effect_id 占桶；expire 判定内才清，不干扰别家 heal_mod）。
         register_round_effect(ctx, State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END, owner, 241902, 2, tick_args,
                               &effect_2419_healmod_clear);
     }
-    // 神惧劫炎：回合数 = 对手被解除烧伤的剩余回合合计（"其中"取对手侧读法，记档待实测）。
-    if (opp_burn_rounds > 0) {
-        ElfPet& host = ctx->getPet(owner);
-        yanshou_gain_shenju(host, opp_burn_rounds);
-    }
+    if (burn_rounds > 0) yanshou_gain_shenju(ctx->getPet(owner), burn_rounds);
     return EffectResult::kOk;
 }
 
@@ -1430,8 +1371,9 @@ EffectResult effect_1820_low_damage_true(BattleContext* ctx, const EffectArgs& a
     if (owner < 0 || owner > 1 || target < 0 || target > 1) {
         return EffectResult::kOk;
     }
+    // DES 598、1820：有效命中被挡成 0 仍低于阈值，失效招不会注册此分支。
     const DamageSnapshot& d = ctx->resolvedDamage;
-    if (!d.isRed || d.final <= 0 || d.final >= threshold) {
+    if (d.attackerId != owner || d.defenderId != target || !d.isRed || d.final >= threshold) {
         return EffectResult::kOk;
     }
     g_core->deal_true_damage(ctx, target, amount, owner);
@@ -1465,7 +1407,7 @@ EffectResult effect_2_low_hp_power_double(BattleContext* ctx, const EffectArgs& 
 // ── 53 —— {0}回合攻击伤害是正常状态下的{1}倍（集火 20259）──
 // "正常状态下的N倍" = **乘法**通道（非通用增伤）：走 AMP_EXTRA 槽（pct = (N−1)×100，
 // 见 effect_set_damage_amp_extra 注释）。窗口沿用 in_rounds 首回合生效套路：
-// **立即写当回合 ws**（先手当回合即受益）+ 余下回合由 ROUND_START tick 重写。
+// 由公共窗口按完整时长判起点。开始时点已过，只有窗口从本轮开始才补写一次。
 EffectResult effect_53_damage_multiplier(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 4) {
         return EffectResult::kOk;
@@ -1477,40 +1419,15 @@ EffectResult effect_53_damage_multiplier(BattleContext* ctx, const EffectArgs& a
         return EffectResult::kOk;
     }
     const std::vector<int> tick_args{self, 1 - self, (mult - 1) * 100};
-    effect_set_damage_amp_extra(ctx, EffectArgs(tick_args));   // 当回合立即生效
-    if (rounds > 1) {
-        register_round_effect(ctx, State::BATTLE_ROUND_START, self, 53, rounds - 1, tick_args,
-                              &effect_set_damage_amp_extra);
+    const int start = register_round_effect(ctx, State::BATTLE_ROUND_START, self, 53,
+                                            rounds, tick_args, &effect_set_damage_amp_extra);
+    if (start == ctx->roundCount) {
+        effect_set_damage_amp_extra(ctx, EffectArgs(tick_args));
     }
     return EffectResult::kOk;
 }
 
 // ── 1268 —— 击败对手则下回合开始后随机附加**烧伤/冻伤/中毒**中的{0}种异常（忷魔涸焦血 38283）──
-// 结构与盖亚 826（当回合击败对手则下回合开始后随机附加{0}种）同款：MOVER_DEATH 桶探测立旗
-// （对手 0 血 + last_damage_actor=自己）+ NextRounds 的 ROUND_START 消费。差别只在**池固定
-// 三种**（烧伤 2 / 冻伤 5 / 中毒 1），不是全池。
-constexpr int k1268ArmKeyBase = 1268200;   // +owner：击败旗（plugin_storage）
-
-EffectResult effect_1268_arm(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 1) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    if (owner < 0 || owner > 1) {
-        return EffectResult::kOk;
-    }
-    const int opp = 1 - owner;
-    const int slot = ctx->on_stage[opp];
-    if (slot < 0 || slot >= 6 || ctx->seerRobot[opp].elfPets[slot].hp > 0) {
-        return EffectResult::kOk;
-    }
-    if (ctx->last_damage_actor[opp][slot] != owner) {
-        return EffectResult::kOk;   // 不是自己击败的
-    }
-    ctx->plugin_storage[k1268ArmKeyBase + owner] = 1;
-    return EffectResult::kOk;
-}
-
 EffectResult effect_1268_apply(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 2 || !g_core
         || !g_core->attach_random_anomalies) {
@@ -1521,11 +1438,6 @@ EffectResult effect_1268_apply(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || count <= 0) {
         return EffectResult::kOk;
     }
-    const auto it = ctx->plugin_storage.find(k1268ArmKeyBase + owner);
-    if (it == ctx->plugin_storage.end() || any_int_or(it->second) == 0) {
-        return EffectResult::kOk;   // 上回合没击败对手：旗不在
-    }
-    ctx->plugin_storage.erase(it);
     const std::vector<int> pool{kBurnId, static_cast<int>(AbnormalStatusId::Frostbite),
                                static_cast<int>(AbnormalStatusId::Poison)};
     // 不重复挑选（原语内做）→ "{0}种"在 3 种池里即 3 种全给。
@@ -1543,16 +1455,14 @@ EffectResult effect_1268_window(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || count <= 0) {
         return EffectResult::kOk;
     }
-    // 本回合的死亡探测（两个 MOVER_DEATH 时点都挂——击败发生在哪个出手位都算）
-    const std::vector<int> arm_args{owner};
-    register_round_effect(ctx, State::BATTLE_FIRST_MOVER_DEATH, owner, 1268, 1, arm_args,
-                          &effect_1268_arm);
-    register_round_effect(ctx, State::BATTLE_SECOND_MOVER_DEATH, owner, 1268, 1, arm_args,
-                          &effect_1268_arm);
-    // 下回合开始后消费（NextRounds：本回合不算）
-    const std::vector<int> apply_args{owner, count};
-    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, owner, 1268, 1, apply_args,
-                                &effect_1268_apply);
+    // 只观察本回合的真实击败。未击败就没有下回合可断的效果（17506、17509、17510）。
+    limited_skill::watch(ctx, owner, 1268, EventType::EVENT_OPPONENT_DEFEATED, WatcherScope::ON_STAGE, 1,
+        [owner, count](BattleContext* battle, const BattleEvent& event) {
+            if (event.actor != owner || event.target != 1 - owner) return false;
+            register_next_rounds_effect(battle, State::BATTLE_ROUND_START, owner, 1268, 1,
+                                        {owner, count}, &effect_1268_apply);
+            return true;
+        });
     return EffectResult::kOk;
 }
 
@@ -1597,7 +1507,6 @@ SKILL_EFFECT(1605, effect_1605_chance_status);
 SKILL_EFFECT(783, effect_783_boost_lost_pink);
 SKILL_EFFECT(1676, effect_1676_window);
 SKILL_EFFECT(1674, effect_1674_window);
-SKILL_EFFECT(2198, effect_2198_shield_status);
 SKILL_EFFECT(2199, effect_2199_hood_status);
 SKILL_EFFECT(909, effect_909_first_status_or_fixed);
 SKILL_EFFECT(919, effect_919_second_seal_attribute);

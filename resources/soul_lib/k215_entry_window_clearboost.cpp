@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K215 登场窗受击消强族 —— effect 276（1 宏 1 行，零参）
 //
 // 行清单（tools/soul_effects_dump.py 276，2026-10-07）：
@@ -5,7 +6,7 @@
 // 实现：双节点——
 //   ① ENTER 记账节点（每次登场重记，不复用 watcher 的一次性旗）：plugin_storage
 //      [kEnterKeyBase+owner] = roundCount（「登场3回合内」以持有方在场起算）；
-//   ② early arm 挂 EVENT_TAKE_DAMAGE watcher（arm-once 旗标）：ev.target==own &&
+//   ② arm 挂 EVENT_TAKE_DAMAGE watcher（每次登场一份）：ev.target==own &&
 //      ev.state∈攻击伤害时点（K2 262「受到攻击」同门）&& amount>0 →
 //      roundCount - 登场回合 < 3（含登场回合共 3 回合窗）→
 //      clear_stat_boosts(ev.actor)（受击方清攻方正等级）。
@@ -17,17 +18,7 @@
 
 namespace {
 
-constexpr int kWiredKeyBase = 990721000;   // +宏*10+owner：watcher 已挂旗标
 constexpr int kEnterKeyBase = 990722000;   // +owner：登场回合账本
-
-bool watcher_wired(BattleContext* ctx, int macro, int owner) {
-    const int key = kWiredKeyBase + macro * 10 + owner;
-    if (ctx->plugin_storage.count(key)) {
-        return true;
-    }
-    ctx->plugin_storage.emplace(key, 1);
-    return false;
-}
 
 // ── effect 276：登场 3 回合内受击 → 消攻方强化 ─────────────────────────────
 
@@ -48,7 +39,7 @@ EffectResult k215_276_arm(BattleContext* ctx, const SoulNodeArgs& a) {
         return EffectResult::kOk;
     }
     const int owner = a.owner;
-    if (owner < 0 || owner > 1 || watcher_wired(ctx, 276, owner)) {
+    if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
     ctx->event_center_.register_watcher(
@@ -75,7 +66,7 @@ EffectResult k215_276_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             }
             (void)g_core->clear_stat_boosts(wctx, ev.actor);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], 276);
     return EffectResult::kOk;
 }
 
@@ -84,4 +75,4 @@ EffectResult k215_276_arm(BattleContext* ctx, const SoulNodeArgs& a) {
 // ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +1（只增不改，双节点）────────
 SOUL_PROGRAM(276, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k215_276_enter_record),
                    SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k215_276_arm,
-                             /*once=*/false, /*early=*/true)});
+                             /*once=*/false, /*early=*/false)});

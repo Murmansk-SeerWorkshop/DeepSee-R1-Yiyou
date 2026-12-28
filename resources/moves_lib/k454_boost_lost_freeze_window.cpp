@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K454 · 自强被消/被吸冻结窗 —— 1389×6（2026-11-10，worktree ~/.agent-workspaces/workspaces/sbs-local/k454）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -60,6 +61,8 @@
 // 场景回归：test/scenario/scenario_8410_k454.cpp（8410-8419 号段）。
 
 #include "common.h"
+#include "limited_skill.h"
+#include "add09_carrier.h"
 
 namespace {
 
@@ -78,20 +81,6 @@ constexpr int k1389BreakCbIdKey  = 1013890002;  // +2*side：活跃被断补偿�
 int k1389_stor(const BattleContext* ctx, int key) {
     const auto it = ctx->plugin_storage.find(key);
     return it == ctx->plugin_storage.end() ? 0 : any_int_or(it->second);
-}
-
-// "未触发"判定（J8 1348 同款保守档）：落地=SUCCESS/替换/延长/转化；
-// 免疫/被挡/抗性/弹回/掷点未中/目标死亡均记未触发。
-inline bool k1389_anomaly_landed(ApplyAnomalyResult r) {
-    switch (r) {
-        case ApplyAnomalyResult::SUCCESS:
-        case ApplyAnomalyResult::REPLACED_EXISTING:
-        case ApplyAnomalyResult::DURATION_EXTENDED:
-        case ApplyAnomalyResult::CONVERTED:
-            return true;
-        default:
-            return false;
-    }
 }
 
 // 锚 tick：no-op——锚的存在性即窗口（回合类计数条目，可被对手断回合清除）；
@@ -137,6 +126,10 @@ EffectResult effect_1389_boost_lost_freeze_window(BattleContext* ctx, const Effe
         ctx->event_center_.remove_watcher(old_break);
     }
 
+    limited_skill::otherwise(ctx, self, 1389, rounds, {},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            g_core->break_round_effects(c, foe);
+        });
     // ① 锚：InRounds {0} 回合窗口（进 self 名下回合类可清集合）
     (void)register_round_effect(ctx, State::BATTLE_ROUND_START, self, /*effect_id=*/1389,
                                 rounds, {self, opp, chance, anomaly}, &k1389_window_tick);
@@ -150,9 +143,10 @@ EffectResult effect_1389_boost_lost_freeze_window(BattleContext* ctx, const Effe
                 || !g_core->break_round_effects) {
                 return;   // 只吃"自身"能力提升被消/被吸（kind=0/1 都算，804/998 同款）
             }
+            limited_skill::responded(c, self, 1389);
             const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                 c, opp, anomaly, random_anomaly_duration(), self, chance, ChanceSource::Skill);
-            if (!k1389_anomaly_landed(r)) {
+            if (!anomaly_triggered(r)) {
                 // 未触发（掷点未中/被免疫/被挡/抗性/弹回/目标死亡）→ 消除对手回合类
                 // （1348 landed==0 保守补偿同款；成功落地不消）
                 (void)g_core->break_round_effects(c, opp);

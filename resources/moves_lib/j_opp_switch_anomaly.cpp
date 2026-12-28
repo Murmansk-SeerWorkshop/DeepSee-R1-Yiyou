@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J212 · 对手主动切换异常窗族 —— 1 宏/10 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -10,6 +11,7 @@
 //     CHOOSE_PET 实际换槽时 emit；死亡换宠走 perform_switch 但明确不 emit SWAP）——
 //     所以不需要 1510 的 pet_death_notified 判据，事件面天然就是"主动切换"。
 //   - drain 时 perform_switch 已完成，getPet(target) = **登场的新宠**，时点即"出战时"。
+//   - 绑对方场地：施放方换下、被断回合都不影响（seer-fight-lab《帝皇铠甲》M1-4，按解包推断，无实机）。
 //   - 概率走 apply_anomaly_checked（申报制，受亮节闸门管辖）；{1}=0 在位即消费（红线7：
 //     不写成 `>0` 守卫把显式 0 关闸档变成参数非法）。
 //   - 异常时长走 random_anomaly_duration()（当前恒 2，与既有施加族一致）。
@@ -23,7 +25,7 @@
 // overrides 无行 ③moves_lib 并集（含 kbatch worktree）无注册——真缺口。
 // 场景回归：test/scenario/scenario_5390_opp_switch_anomaly.cpp（号段 5390-5399）。
 
-#include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -44,21 +46,17 @@ EffectResult effect_2040_opp_switch_anomaly(BattleContext* ctx, const EffectArgs
     // 红线7：概率在位即消费（0 = 显式关闸档，仍注册窗、掷点必败——不得当非法参数）。
     EFFECT_ARG_GUARD(chance >= 0 && chance <= 100, 2040, args, "需要 概率 ∈ [0,100]");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 2040, args, "需要 异常码 ∈ [0,43]");
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_SWAP, owner, ctx->roundCount, /*duration_rounds=*/rounds,
-        /*once=*/false,
+    // 实测在施放者身上，不能留成整队监听。
+    limited_skill::during(ctx, owner, 2040, EventType::EVENT_SWAP, rounds,
         [owner, target, chance, anomaly](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.actor != target || !g_core || !g_core->apply_anomaly_checked) {
-                return;
-            }
+            if (!c || ev.actor != target || !g_core || !g_core->apply_anomaly_checked) return;
             // SWAP 已在 perform_switch 之后 emit：此时在场者就是登场的新宠。
             if (c->getPet(target).hp <= 0) {
                 return;
             }
             (void)g_core->apply_anomaly_checked(c, target, anomaly, random_anomaly_duration(),
                                                 owner, chance, ChanceSource::Skill);
-        },
-        WatcherScope::TEAM);
+        });
     return EffectResult::kOk;
 }
 

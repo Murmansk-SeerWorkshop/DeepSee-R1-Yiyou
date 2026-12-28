@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D 组批产 · D3（2026-09-28，night-3；工单：docs_local/docs/05-任务清单/技能组批产工单.md）
 //
 //   王之哈莫 3022 第五技 王·龙子盛威决 19230 缺失效果：
@@ -74,22 +75,21 @@ EffectResult effect_883_pool_hit(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || foe < 0 || foe > 1 || per_hit <= 0 || cap <= 0) {
         return EffectResult::kOk;
     }
+    const int version = ctx->watcher_valid_id[owner];
+    if (!ctx->plugin_storage.count(k883ArmedKey+owner) || storage_int(ctx,k883ArmedKey+owner)!=version)
+        ctx->plugin_storage[k883PoolKey+owner]=0;
     int pool = storage_int(ctx, k883PoolKey + owner);
     pool = std::min(cap, pool + per_hit);
     ctx->plugin_storage[k883PoolKey + owner] = pool;
-    if (storage_int(ctx, k883ArmedKey + owner) == 0) {
-        ctx->plugin_storage[k883ArmedKey + owner] = 1;
-        // duration_rounds=0 常驻、once=false：回调自筛 actor，投递无过滤（2017 同款）。
-        // ⚠️ 必须 TEAM：直连 event_center_ 注册时 valid_id 默认 0（context 从 1 起），
-        // ON_STAGE 在 deliver 处恒判"已切换作废"→ 永不投递；TEAM 跳过该检查
-        // （886 同款写法）。池本就是战斗级、跨切换，语义也归 TEAM。
+    if (!ctx->plugin_storage.count(k883ArmedKey+owner) || storage_int(ctx,k883ArmedKey+owner)!=version) {
+        ctx->plugin_storage[k883ArmedKey+owner]=version;
         ctx->event_center_.register_watcher(
             EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount,
             /*duration_rounds=*/0, /*once=*/false,
             [owner](BattleContext* c, const BattleEvent& ev) {
                 effect_883_enter_consume(c, ev, owner);
             },
-            WatcherScope::TEAM);
+            WatcherScope::ON_STAGE,ctx->watcher_valid_id[owner],883);
     }
     return EffectResult::kOk;
 }

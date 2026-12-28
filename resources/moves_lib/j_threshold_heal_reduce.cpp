@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J25 · 阈值回血/减伤窗族 —— 3 宏/53 载体（2026-10-02，worktree ../agents/j25）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -11,7 +12,7 @@
 //     round_effect_start_round(owner,1,NextRounds) 显式折算（先/后手都=R+1），
 //     窗 [R+1,R+1]。多次受击每次判（回满后 clamp 自然幂等）。
 //   - 624 = J2 消强门（clear_stat_boosts>0）+ REDUCE_FLAT MITIGATE 点数减伤窗
-//     （463/969 同形，**InRounds** {0} 含当回合；shared_ptr<Win> storage 刷新）。
+//     （按 InRounds 起算，同源刷新，回合效果被断后立即停止减伤）。
 //   - 134 = J15 729 的 DETECT 相位对称判（攻方桶读 final **严格 <** {0}）→
 //     pp_restore(owner, {1}, only_empty=false) 全技能回 PP（2533/2076 同原语）。
 //     恒久（模板无窗口）。
@@ -89,31 +90,30 @@ EffectResult effect_624_purge_then_flat_reduce(BattleContext* ctx, const EffectA
     if (g_core->clear_stat_boosts(ctx, target) <= 0) {
         return EffectResult::kOk;
     }
-    using Win = std::pair<int, int>;   // [start, expire)
-    const int key = 624000 + self;
-    const int start = ctx->round_effect_start_round(self, rounds, EffectWindowKind::InRounds);
-    auto win = std::make_shared<Win>(start, start + rounds);
-    if (ctx->plugin_storage.count(key)) {
-        *std::any_cast<std::shared_ptr<Win>>(ctx->plugin_storage[key]) = *win;
-        return EffectResult::kOk;   // 重复使用=刷新窗口，不叠加（463 同形）
+    // 词条313：窗口参与断回合。每次出场只装一次减伤，重施刷新同源窗口。
+    const int start = register_round_effect(ctx, State::BATTLE_ROUND_START, self, 624, rounds,
+        {self}, [](BattleContext*, const EffectArgs&) { return EffectResult::kOk; });
+    struct Window { int start, end, amount, epoch; };
+    constexpr int key = 624000;
+    auto& store = ctx->getPet(self).on_stage_storage;
+    const bool installed = store.count(key) != 0;
+    store[key] = Window{start, start + rounds, reduce, ctx->round_effect_valid_id[self]};
+    if (!installed) {
+        ctx->register_damage_effect(DamagePhase::REDUCE_FLAT, self, DamageEffectCategory::MITIGATE,
+            [self, key](BattleContext* c, int owner) {
+                if (!c || owner != self) return;
+                const auto& data = c->getPet(self).on_stage_storage;
+                auto it = data.find(key);
+                if (it == data.end()) return;
+                const auto* win = std::any_cast<Window>(&it->second);
+                if (!win || win->epoch != c->round_effect_valid_id[self]
+                    || c->roundCount < win->start || c->roundCount >= win->end) return;
+                auto& d = c->resolvedDamage;
+                if (d.defenderId == self && d.isRed && d.final > 0) {
+                    d.final = std::max(0, d.final - win->amount);
+                }
+            }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
     }
-    ctx->plugin_storage[key] = win;
-    ctx->register_damage_effect(
-        DamagePhase::REDUCE_FLAT, self, DamageEffectCategory::MITIGATE,
-        [self, reduce, win](BattleContext* c, int owner) {
-            if (!c || owner != self) {
-                return;
-            }
-            const int rc = c->roundCount;
-            if (rc < win->first || rc >= win->second) {
-                return;   // 窗口外
-            }
-            DamageSnapshot& damage = c->resolvedDamage;
-            if (damage.defenderId != self || !damage.isRed || damage.final <= 0) {
-                return;   // 只减"所受的攻击伤害"（红伤，463 家族口径）
-            }
-            damage.final = std::max(0, damage.final - reduce);
-        });
     return EffectResult::kOk;
 }
 

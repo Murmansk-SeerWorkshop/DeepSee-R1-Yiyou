@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J80 · 弹控变体族 —— 1932×16 / 1687×16（2026-10-03，worktree ../agents/j80）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -53,10 +54,14 @@ EffectResult effect_1932_reflect_except_one(BattleContext* ctx, const EffectArgs
                         /*anomaly_mask=*/mask, /*duration_rounds=*/rounds,
                         /*source_id=*/1932, /*soul_immunity=*/false,
                         EffectScope::ON_STAGE, /*counts=*/0,
-                        /*source_effect_id=*/1932, /*tier=*/ImmunityTier::Modern);
+                        /*source_effect_id=*/1932, /*tier=*/ImmunityTier::Modern,
+                        [owner,epoch=ctx->round_effect_valid_id[owner]](const BattleContext* b,int){
+                            return b->round_effect_valid_id[owner]==epoch;
+                        });
     ctx->rule_center_.grant_reflect(owner, /*source_slot=*/-1,
                                     /*source_effect_id=*/1932, /*target=*/owner,
-                                    /*rounds=*/rounds);
+                                    rounds, EffectScope::ON_STAGE, 0,
+                                    ctx->round_effect_start_round(owner, rounds));
     return EffectResult::kOk;
 }
 
@@ -82,10 +87,14 @@ EffectResult effect_1687_reflect_control_only(BattleContext* ctx, const EffectAr
                         /*anomaly_mask=*/mask, /*duration_rounds=*/rounds,
                         /*source_id=*/1687, /*soul_immunity=*/false,
                         EffectScope::ON_STAGE, /*counts=*/0,
-                        /*source_effect_id=*/1687, /*tier=*/ImmunityTier::Modern);
+                        /*source_effect_id=*/1687, /*tier=*/ImmunityTier::Modern,
+                        [owner, epoch=ctx->round_effect_valid_id[owner]](const BattleContext* c,int) {
+                            return c->round_effect_valid_id[owner]==epoch;
+                        });
     ctx->rule_center_.grant_reflect(owner, /*source_slot=*/-1,
                                     /*source_effect_id=*/1687, /*target=*/owner,
-                                    /*rounds=*/rounds);
+                                    rounds, EffectScope::ON_STAGE, 0,
+                                    ctx->round_effect_start_round(owner, rounds));
     return EffectResult::kOk;
 }
 

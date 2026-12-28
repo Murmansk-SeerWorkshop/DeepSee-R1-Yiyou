@@ -1,4 +1,6 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
+#include "add09_carrier.h"
 // 天启帝君 3550 技能组（2018 年费；effect 505/821/1208/1297~1308/1315~1317）
 //
 // 配招（图鉴推荐）：终焉时刻 + 天君启示录 + 轮回之狱 + 天地尽灭；第五技能 纵横三千界。
@@ -12,8 +14,8 @@
 //   1297 消除对手回合类效果，消除成功则令对手{0}，未触发则吸取对手最大体力的1/{1}
 //   1298 消除对手能力提升状态，消除成功则直接扣除对方场下随机一只精灵最大体力的1/4，
 //        致死时令其残留1点体力
-//   1299 3回合内每次对手造成的攻击伤害低于300则减少对手所有不在场精灵100点体力，
-//        每次对手使用属性技能则恢复己方所有不在场精灵100点体力，
+//   1299 3回合内每次对手造成的攻击伤害低于300则减少对手所有不在场精灵{0}点体力，
+//        每次对手使用属性技能则恢复己方所有不在场精灵{0}点体力，
 //        使对手不在场精灵死亡时令其残留1点体力
 //   1300 {0}回合内受到的攻击伤害减少{1}%，受到的伤害高于{2}时随机附加{3}种异常状态，
 //        未触发则消除对手回合类效果
@@ -24,7 +26,7 @@
 //   1305 己方每有一只精灵存活则恢复{0}点体力，每有一只精灵死亡则附加{1}点固定伤害
 //   1306 造成的伤害低于350则减少对手所有未出场精灵100点体力，使对手不在场精灵死亡时
 //        令其残留1点体力            [AFTER_ACTION：1256"造成的伤害低于X"同口径读 final]
-//   1307 未击败对手则恢复己方所有不在场精灵100点体力   [AFTER_ACTION：击败与否看落场后 hp]
+//   1307 未击败对手则恢复己方所有不在场精灵{0}点体力   [AFTER_ACTION：击败与否看落场后 hp]
 //   1308 击败对手则自身下1次登场时帝君之罚和帝君之赐效果不会削弱 [AFTER_ACTION；写魂印侧
 //        运行时（tianqi_dijun_runtime.h 共享头），下次登场由 soul_lib 罚/赐消费]
 //   1315 {0}%的概率打出致命一击
@@ -32,9 +34,7 @@
 //   1317 后出手时恢复自身最大体力的1/{0}
 //
 // 口径备注（细节取舍见交接文档《天启帝君3550-交接.md》）：
-//   · "造成的攻击伤害"阈值族（1299 的 <300 / 1300 的 >280）取**裸伤台账**
-//     ws.raw_attack_damage（1263 ④ 同款——"造成的攻击伤害"不看减伤/挡伤）；两条同源，
-//     官方在 280~300 留了死区，取同一值域才自洽。
+//   · 1299 的 <300 与 1300 都取事件里**实际落到自己身上的红伤**（Fight Lab《天启帝君》M2-1、M2-3）。
 //   · 场下扣血的伤害类型按官方措辞分两族（用户 2026-09-20 口径）：
 //     "减少X点体力"（1299/1306）= **真实伤害**（不因抗性减免）→ 走
 //     deal_off_field_true_damage 原语（residue_floor=1 表达"致死时残留1点"）；
@@ -43,8 +43,11 @@
 //   · 821/1299 的"回合数"走官方 InRounds；1304 的"下N回合"走 NextRounds。
 //   · 1315 用"独立掷点 → 本次必暴"表达（会心 1~5 星的独立二次结算口径）。
 #include "common.h"
+#include "use_window.h"
+#include "limited_skill.h"
 
 #include "../tianqi_dijun_runtime.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -102,6 +105,9 @@ inline void count_alive_dead(BattleContext* ctx, int side, int& alive, int& dead
         if (ctx->is_vanished(side, slot)) {
             continue;
         }
+        if (ctx->seerRobot[side].elfPets[slot].id <= 0) {
+            continue;   // 空位
+        }
         ctx->seerRobot[side].elfPets[slot].hp > 0 ? ++alive : ++dead;
     }
 }
@@ -121,12 +127,12 @@ EffectResult effect_1297_break_then_branch(BattleContext* ctx, const EffectArgs&
     if (!g_core->break_round_effects) {
         return EffectResult::kOk;
     }
-    if (g_core->break_round_effects(ctx, target) == BreakResult::SUCCESS) {
-        if (g_core->apply_anomaly) {
-            g_core->apply_anomaly(ctx, target, anomaly, /*duration=*/2, self);
-        }
-    } else if (g_core->drain_hp) {
-        g_core->drain_hp(ctx, self, target, denom);   // "未触发则吸取"
+    // 实测：对手没有回合类效果时不吸取。
+    // “未触发”说的是异常；被免疫、被转化也算未触发（effect_des 319）。
+    if (g_core->break_round_effects(ctx, target) == BreakResult::SUCCESS
+        && !anomaly_triggered(g_core->apply_anomaly(ctx, target, anomaly,
+                                                    random_anomaly_duration(), self))) {
+        g_core->drain_hp(ctx, self, target, denom);
     }
     return EffectResult::kOk;
 }
@@ -164,9 +170,8 @@ EffectResult effect_1298_clear_boost_punish_off_field(BattleContext* ctx,
 }
 
 // ── 1299 轮回之狱·场下调剂半边（3 回合域，数值全明写无占位符）──────────────
-// ① watcher：对手攻击裸伤 <300 → 对手所有不在场 -100（钳底 1）
-// ② ROUND_END tick：对手本回合用了属性技能 → 己方所有不在场 +100
-constexpr int kKey1299Window = 1299000;   // plugin_storage 键：+self
+// ① watcher：对手攻击实际红伤 <300 → 对手所有不在场 -100（钳底 1）
+// ② ROUND_END tick：对手本回合用了属性技能 → 己方所有不在场 +{0}
 
 EffectResult effect_1299_attr_heal_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 2) {
@@ -199,51 +204,22 @@ EffectResult effect_1299_prison_domain(BattleContext* ctx, const EffectArgs& arg
     if (self < 0 || self > 1 || target < 0 || target > 1) {
         return EffectResult::kOk;
     }
-    // 窗口（官方"3回合内"）：InRounds 起点，存 plugin_storage 供 watcher 读；
-    // 重复使用只刷新窗口（408 套路），watcher 条目不重复注册。
-    using Win = std::pair<int, int>;   // [start, expire)
-    const int start = ctx->round_effect_start_round(self, 3, EffectWindowKind::InRounds);
-    auto win = std::make_shared<Win>(start, start + 3);
-    if (!ctx->plugin_storage.count(kKey1299Window + self)) {
-        ctx->plugin_storage[kKey1299Window + self] = win;
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, /*duration_rounds=*/0,
-            /*once=*/false,
-            [self, target, win](BattleContext* wctx, const BattleEvent& ev) {
-                if (!wctx || ev.actor != target || ev.target != self) {
-                    return;   // 只认"对手打到己方"的攻击伤害
-                }
-                if (ev.state != static_cast<int>(State::BATTLE_FIRST_ATTACK_DAMAGE)
-                    && ev.state != static_cast<int>(State::BATTLE_SECOND_ATTACK_DAMAGE)) {
-                    return;
-                }
-                const int rc = wctx->roundCount;
-                if (rc < win->first || rc >= win->second) {
-                    return;   // 窗口外
-                }
-                if (wctx->ws.raw_attack_damage[target] >= 300) {
-                    return;   // 裸伤台账（口径见文件头）
-                }
-                if (!g_core || !g_core->deal_off_field_true_damage) {
-                    return;
-                }
-                // 与 1306 同款措辞"减少…体力" = **真实伤害**（用户 2026-09-20 口径）→
-                // 走对场下真伤原语，residue_floor=1（"致死时残留1点"）
-                for (int slot = 0; slot < 6; ++slot) {
-                    if (slot == wctx->on_stage[target]) {
-                        continue;   // 不在场限定
-                    }
-                    g_core->deal_off_field_true_damage(wctx, target, slot, /*amount=*/100,
-                                                       self, /*residue_floor=*/1);
-                }
-            },
-            WatcherScope::TEAM);
-    } else {
-        *std::any_cast<std::shared_ptr<Win>>(ctx->plugin_storage[kKey1299Window + self]) = *win;
-    }
+    // 两段共用站场窗口。重用只刷新本效果，不能让接替者的受击继续触发。
+    limited_skill::during(ctx, self, 1299, EventType::EVENT_TAKE_DAMAGE, 3,
+        [self, target](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != target || ev.target != self || !g_core->deal_off_field_true_damage)
+                return;
+            if (ev.state != static_cast<int>(State::BATTLE_FIRST_ATTACK_DAMAGE)
+                && ev.state != static_cast<int>(State::BATTLE_SECOND_ATTACK_DAMAGE)) return;
+            if (ev.amount >= 300) return;   // 《天启帝君》M2-1：按实际红伤
+            for (int slot = 0; slot < 6; ++slot) {
+                if (slot != c->on_stage[target])
+                    g_core->deal_off_field_true_damage(c, target, slot, 100, self, 1);
+            }
+        });
     // 属性技回血 tick：窗口管理交给 ContinuousEffect（register_round_effect 同源去重）
-    register_round_effect(ctx, State::BATTLE_ROUND_END, self, 1299, 3,
-                          {self, target}, &effect_1299_attr_heal_tick);
+    register_use_window<effect_1299_attr_heal_tick>(ctx, State::BATTLE_ROUND_END, self,
+                                                     1299, 3, {self, target});
     return EffectResult::kOk;
 }
 
@@ -265,10 +241,15 @@ EffectResult effect_1300_prison_guard(BattleContext* ctx, const EffectArgs& args
     }
     using Win = std::pair<int, int>;   // [start, expire)
     const int key = kKey1300Window + self;
-    const int start =
-        ctx->round_effect_start_round(self, rounds, EffectWindowKind::InRounds);
+    // 总账 3550 M2-3（7 场实机）：红伤没超过门槛时整句不触发。回合末节点只表示窗口还在。
+    if (args.int_count == 7 && ctx->currentState == State::BATTLE_ROUND_END) {
+        return EffectResult::kOk;
+    }
+    const int start = ctx->round_effect_start_round(self, rounds, EffectWindowKind::InRounds);
+    register_round_effect(ctx, State::BATTLE_ROUND_END, self, 1300, rounds,
+        {self, target, rounds, reduce_pct, threshold, anomaly_count, start}, &effect_1300_prison_guard);
     const Win window{start, start + rounds};
-    const auto [it, inserted] = ctx->plugin_storage.try_emplace(key, window);
+    const auto [it, inserted] = ctx->getPet(self).on_stage_storage.try_emplace(key, window);
     if (!inserted) {
         // 重施只刷新窗口，回调沿用首次注册时的参数。
         std::any_cast<Win&>(it->second) = window;
@@ -283,8 +264,8 @@ EffectResult effect_1300_prison_guard(BattleContext* ctx, const EffectArgs& args
             if (!c || owner != self) {
                 return;
             }
-            const auto entry = c->plugin_storage.find(key);
-            if (entry == c->plugin_storage.end()) {
+            const auto entry = c->getPet(self).on_stage_storage.find(key);
+            if (entry == c->getPet(self).on_stage_storage.end()) {
                 return;
             }
             const auto* win = std::any_cast<Win>(&entry->second);
@@ -296,9 +277,9 @@ EffectResult effect_1300_prison_guard(BattleContext* ctx, const EffectArgs& args
             if (damage.defenderId != self || !damage.isRed || damage.final <= 0) {
                 return;   // 只减"受到的攻击伤害"（红伤）
             }
-            damage.final = damage.final * (100 - reduce_pct) / 100;
+            damage.reduce_general(reduce_pct);
         }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
-    // (b) 裸伤 >{2} → 随机 {3} 种异常；一个都没进 → 消对手回合类效果
+    // (b) 按实际受到的伤害判门槛。伤害 >{2} → 随机 {3} 种异常；一个都没进 → 消对手回合类效果
     ctx->event_center_.register_watcher(
         EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, /*duration_rounds=*/0,
         /*once=*/false,
@@ -311,8 +292,8 @@ EffectResult effect_1300_prison_guard(BattleContext* ctx, const EffectArgs& args
                 && ev.state != static_cast<int>(State::BATTLE_SECOND_ATTACK_DAMAGE)) {
                 return;
             }
-            const auto entry = wctx->plugin_storage.find(key);
-            if (entry == wctx->plugin_storage.end()) {
+            const auto entry = wctx->getPet(self).on_stage_storage.find(key);
+            if (entry == wctx->getPet(self).on_stage_storage.end()) {
                 return;
             }
             const auto* win = std::any_cast<Win>(&entry->second);
@@ -320,7 +301,7 @@ EffectResult effect_1300_prison_guard(BattleContext* ctx, const EffectArgs& args
             if (!win || rc < win->first || rc >= win->second) {
                 return;
             }
-            if (wctx->ws.raw_attack_damage[target] <= threshold) {
+            if (ev.amount <= threshold) {
                 return;
             }
             if (g_core->attach_random_anomalies) {
@@ -332,7 +313,7 @@ EffectResult effect_1300_prison_guard(BattleContext* ctx, const EffectArgs& args
                 }
             }
         },
-        WatcherScope::TEAM, /*valid_id=*/0, /*source_effect_id=*/0, BattleCallbackCopy::Audited);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[self], /*source_effect_id=*/1300, BattleCallbackCopy::Audited);
     return EffectResult::kOk;
 }
 
@@ -373,7 +354,7 @@ EffectResult effect_1302_all_up_maybe_double(BattleContext* ctx, const EffectArg
 }
 
 // ── 1303 4回合内用技能吸取对手最大体力1/3；自身体力<1/2 翻倍；满体力转为己方场下 +100
-// （翻倍 = 两次 drain_hp：两段独立结算——次数型免粉各挡一段，实测若要求单段双值再改）
+// M3-2、registry.mjs:932–935：低于一半时一次吸 2/3，抗性只结算一次。
 EffectResult effect_1303_round_drain_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3 || !g_core || !g_core->drain_hp) {
         return EffectResult::kOk;
@@ -386,10 +367,12 @@ EffectResult effect_1303_round_drain_tick(BattleContext* ctx, const EffectArgs& 
     }
     const int max_hp = max_hp_of(ctx, self);
     const bool was_full = ctx->getPet(self).hp >= max_hp;
-    const bool low = ctx->getPet(self).hp < max_hp / 2;
-    g_core->drain_hp(ctx, /*actor=*/self, /*target=*/target, denom);
+    const bool low = 2LL * ctx->getPet(self).hp < max_hp;
     if (low) {
-        g_core->drain_hp(ctx, self, target, denom);   // "效果翻倍"
+        const int amount = static_cast<int>(2LL * max_hp_of(ctx, target) / denom);
+        absorb_hp::take(ctx, self, target, amount, DamageKind::PERCENT_VALUE);
+    } else {
+        g_core->drain_hp(ctx, self, target, denom);
     }
     if (was_full) {
         // "吸取时若自身满体力则"：自身回不动（钳满）→ 转给己方所有不在场存活精灵
@@ -411,8 +394,7 @@ EffectResult effect_1303_round_drain(BattleContext* ctx, const EffectArgs& args)
     }
     // "4回合内"明写（无占位符），denom 明写 1/3
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 1303, 4, {self, target, 3},
-                              &effect_1303_round_drain_tick);
+        register_cast_window<effect_1303_round_drain_tick>(ctx, st, self, 1303, 4, {self, target, 3});
     }
     return EffectResult::kOk;
 }
@@ -451,8 +433,10 @@ EffectResult effect_1304_ignore_def(BattleContext* ctx, const EffectArgs& args) 
     if (self < 0 || self > 1 || target < 0 || target > 1 || rounds <= 0 || pct <= 0) {
         return EffectResult::kOk;
     }
-    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, self, 1304, rounds,
-                                {self, target, pct}, &effect_1304_ignore_def_tick);
+    // 帝君 M3-4：在初伤计算前才读破防。对手先断回合，本次不再享受。
+    for (State st : {State::BATTLE_FIRST_BEFORE_SKILL_HIT, State::BATTLE_SECOND_BEFORE_SKILL_HIT})
+        register_next_rounds_effect(ctx, st, self, 1304, rounds,
+                                    {self, target, pct}, &effect_1304_ignore_def_tick);
     return EffectResult::kOk;
 }
 
@@ -509,9 +493,9 @@ EffectResult effect_1306_low_damage_punish(BattleContext* ctx, const EffectArgs&
     return EffectResult::kOk;
 }
 
-// ── 1307 未击败对手 → 己方所有不在场 +100 [AFTER_ACTION] ─────────────────
+// ── 1307 未击败对手 → 己方所有不在场 +{0} [AFTER_ACTION] ─────────────────
 EffectResult effect_1307_no_ko_heal_off_field(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2) {
+    if (!ctx || !args.int_args || args.int_count < 3) {
         return EffectResult::kOk;
     }
     const int self = args.int_args[0];
@@ -522,8 +506,8 @@ EffectResult effect_1307_no_ko_heal_off_field(BattleContext* ctx, const EffectAr
     if (ctx->seerRobot[target].elfPets[ctx->on_stage[target]].hp <= 0) {
         return EffectResult::kOk;   // 击败了对手 → 不恢复
     }
-    for_each_off_field_alive(ctx, self, /*skip_protected=*/false, [](int, ElfPet& pet) {
-        pet.hp = std::min(pet_max_hp(pet), pet.hp + 100);
+    for_each_off_field_alive(ctx, self, /*skip_protected=*/false, [amount=args.int_args[2]](int, ElfPet& pet) {
+        pet.hp = std::min(pet_max_hp(pet), pet.hp + amount);
     });
     return EffectResult::kOk;
 }
@@ -582,7 +566,7 @@ EffectResult effect_1208_reversal_then_seal(BattleContext* ctx, const EffectArgs
     }
     g_core->seal_skill(ctx, /*source=*/self, /*target=*/target, /*effect_id=*/1208,
                        /*attribute=*/false, /*attack=*/true,
-                       /*count=*/count, /*duration_rounds=*/0, /*penetrable=*/true,
+                       /*count=*/count, /*duration_rounds=*/0, /*penetrable=*/false, // 圣武 M2-4：不可穿
                        /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/true,
                        /*chance_pct=*/100, /*consumed_when_pierced=*/false);
     return EffectResult::kOk;
@@ -645,7 +629,7 @@ EffectResult effect_1317_second_heal(BattleContext* ctx, const EffectArgs& args)
     if (self < 0 || self > 1 || denom <= 0) {
         return EffectResult::kOk;
     }
-    if (is_first_mover(ctx, self)) {
+    if (!acted_second(ctx, self)) {
         return EffectResult::kOk;   // "后出手时"
     }
     heal_max_hp_fraction(ctx, self, denom);
@@ -661,7 +645,7 @@ SKILL_EFFECT(1208, effect_1208_reversal_then_seal);         // 天君启示录�
 SKILL_EFFECT(1297, effect_1297_break_then_branch);          // 天地尽灭：消回合二分支
 SKILL_EFFECT(1298, effect_1298_clear_boost_punish_off_field);  // 天地尽灭：消强扣场下
 SKILL_EFFECT(1299, effect_1299_prison_domain);              // 轮回之狱：场下调剂域
-SKILL_EFFECT(1300, effect_1300_prison_guard);               // 轮回之狱：减伤+阈值异常域
+SKILL_EFFECT_AUDITED(1300, effect_1300_prison_guard);               // 轮回之狱：减伤+阈值异常域
 SKILL_EFFECT(1302, effect_1302_all_up_maybe_double);        // 终焉时刻：全属性+翻倍/吸强
 SKILL_EFFECT(1303, effect_1303_round_drain);                // 终焉时刻：吸取域
 SKILL_EFFECT(1304, effect_1304_ignore_def);                 // 终焉时刻：忽略双防

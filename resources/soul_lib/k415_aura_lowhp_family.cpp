@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+// 增补 1950 伙伴段见 yulimit_1950.h。下文跳过说明为旧版记录。
 // K415 光环/低体翻倍双宠族 —— effect 1950/1960/2346（3 宏 / 6 行，双宠行 args 驱动，
 // 看板 K415 2026-11-04，a01-k415，worktree ~/.agent-workspaces/.../agents/k415；
 // 号段 7750-7759。通道=1950 条件闪避=对手 round-effect 查询（has_round_effects，
@@ -59,7 +61,7 @@
 //   2.【1950 未命中吸取支照落】「若对手的技能未命中自身则…吸取」与命中回复支同句链
 //     同 | 段（命中/未命中分支对），且是条件闪避通道的自然消费端（闪避计数）——随
 //     seg1 落地，吸取量=每闪避 1 次 db[1] 点（deal_pink_damage(FIXED)+heal_amount
-//     等量组合、钳不越过存量，K410 1035③/K302/K338 口径）。
+//     等量组合、钳恢复按应吸的量，K410 1035③/K302/K338 口径）。
 //   3.【1950 闪避门时点】「若对手处于回合类效果」= ROUND_START 恒判重写（K397 897
 //     「条件持续语义→每回合重授」同形；ws.dodge_rate 每回合 reset）；回合中途新挂到
 //     对手的回合类效果不回溯武装本回合闪避（majority，记档）。观测面=has_round_effects
@@ -124,6 +126,8 @@
 // 场景回归：test/scenario/scenario_7750_aura_lowhp_family.cpp（号段 7750-7759）。
 
 #include "common.h"
+#include "pets_a_stage.h"
+#include <effects/continuousEffect.h>
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -164,6 +168,7 @@ constexpr int k2346HealAudit = 4;   // 审计槽：本刀吸血申报量（最�
 constexpr int k2346Feather = 5;     // 神羽余量（片）
 constexpr int k2346FHealAudit = 6;  // 审计槽：神羽消耗回复申报量（最近一次）
 constexpr int k2346FUseCnt = 7;     // 神羽消耗计数（侧证）
+constexpr int k2346Granted = 8;     // 战斗开始神羽已授旗（只授一次，后台也授）
 
 // 升档物种表（行文常量 10/11/12%，口径记档 7；id 全集=monsters 表同名行）。
 constexpr int kPipiIds[] = {10, 3295, 5375, 1400016, 1400700};       // 皮皮→10%
@@ -241,7 +246,7 @@ void write_int(BattleContext* ctx, int key, int v) {
 }
 
 // 定点吸取组合（K410 1035③ 直系：deal_pink_damage(FIXED)+heal_amount 等量，
-// 钳「吸取不越过存量」K302/K338 口径）。返回实际吸取量。
+// 恢复按应吸的量）。返回对手实际掉的体力。
 int drain_fixed(BattleContext* ctx, int actor, int target, int amount) {
     if (!ctx || !g_core || !g_core->deal_pink_damage || !g_core->heal_amount) {
         return 0;
@@ -249,17 +254,9 @@ int drain_fixed(BattleContext* ctx, int actor, int target, int amount) {
     if (amount <= 0 || target < 0 || target > 1) {
         return 0;
     }
-    int amt = amount;
-    const int foe_hp = ctx->getPet(target).hp;
-    if (amt > foe_hp) {
-        amt = foe_hp;   // 不越过存量
-    }
-    if (amt <= 0) {
-        return 0;
-    }
-    (void)g_core->deal_pink_damage(ctx, target, amt, DamageKind::FIXED, actor);
-    (void)g_core->heal_amount(ctx, actor, amt);
-    return amt;
+    const int hp = ctx->getPet(target).hp;
+    (void)g_core->drain_hp_amount(ctx, actor, target, amount);
+    return std::max(0, hp - ctx->getPet(target).hp);
 }
 
 // 全属性+delta（六项含命中，2026-09-18 口径；stat_change 真原语，
@@ -272,6 +269,8 @@ void all_stats_change(BattleContext* ctx, int owner, int delta) {
         (void)g_core->stat_change(ctx, owner, i, delta);
     }
 }
+
+#include "yulimit_1950.h"
 
 // ════════════════ 1950 尤莉米特（群辉加护条件闪避+命中计数附加）════════════════
 
@@ -309,6 +308,7 @@ EffectResult k415_1950_enter(BattleContext* ctx, const SoulNodeArgs& a) {
     }
     const int owner = a.owner;
     ElfPet& self = ctx->getPet(owner);
+    flowers::award(ctx,owner);
     // 「自身出战时获得群辉加护」：入场防重（enter(early) 战斗开始/入场双触发实测）
     // → 已有印记不叠加（presence 语义，majority；记档）。
     if (get_mark_count(self, kAuraMarkName) == 0) {
@@ -337,6 +337,8 @@ EffectResult k415_1950_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             if (!onstage_has_soul_mark(c, owner, kMark1950)) {
                 return;
             }
+            if(!get_mark_count(c->getPet(owner),kAuraMarkName)) return;
+            if(c->ws.skill_type_view[opp]!=int(SkillType::Attribute)) flowers::consume(c,owner);
             const std::vector<int>* db = live_row_db(c, owner, kMark1950);
             const int per = live_db_at(db, 1, 120);
             if (per <= 0) {
@@ -375,11 +377,11 @@ EffectResult k415_1950_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 return;
             }
             const int base = k1950Base + owner * kOwnerStride;
+            if(!get_mark_count(c->getPet(owner),kAuraMarkName)) return;
             const int cnt = read_int(c, base + k1950DodgeCnt) + 1;
             write_int(c, base + k1950DodgeCnt, cnt);
             const int per = live_db_at(live_row_db(c, owner, kMark1950), 1, 120);
-            const int drain = (per > 0) ? drain_fixed(c, owner, opp, per * cnt) : 0;
-            write_int(c, base + k1950DrainAudit, drain);
+            if (per > 0) flowers::queue(c,owner,opp,per*cnt);
         },
         WatcherScope::TEAM);
     return EffectResult::kOk;
@@ -539,22 +541,36 @@ int ally_pct(const ElfPet& ally, int base_pct) {
     return base_pct;
 }
 
-// 其他存活友的 Σ 贡献（实时扫 6 槽：跳自身槽/已消逝/hp<=0，口径记档 8）。
-int sum_ally_pct(BattleContext* ctx, int owner, int base_pct) {
+// 逐只遍历其他存活精灵的贡献百分比：6 槽（跳自身槽/已消逝/hp<=0）
+// + 额外存活精灵（每只按基础值，无物种升档）。按只回调，由调用方相加。
+template <typename Fn>
+void for_each_ally_pct(BattleContext* ctx, int owner, int base_pct, Fn&& fn) {
     if (base_pct <= 0 || !ctx) {
-        return 0;
+        return;
     }
     const int self_slot = ctx->on_stage[owner];
-    int sum = 0;
     for (int slot = 0; slot < 6; ++slot) {
         if (slot == self_slot || ctx->is_vanished(owner, slot)) {
             continue;
         }
         const ElfPet& ally = ctx->seerRobot[owner].elfPets[slot];
         if (ally.hp > 0) {
-            sum += ally_pct(ally, base_pct);
+            const int pct = ally_pct(ally, base_pct);
+            if (pct > 0) {
+                fn(pct);
+            }
         }
     }
+    const int extra = ctx->count_extra_spirits(owner, ExtraSpiritState::ALIVE);
+    for (int i = 0; i < extra; ++i) {
+        fn(base_pct);
+    }
+}
+
+// 其他存活友的 Σ 贡献（吸血百分比沿用百分比相加）。
+int sum_ally_pct(BattleContext* ctx, int owner, int base_pct) {
+    int sum = 0;
+    for_each_ally_pct(ctx, owner, base_pct, [&sum](int pct) { sum += pct; });
     return sum;
 }
 
@@ -567,21 +583,30 @@ EffectResult k415_2346_enter(BattleContext* ctx, const SoulNodeArgs& a) {
     const int base = k2346Base + owner * kOwnerStride;
 
     // seg1 神话（仅 boss 有效=反向尾注，口径记档 10）：boss 局置 1+印记；非 boss 显式 0。
+    // ROSTER 化后后台槽也会在开战激活：印记只发给真正在场的那一只。
+    const bool host_on_stage = a.host_slot >= 0 && a.host_slot < 6
+        && ctx->on_stage[owner] == a.host_slot;
     if (ctx->is_boss_challenge) {
-        write_int(ctx, base + k2346Myth, 1);
-        add_mark_stacks(ctx->getPet(owner), kMythMarkName, 1);
+        if (host_on_stage) {
+            write_int(ctx, base + k2346Myth, 1);
+            // 首发会经过阵容初始化和登场，神话是持有状态，不能叠加。
+            if (get_mark_count(ctx->getPet(owner), kMythMarkName) == 0) {
+                add_mark_stacks(ctx->getPet(owner), kMythMarkName, 1);
+            }
+        }
     } else {
         write_int(ctx, base + k2346Myth, 0);
     }
 
-    // seg3 神羽授片（db[3]>0 才有；「战斗开始时」=首次入场 majority，口径记档 9）。
+    // seg3 神羽授片（db[3]>0 才有；「战斗开始时」只授一次，闪光皮神在后台也授）。
     // seg3 带（boss无效）尾注：授片随子句 boss 门——boss 局不授（消耗双桶已由节点级
     // boss_invalid=true 拦，此处授片在 boss_invalid=false 的 enter 载体上 → 手动门）。
-    if (!ctx->is_boss_challenge) {
+    if (!ctx->is_boss_challenge && read_int(ctx, base + k2346Granted) == 0) {
         const HostRow row = host_row(ctx, a, kMark2346);
         const int feathers = db_at(row, 3, 0);
         if (feathers > 0) {
             write_int(ctx, base + k2346Feather, feathers);
+            write_int(ctx, base + k2346Granted, 1);
         }
     }
 
@@ -592,9 +617,9 @@ EffectResult k415_2346_enter(BattleContext* ctx, const SoulNodeArgs& a) {
     }
     write_int(ctx, base + k2346Wired, 1);
 
-    // ① 攻击增伤票（AMP）：Σ db[1] 贡献 → addPct+=Σ、final×(100+Σ)/100。
+    // 4732 S1：存活队友的贡献相加，在额外乘区结算一次。4731 无增伤。
     ctx->register_default_damage_effect(
-        DamagePhase::AMP, owner, DamageEffectCategory::AMP,
+        DamagePhase::AMP_EXTRA, owner, DamageEffectCategory::AMP,
         [owner](BattleContext* c, int bucket_owner) {
             if (!c || bucket_owner != owner) {
                 return;
@@ -606,17 +631,15 @@ EffectResult k415_2346_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             if (!onstage_has_soul_mark(c, owner, kMark2346)) {
                 return;
             }
-            const int amp =
-                sum_ally_pct(c, owner,
-                             live_db_at(live_row_db(c, owner, kMark2346), 1, 0));
+            const int base_pct = live_db_at(live_row_db(c, owner, kMark2346), 1, 0);
+            const int amp = sum_ally_pct(c, owner, base_pct);
             write_int(c, k2346Base + owner * kOwnerStride + k2346AmpAudit, amp);
-            if (amp <= 0) {
-                return;
+            if (amp > 0) {
+                d.final = d.final * (100 + amp) / 100;
+                d.addPct += amp;
             }
-            d.addPct += amp;
-            d.final = d.final * (100 + amp) / 100;
         });
-    // ② 受伤减免票（REDUCE_PCT）：Σ db[0] 贡献 → final×(100-Σ)/100（钳 Σ≤99）。
+    // 减伤同样先相加再乘一次（4731、4732 原文同句）。每次受击都按实际在场者和存活阵容判断。
     ctx->register_default_damage_effect(
         DamagePhase::REDUCE_PCT, owner, DamageEffectCategory::MITIGATE,
         [owner](BattleContext* c, int bucket_owner) {
@@ -630,17 +653,10 @@ EffectResult k415_2346_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             if (!onstage_has_soul_mark(c, owner, kMark2346)) {
                 return;
             }
-            int red =
-                sum_ally_pct(c, owner,
-                             live_db_at(live_row_db(c, owner, kMark2346), 0, 5));
-            if (red > 99) {
-                red = 99;   // 防御性钳（小面板达不到，记档）
-            }
+            const int base_pct = live_db_at(live_row_db(c, owner, kMark2346), 0, 5);
+            const int red = sum_ally_pct(c, owner, base_pct);
+            d.reduce_extra(red);
             write_int(c, k2346Base + owner * kOwnerStride + k2346RedAudit, red);
-            if (red <= 0) {
-                return;
-            }
-            d.final = d.final * (100 - red) / 100;
         });
     // ③ 吸血票（DETECT）：d.final×Σ db[2] 贡献/100 → heal_amount（口径记档 7）。
     ctx->register_default_damage_effect(
@@ -665,12 +681,60 @@ EffectResult k415_2346_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 (void)g_core->heal_amount(c, owner, heal);
             }
         });
+    // ④ 失去所有神羽之后，每次使用攻击技能令对手睡眠（effect_des 285）。
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_SKILL_USED, owner, ctx->roundCount, /*duration_rounds=*/0,
+        /*once=*/false,
+        [owner](BattleContext* c, const BattleEvent& ev) {
+            if (!c || !g_core || !g_core->apply_anomaly_checked) {
+                return;
+            }
+            if (ev.actor != owner || ev.used_attribute) {
+                return;
+            }
+            if (!onstage_has_soul_mark(c, owner, kMark2346)) {
+                return;
+            }
+            const int base = k2346Base + owner * kOwnerStride;
+            if (read_int(c, base + k2346Granted) != 1) {
+                return;
+            }
+            if (read_int(c, base + k2346Feather) != 0) {
+                return;
+            }
+            const int opp = c->opponent(owner);
+            (void)g_core->apply_anomaly_checked(
+                c, opp, static_cast<int>(AbnormalStatusId::Sleep),
+                random_anomaly_duration(), owner, 100, ChanceSource::SoulMark);
+        },
+        WatcherScope::TEAM);
+    return EffectResult::kOk;
+}
+
+// 回合结束：己方每有 1 片神羽，闪光皮神恢复 50 点体力（effect_des 285）。
+EffectResult k415_2346_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
+    if (!ctx || a.owner < 0 || a.owner > 1 || !g_core || !g_core->heal_amount) {
+        return EffectResult::kOk;
+    }
+    const int owner = a.owner;
+    if (!onstage_has_soul_mark(ctx, owner, kMark2346)) {
+        return EffectResult::kOk;
+    }
+    const int base = k2346Base + owner * kOwnerStride;
+    if (read_int(ctx, base + k2346Granted) != 1) {
+        return EffectResult::kOk;
+    }
+    const int feathers = read_int(ctx, base + k2346Feather);
+    if (feathers <= 0) {
+        return EffectResult::kOk;
+    }
+    (void)g_core->heal_amount(ctx, owner, feathers * 50);
     return EffectResult::kOk;
 }
 
 // 神羽消耗（己方其他精灵回合结束后；双桶 ROSTER 恒注册——宿主场下也活，口径记档 9）。
 // 门：行动宠=宿主以外己方在场宠 且 其 hp*2<max 且 hp<皮神 hp 且 神羽>0
-//     → 消耗 1 片，heal_amount(行动宠, 皮神.hp - 行动宠.hp)。
+//     → 消耗 1 片，按 S2-2 直接补至皮神体力，不经过减疗。
 EffectResult k415_2346_feather_tick(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1 || !g_core || !g_core->heal_amount) {
         return EffectResult::kOk;
@@ -709,7 +773,7 @@ EffectResult k415_2346_feather_tick(BattleContext* ctx, const SoulNodeArgs& a) {
     write_int(ctx, base + k2346Feather, feathers);
     write_int(ctx, base + k2346FUseCnt, read_int(ctx, base + k2346FUseCnt) + 1);
     write_int(ctx, base + k2346FHealAudit, heal);
-    (void)g_core->heal_amount(ctx, owner, heal);
+    acting.hp = std::min(max_hp, host.hp);
     return EffectResult::kOk;
 }
 
@@ -718,10 +782,14 @@ EffectResult k415_2346_feather_tick(BattleContext* ctx, const SoulNodeArgs& a) {
 // ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +3（1950/1960/2346 入账，只增不改）──
 // boss 尾注归属（dump 行文子句判，口径记档 10）：1950 seg1/1960 全行/2346 seg1+seg2
 // 无（boss无效）注 → boss_invalid=false；2346 seg3（神羽，仅 row1930 有行）→ true。
-SOUL_PROGRAM(kMark1950, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k415_1950_enter,
+SOUL_PROGRAM(kMark1950, {
+                         SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE,&flowers::remember,false,true,SoulScope::ROSTER,true),
+                         SOUL_NODE(State::BATTLE_ROUND_END,&pets_a::on_stage<flowers::settle>,false,false,SoulScope::STAGE,true),
+                         SOUL_NODE(State::BATTLE_AFTER_DEFEATED,&pets_a::on_stage<flowers::defeat>,false,false,SoulScope::STAGE,true),
+                         SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &pets_a::on_stage<k415_1950_enter>,
                               /*once=*/false, /*early=*/true, SoulScope::STAGE,
                               /*boss_invalid=*/false),
-                         SOUL_NODE(State::BATTLE_ROUND_START, &k415_1950_round_start,
+                         SOUL_NODE(State::BATTLE_ROUND_START, &pets_a::on_stage<k415_1950_round_start>,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE,
                               /*boss_invalid=*/false)});
 SOUL_PROGRAM(kMark1960, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k415_1960_enter,
@@ -734,13 +802,13 @@ SOUL_PROGRAM(kMark1960, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k415_1960
                               /*once=*/false, /*early=*/false, SoulScope::STAGE,
                               /*boss_invalid=*/false)});
 SOUL_PROGRAM(kMark2346, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k415_2346_enter,
-                              /*once=*/false, /*early=*/true, SoulScope::STAGE,
+                              /*once=*/false, /*early=*/true, SoulScope::ROSTER,
                               /*boss_invalid=*/false),
-                         SOUL_NODE(State::BATTLE_FIRST_AFTER_ACTION_END,
-                              &k415_2346_feather_tick,
-                              /*once=*/false, /*early=*/false, SoulScope::ROSTER,
-                              /*boss_invalid=*/true),
-                         SOUL_NODE(State::BATTLE_SECOND_AFTER_ACTION_END,
+                         SOUL_NODE(State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END, &k415_2346_round_end,
+                              /*once=*/false, /*early=*/false, SoulScope::STAGE,
+                              /*boss_invalid=*/false),
+                         // S2-2 只在双方行动都结束后救援，包含己方先手被后手打低。
+                         SOUL_NODE(State::BATTLE_OLD_ROUND_END_2,
                               &k415_2346_feather_tick,
                               /*once=*/false, /*early=*/false, SoulScope::ROSTER,
                               /*boss_invalid=*/true)});

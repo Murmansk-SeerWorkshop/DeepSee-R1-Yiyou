@@ -1,10 +1,11 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J5 · 攻击技条件窗族 —— 10 宏 / 99 载体（2026-10-01，worktree ../agents/j5）
 //
 // 家族语义（effect_info 模板全族同构）："{0}回合内若对手使用攻击技能则<X>"。
 // 条件窗实现 = **EVENT_SKILL_USED watcher**（工单点名的 663/800 范式终态；1255
 // per-round watcher 同款注册面：duration={0} + start=round_effect_start_round 边界）。
 // 判据 = ev.actor==对手 && !ev.used_attribute（"攻击技能"=物/特；EVENT_SKILL_USED
-// 在 Skills::execute 起点发、miss/被盔也算"使用"→ 1269 的"命中前"天然成立）。
+// 在 Skills::execute 起点发、miss/被盔也算"使用"）。1269 单独要求攻击命中。
 // ⚠️ 不用 AFTER_ACTION 双桶 tick：execute_registered_actions 只跑**出手侧**的桶，
 // 先手方挂的窗在后手桶里永远不执行（本轮实测踩坑，663 的双桶同 owner 写法同病）。
 //
@@ -19,7 +20,7 @@
 //   1228 [2] X=随机附加{1}种异常（全池），未触发则消除对手回合类效果 ——
 //            landed<requested 即"未触发"（部分落地也算缺额，记档）→ break_round_effects
 //   1269 [2] X=命中前令自身吸取对手最大体力1/{1} —— drain_hp(actor=self, denom={1})，
-//            SKILL_USED 时点=使用即吸、先于命中判定（"命中前"字面）
+//            混元天尊 M2-2：未命中不吸，在命中时、扣红伤前结算。
 //   1585 [2] X=自身下{1}回合必定暴击 —— 触发时 register_next_rounds_effect 开
 //            NextRounds 必暴窗（[R+1, R+{1}]，e_must_crit 58 同款 ROUND_START tick 重写
 //            ws.must_crit；重复触发重复开窗，写 true 幂等无害）
@@ -35,7 +36,7 @@
 // 必暴窗）、613（grant_attack_nullify 用法）、effect_batch8 570（窗口票）。
 // 场景回归：test/scenario/scenario_910_attack_cond_window.cpp（910-914 号段）。
 
-#include "common.h"
+#include "limited_skill.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -58,27 +59,17 @@ EffectResult j5_must_crit_tick(BattleContext* ctx, const EffectArgs& args) {
 
 // 条件窗通用注册：EVENT_SKILL_USED watcher，窗口 [start, start+rounds)（InRounds），
 // 触发条件 = 对手使用**攻击技能**（属性技不触发）。act = 该宏的触发动作。
-void j5_arm(BattleContext* ctx, int owner, int rounds,
-            std::function<void(BattleContext*)> act, int source_effect_id = 0) {
+// 「N 回合内若对手使用攻击技能则…」没写己方，只在施放者本次在场时有效，断回合即止。
+void j5_arm(BattleContext* ctx, int owner, int effect, int rounds,
+            std::function<void(BattleContext*)> act) {
     if (!ctx || owner < 0 || owner > 1 || rounds <= 0 || !act) {
         return;
     }
-    const int opp = 1 - owner;
-    const int start =
-        ctx->round_effect_start_round(owner, rounds, EffectWindowKind::InRounds);
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_SKILL_USED, owner, ctx->roundCount, rounds, /*once=*/false,
-        [owner, opp, start, rounds, act = std::move(act)](BattleContext* c,
-                                                          const BattleEvent& ev) {
-            if (!c || ev.actor != opp || ev.used_attribute) {
-                return;   // 只认对手的攻击技能（miss/被盔也算使用）
-            }
-            if (c->roundCount < start || c->roundCount >= start + rounds) {
-                return;   // 窗口外
-            }
-            act(c);
-        },
-        WatcherScope::TEAM, 0, source_effect_id);
+    limited_skill::during(ctx, owner, effect, EventType::EVENT_SKILL_USED, rounds,
+        [owner, act = std::move(act)](BattleContext* c, const BattleEvent& ev) {
+            // 只认对手的攻击技能（miss/被盔也算使用）
+            if (ev.actor == 1 - owner && !ev.used_attribute) act(c);
+        });
 }
 
 // 559/772 六池：模板点名序 烧伤、冻伤、中毒、麻痹、害怕、睡眠。
@@ -105,7 +96,7 @@ EffectResult effect_764_maxhp_cut_window(BattleContext* ctx, const EffectArgs& a
     const int denom = args.int_args[3];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1, 764, args,
                      "需要 owner/target ∈ {0,1}");
-    j5_arm(ctx, owner, args.int_args[2], [owner, opp, denom](BattleContext* c) {
+    j5_arm(ctx, owner, 764, args.int_args[2], [owner, opp, denom](BattleContext* c) {
         if (!g_core->reduce_max_hp_flat || denom <= 0 || c->getPet(opp).hp <= 0) {
             return;
         }
@@ -125,11 +116,11 @@ EffectResult effect_1151_all_boost_window(BattleContext* ctx, const EffectArgs& 
     const int owner = args.int_args[0];
     const int levels = args.int_args[3];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1, 1151, args, "需要 owner ∈ {0,1}");
-    j5_arm(ctx, owner, args.int_args[2], [owner, levels](BattleContext* c) {
+    j5_arm(ctx, owner, 1151, args.int_args[2], [owner, levels](BattleContext* c) {
         if (levels > 0) {
             all_stats_up(c, owner, levels);
         }
-    }, 1151);
+    });
     return EffectResult::kOk;
 }
 
@@ -144,7 +135,7 @@ EffectResult effect_614_anomaly_window(BattleContext* ctx, const EffectArgs& arg
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1, 614, args,
                      "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 614, args, "{1} 须为合法异常码");
-    j5_arm(ctx, owner, args.int_args[2], [owner, opp, anomaly](BattleContext* c) {
+    j5_arm(ctx, owner, 614, args.int_args[2], [owner, opp, anomaly](BattleContext* c) {
         if (g_core->apply_anomaly) {
             (void)g_core->apply_anomaly(c, opp, anomaly, random_anomaly_duration(), owner);
         }
@@ -161,7 +152,9 @@ EffectResult effect_559_pool6_window(BattleContext* ctx, const EffectArgs& args)
     const int opp = args.int_args[1];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1, 559, args,
                      "需要 owner/target ∈ {0,1}");
-    j5_arm(ctx, owner, args.int_args[2], [owner, opp](BattleContext* c) {
+    limited_skill::during(ctx,owner,559,EventType::EVENT_SKILL_USED,args.int_args[2],
+        [owner,opp](BattleContext* c,const BattleEvent& ev) {
+        if (ev.actor!=opp || ev.used_attribute) return;
         if (g_core->attach_random_anomalies) {
             (void)g_core->attach_random_anomalies(c, opp, j5_pool6(), /*count=*/1,
                                                   /*probability_pct=*/100, owner,
@@ -181,7 +174,7 @@ EffectResult effect_772_pool6_chance_window(BattleContext* ctx, const EffectArgs
     const int chance = args.int_args[3];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1, 772, args,
                      "需要 owner/target ∈ {0,1}");
-    j5_arm(ctx, owner, args.int_args[2], [owner, opp, chance](BattleContext* c) {
+    j5_arm(ctx, owner, 772, args.int_args[2], [owner, opp, chance](BattleContext* c) {
         if (g_core->attach_random_anomalies) {
             (void)g_core->attach_random_anomalies(c, opp, j5_pool6(), /*count=*/1, chance,
                                                   owner, ChanceSource::Skill);
@@ -200,18 +193,20 @@ EffectResult effect_1228_random_or_break_window(BattleContext* ctx, const Effect
     const int count = args.int_args[3];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1, 1228, args,
                      "需要 owner/target ∈ {0,1}");
-    j5_arm(ctx, owner, args.int_args[2], [owner, opp, count](BattleContext* c) {
-        if (!g_core->attach_random_anomalies || !g_core->break_round_effects || count <= 0) {
-            return;
-        }
-        const RandomAnomalyResult r =
-            g_core->attach_random_anomalies(c, opp, anomaly_pool_all(), count,
-                                            /*probability_pct=*/100, owner,
-                                            ChanceSource::Skill);
-        if (r.landed < r.requested) {   // 有缺额（含全被挡）= "未触发" → 消除对手回合类效果
-            (void)g_core->break_round_effects(c, opp);
-        }
-    });
+    // 词条 319：窗口内每回合结算一次，对手没攻击或异常没落地都算未触发，消对手回合类效果。
+    register_round_effect(ctx, State::BATTLE_ROUND_END, owner, 1228, args.int_args[2],
+        {owner, opp, count, ctx->round_effect_start_round(owner, args.int_args[2])},
+        [](BattleContext* c, const EffectArgs& a) {
+            if (c->roundCount < a.int_args[3]) return EffectResult::kOk;
+            const int s = a.int_args[0], t = a.int_args[1];
+            if (executed_skill_this_round(c, t) && executed_skill_is_attack(c, t)) {
+                const auto r = g_core->attach_random_anomalies(
+                    c, t, anomaly_pool_all(), a.int_args[2], 100, s, ChanceSource::Skill);
+                if (r.landed == r.requested) return EffectResult::kOk;
+            }
+            g_core->break_round_effects(c, t);
+            return EffectResult::kOk;
+        });
     return EffectResult::kOk;
 }
 
@@ -225,11 +220,16 @@ EffectResult effect_1269_prehit_drain_window(BattleContext* ctx, const EffectArg
     const int denom = args.int_args[3];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1, 1269, args,
                      "需要 owner/target ∈ {0,1}");
-    j5_arm(ctx, owner, args.int_args[2], [owner, opp, denom](BattleContext* c) {
-        if (g_core->drain_hp && denom > 0) {
-            (void)g_core->drain_hp(c, /*actor=*/owner, /*target=*/opp, denom);
-        }
-    });
+    // 时点一览 116–131、混元天尊 M2-2：命中判定通过就吸，随后被盔拦下仍吸。
+    // 两个结果事件互斥。属性技和自然未命中均不结算。
+    limited_skill::during(ctx, owner, 1269, {EventType::EVENT_HIT, EventType::EVENT_SKILL_INVALID},
+        args.int_args[2],
+        [owner, opp, denom](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != opp || ev.target != owner || !executed_skill_is_attack(c, opp)) return;
+            if (ev.type == EventType::EVENT_SKILL_INVALID && !ev.blocked) return;
+            if (g_core && g_core->drain_hp && denom > 0)
+                (void)g_core->drain_hp(c, owner, opp, denom);
+        });
     return EffectResult::kOk;
 }
 
@@ -241,7 +241,7 @@ EffectResult effect_1585_must_crit_window(BattleContext* ctx, const EffectArgs& 
     const int owner = args.int_args[0];
     const int next = args.int_args[3];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1, 1585, args, "需要 owner ∈ {0,1}");
-    j5_arm(ctx, owner, args.int_args[2], [owner, next](BattleContext* c) {
+    j5_arm(ctx, owner, 1585, args.int_args[2], [owner, next](BattleContext* c) {
         if (next > 0) {
             // NextRounds 必暴窗：[R+1, R+{next}]，ROUND_START tick 每回合重写 ws.must_crit
             register_next_rounds_effect(c, State::BATTLE_ROUND_START, owner, 1585, next,
@@ -261,7 +261,7 @@ EffectResult effect_1833_attack_nullify_window(BattleContext* ctx, const EffectA
     const int next = args.int_args[3];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1, 1833, args,
                      "需要 owner/target ∈ {0,1}");
-    j5_arm(ctx, owner, args.int_args[2], [owner, opp, next](BattleContext* c) {
+    j5_arm(ctx, owner, 1833, args.int_args[2], [owner, opp, next](BattleContext* c) {
         if (next <= 0) {
             return;
         }
@@ -285,11 +285,10 @@ EffectResult effect_1884_pp_down_window(BattleContext* ctx, const EffectArgs& ar
     const int points = args.int_args[3];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1, 1884, args,
                      "需要 owner/target ∈ {0,1}");
-    j5_arm(ctx, owner, args.int_args[2], [opp, points](BattleContext* c) {
-        if (g_core->pp_reduce && points > 0) {
-            (void)g_core->pp_reduce(c, opp, points);
-        }
-    });
+    auto reduce = [opp, points](BattleContext* c) {
+        if (g_core->pp_reduce && points > 0) g_core->pp_reduce(c, opp, points);
+    };
+    j5_arm(ctx, owner, 1884, args.int_args[2], reduce);
     return EffectResult::kOk;
 }
 

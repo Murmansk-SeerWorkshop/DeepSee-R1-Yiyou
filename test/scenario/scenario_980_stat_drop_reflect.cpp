@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+// 规则依据：术语八。弹弱成功后己方弱化重置。
 // 场景 980 —— J13 下降反馈族（813 + 1030，moves_lib/j_stat_drop_reflect.cpp）
 //（2026-10-02，worktree ../agents/j13；号段 980-989 → T980-T984 五块）
 //
@@ -81,7 +83,7 @@ int main() {
     }
 
     // ══ T980 813 双倍镜像基本盘（30186 裂地龙爪）══
-    // 自身 攻-2/速-1 → 反馈后对手 攻-4/速-2（双倍），其余槽不动，自身不清。
+    // 自身 攻-2/速-1 → 反馈后对手 攻-4/速-2（双倍），其余槽不动，自身重置。
     {
         ScenarioBattle b(make_party(self_pet({kLieDi, kPaiDa, kPaiDa, kPaiDa, kPaiDa})),
                          make_party(foe_pet({kPaiDa, kPaiDa, kPaiDa, kPaiDa, kPaiDa})));
@@ -97,8 +99,8 @@ int main() {
         for (const int i : {1, 2, 3, 5}) {
             CHECK_EQ(level_at(ctx, 1, i), 0, "T980 813：无下降槽不反馈");
         }
-        CHECK_EQ(level_at(ctx, 0, 0), -2, "T980 813：自身下降不清除");
-        CHECK_EQ(level_at(ctx, 0, 4), -1, "T980 813：自身下降不清除（速）");
+        CHECK_EQ(level_at(ctx, 0, 0), 0, "T980 813：自身下降重置");
+        CHECK_EQ(level_at(ctx, 0, 4), 0, "T980 813：自身下降重置（速）");
         std::cout << "  [T980] 813 双倍镜像 通过\n";
     }
 

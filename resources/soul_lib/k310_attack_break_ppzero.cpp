@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K310 攻消回合类+PP归零族 —— effect 830（1 宏 / 1 行）
 //（苏亚希斯 3204 args[1,0]；号段 4660-4669，worktree ../agents/k310，2026-10-21）
 //
@@ -11,7 +12,7 @@
 //   （"攻击消除对手回合类效果"——使用即消，无 SUCCESS 门槛，g_break_round3 口径；
 //   效果面由 1032/750 既有回归覆盖，本单断言面为锚点接线）。
 //   ② EVENT_TAKE_DAMAGE（target=对手 && actor=own——"命中后"伤害落地锚，属性技
-//   无伤害不触发）→ 随机 db[0] 个有 PP 技能 pp=0（K239 直改手法，pp>0 槽等概率）。
+//   无伤害不触发）→ 随机 db[0] 个有 PP 技能 pp=0（走清空原语，pp>0 槽等概率）。
 // 注册：SOUL_PROGRAM(830) 单节点（arm 双 watcher），总数 +1（只增不改）。
 // 场景回归：test/scenario/scenario_4660_attack_break_ppzero.cpp（号段 4660-4669）。
 
@@ -95,7 +96,7 @@ EffectResult k310_830_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             int count = k310_read_count(c, owner);
             while (count-- > 0 && !pp_slots.empty()) {
                 const int slot = choose_soul_slot(*c, kMarkId, 0, owner, opp, pp_slots);
-                foe.skills[slot].pp = 0;   // K239 直改手法
+                (void)g_core->pp_zero_slot(c, opp, slot, owner);
                 pp_slots.erase(std::ranges::find(pp_slots, slot, &ChanceOption::id));
             }
         },

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J97 · 对手攻后窗族 —— 1372×9 / 1614×6（2026-10-03，worktree ../agents/j97）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对）：
@@ -26,35 +27,12 @@
 // 场景回归：test/scenario/scenario_1870_foe_attack_window.cpp（1870 号段）。
 
 #include "common.h"
+#include "add09_carrier.h"
+#include "limited_skill.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
-
-// AFTER_ACTION 桶的当前行动方（J12 同款小工具）。
-int j97_bucket_acting_side(const BattleContext* ctx) {
-    if (!ctx) {
-        return -1;
-    }
-    const int first = ctx->preemptive_right == PreemptiveRight::SEER_ROBOT_2 ? 1 : 0;
-    switch (ctx->currentState) {
-        case State::BATTLE_FIRST_AFTER_ACTION:
-        case State::BATTLE_FIRST_ACTION_END:
-            return first;
-        case State::BATTLE_SECOND_AFTER_ACTION:
-        case State::BATTLE_SECOND_ACTION_END:
-            return 1 - first;
-        default:
-            return -1;
-    }
-}
-
-// 申报制"落地"三档（j14_landed 同口径）。
-bool j97_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 // 窗 tick：对手用攻击技后 → {1}%令对手{2}；未触发 → 兜底。
 // payload = [owner, opp, rounds, chance, anomaly, kind, fallback]
@@ -72,17 +50,18 @@ EffectResult j97_foe_attack_tick(BattleContext* c, const EffectArgs& a) {
     if (self < 0 || self > 1 || opp < 0 || opp > 1) {
         return EffectResult::kOk;
     }
-    // 三门：对手行动方 + 真用技 + 攻击技（"对手使用攻击技能后"）。
-    if (j97_bucket_acting_side(c) != opp || !used_skill_this_round(c, opp)
-        || !selected_skill_is_attack(c, opp)) {
-        return EffectResult::kOk;
-    }
+    if (a.int_count < 11 || c->watcher_valid_id[opp] != a.int_args[7] ||
+        c->watcher_valid_id[self] != a.int_args[8] || c->round_effect_valid_id[self] != a.int_args[9]
+        || c->roundCount < a.int_args[10] || c->roundCount >= a.int_args[10] + a.int_args[2]) return EffectResult::kOk;
+    const bool attacked = executed_skill_this_round(c, opp) && executed_skill_is_attack(c, opp);
+    // 对方用攻击招则在对方行动后立刻判。其余情形等到轮末才确定没有攻击。
+    if ((c->currentState == State::BATTLE_ROUND_END) == attacked) return EffectResult::kOk;
     bool landed = false;
-    if (chance > 0 && is_valid_abnormal_status_id(anomaly)
+    if (attacked && chance > 0 && is_valid_abnormal_status_id(anomaly)
         && g_core->apply_anomaly_checked) {
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             c, opp, anomaly, random_anomaly_duration(), self, chance, ChanceSource::Skill);
-        landed = j97_landed(r);
+        landed = anomaly_triggered(r);
     }
     if (landed) {
         return EffectResult::kOk;
@@ -95,29 +74,45 @@ EffectResult j97_foe_attack_tick(BattleContext* c, const EffectArgs& a) {
     } else {
         if (g_core->stat_drop && fallback > 0) {
             for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
-                const StatDropResult r = g_core->stat_drop(c, opp, i, fallback, self);
-                std::fprintf(stderr, "[j97-dbg] stat_drop slot%d r=%d lvl_after=%d\n", i,
-                             static_cast<int>(r), c->ability_levels[opp][i]);
+                (void)g_core->stat_drop(c, opp, i, fallback, self);
             }
         }
     }
     return EffectResult::kOk;
 }
 
-// 共用武装：InRounds({0}) 对手侧 AFTER_ACTION 两次注册（767 同形，含当回合）。
-void j97_arm_window(BattleContext* ctx, int effect_id, int owner, const EffectArgs& args) {
-    std::vector<int> payload(args.int_args, args.int_args + args.int_count);
-    payload.push_back(effect_id == 1372 ? 0 : 1);
-    if (effect_id == 1372) {
-        payload.push_back(0);   // 1372 无 {3} 降幅参——补位对齐 7 元布局
+// 1614 参照 1077：整轮没有使用攻击技能同样未触发，施放者下场、被断或目标下场则终止。
+void j97_arm_window(BattleContext* ctx, int id, int owner, const EffectArgs& args) {
+    const int* p = args.int_args;
+    const int opp = p[1];
+    if (id == 1372) {
+        // 绑自身回合类，对手换人后仍在；对手用了攻击技能才判，没附上异常即断其回合类
+        //（Fight Lab《梅赫维特》M1-4）。行动后再结算，这一击断掉自己回合类时不再响应。
+        limited_skill::during(ctx, owner, 1372, EventType::EVENT_SKILL_USED, p[2],
+            [owner, opp, chance = p[3], anomaly = p[4]](BattleContext* c, const BattleEvent& ev) {
+                if (ev.actor != opp || ev.used_attribute) return;
+                for (auto st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
+                    Effect e(1372, 0, opp, 1, EffectArgs({owner, opp, 1, chance, anomaly, 0, 0,
+                        c->watcher_valid_id[opp], c->watcher_valid_id[owner],
+                        c->round_effect_valid_id[owner], c->roundCount}), &j97_foe_attack_tick);
+                    auto ce = std::make_unique<ContinuousEffect>(e, st, opp, 1, c->roundCount);
+                    ce->source_id_ = 1372;
+                    c->register_skill_effect(st, opp, std::move(ce));
+                }
+            });
+        return;
     }
-    // ⚠️ 挂 **对手** 名下（E10 703 对敌口径）：触发点=对手行动结束，注册到对手侧
-    // 才会在对手 pass 里执行（挂自身名下永远轮不到——J97 实测勘误）。
-    const int opp = args.int_args[1];
-    for (const State st :
-         {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, opp, effect_id, /*rounds=*/args.int_args[2],
-                              payload, &j97_foe_attack_tick);
+    const int start = ctx->round_effect_start_round(owner, p[2]);
+    const std::vector<int> payload{owner, opp, p[2], p[3], p[4], 1, p[5], ctx->watcher_valid_id[opp], ctx->watcher_valid_id[owner],
+        ctx->round_effect_valid_id[owner], start};
+    register_round_effect(ctx, State::BATTLE_ROUND_END, owner, id, p[2], payload, &j97_foe_attack_tick);
+    for (auto st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
+        Effect e(id, 0, opp, p[2], EffectArgs(payload), &j97_foe_attack_tick);
+        // 此处只是对方行动时点的转发，不是对方持有的可断窗口。
+        // 有效期和断回合均跟上面的施放者窗口，避免补偿断掉自己的监听。
+        auto ce = std::make_unique<ContinuousEffect>(e, st, opp, -1, start);
+        ce->source_id_ = id;
+        ctx->register_skill_effect(st, opp, std::move(ce));
     }
 }
 

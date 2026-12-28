@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef EVENT_CENTER_H
 #define EVENT_CENTER_H
 
@@ -189,6 +190,21 @@ enum class EventType {
     //    DeathInterceptor）是否响应 viewed **口径待实测**，本事件先只服务 watcher 族。
     // 载荷：actor = 伤害来源（视为致死方）、target = 受击方、amount = 本次伤害量。
     EVENT_LETHAL_DAMAGE_TAKEN,
+    // HEAL_BLOCK 拦截时的原始恢复量，不算成功恢复，不发 HEAL_RESTORED。
+    EVENT_HEAL_BLOCKED,
+    // 有可消除的强化或回合效果，但免疫拦截。amount 为 ImmunityType。
+    EVENT_REMOVAL_IMMUNED,
+    EVENT_ANOMALY_ATTACH_MID_CHANCE, // 51–99%，旧永沐事件仍只通知≤50%
+    // 满血时照样执行了恢复（封回血、减疗到 0、阵亡都不发）。amount = 本该恢复的量，实际恢复 0。
+    EVENT_HEAL_AT_FULL,
+    // **攻击已结算**：攻击技能命中（含 0 红），红伤已扣、行动方「行动后」桶执行之前发一次，
+    // 立即 drain。actor = 行动方、target = 受击方。「对手攻击后／受到攻击后」按结算后体力
+    // 判断的被动效果用它；EVENT_HIT 在扣红伤之前，只适合「命中时」。
+    // 依据 时点一览.md「行动后＝伤害结算完成的位置」，被动先、主动后。
+    EVENT_ATTACK_RESOLVED,
+    EVENT_LETHAL_DAMAGE_IMMUNED, // amount = 免疫量，发生在护盾扣减后、本体扣血前
+    EVENT_RESISTANCE_TRIGGERED, // target 的有效抗性触发，amount 为百分数
+    EVENT_TRAIT_ATTEMPT, // actor 执行通用特性，amount 为千分数（含未掷中）
 
 };
 
@@ -259,6 +275,8 @@ struct BattleEvent {
     // "发生了主动切换"（驱逐/死亡路径均不 emit，battleFsm.cpp 口径注释），天然过滤。
     // 非换宠事件为 -1。
     int switch_cause = -1;
+    // EVENT_TAKE_DAMAGE：本段实际扣血是否耗尽体力。保命或回血回调不会改变本段性质。
+    bool lethal_damage = false;
     static constexpr int kNoEventState = -999;
 
     bool operator==(const BattleEvent&) const = default;
@@ -384,7 +402,12 @@ public:
             return;
         }
         draining_ = true;
-        constexpr int kMaxWaves = 8;   // 一次级联链（断→击杀→死亡）合理上限
+        // 11844：2475 伙伴档镜像，首段粉伤加双方各十次响应。
+        // 旧 1963→2451 链会一路连锁几十波。来源已修正，
+        // 保留该观察上界，避免较长但有限的链再次静默截断战报。
+        constexpr int kMirrorWaves = 1 + 2 * 10;
+        constexpr int kLongestReplay = 26;
+        constexpr int kMaxWaves = std::max(kMirrorWaves, kLongestReplay);
         int waves = 0;
         while (!pending_.empty() && waves++ < kMaxWaves) {
             // 取当前波次；投递中 watcher 新 emit 的事件进入 pending_，形成下一波
@@ -399,7 +422,7 @@ public:
         }
         draining_ = false;
         if (!pending_.empty()) {
-            // 波次上限被突破 → watcher 无条件互相 emit 形成反馈环。响亮报告，不静默丢弃。
+            // 超限可能是反馈环，也可能是新出现的有限长链。
             std::cerr << "[EventCenter] drain 超过 " << kMaxWaves
                       << " 波，疑似事件反馈环（watcher 无条件互相 emit）；丢弃 "
                       << pending_.size() << " 个待投递事件。请检查相关 watcher 实现。\n";
@@ -468,6 +491,8 @@ public:
 
 private:
     friend class BattleClone;
+    // 525 在处理这一波死亡回调前固定双方的失效范围，避免复活、换宠改变后续投递。
+    static unsigned blocked_defeat_sides(BattleContext*, const BattleEvent&);
     // 把单个事件投递给其类型的所有 watcher。
     // watcher_valid_id: 监听器版本号数组（切换作废判定）；nullptr = 不检查
     void deliver(BattleContext* ctx, int current_round, const BattleEvent& event,
@@ -476,6 +501,9 @@ private:
         if (it == by_type_.end()) {
             return;
         }
+        const unsigned blocked = (event.type == EventType::EVENT_DEATH ||
+                                  event.type == EventType::EVENT_OPPONENT_DEFEATED)
+                                 ? blocked_defeat_sides(ctx, event) : 0;
         // 复制 id 列表：投递过程中 watcher 可能增删
         const std::vector<int> ids = it->second;
         for (int wid : ids) {
@@ -484,6 +512,8 @@ private:
                 continue;
             }
             EventWatcher& watcher = eit->second;
+            if (blocked && watcher.owner >= 0 && watcher.owner < 2 && (blocked & (1u << watcher.owner)))
+                continue;
             if (watcher.duration_rounds > 0
                 && current_round - watcher.register_round >= watcher.duration_rounds) {
                 continue;  // 窗口已过，等待 cleanup 移除

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J223 · 随机吸取区间+强化门族 —— 1 宏/9 载体（2026-10-22，worktree feat/jbatch）
 //
@@ -10,7 +11,7 @@
 //     门开 → 用 {2}-{3} 档，门闭 → 用 {0}-{1} 档。**行参在位即消费**：门只选档，
 //     不关闸（红线 7 语义：这里不是 pct 0 关闸族，档位参数照常参与）。
 //   - 吸取 = 2274 点数吸血口径（J4 1022/1354 同款）：fixed_damage 走固伤通道（吃护罩/
-//     免粉），按**实际扣减**回血（heal_amount，吃封回血与恢复修正）。引擎的
+//     免粉），按应吸的量回血（heal_amount，吃封回血与恢复修正）。引擎的
 //     drain_hp_amount 未暴露进 CoreApi（core_api.h 记档），故走双原语。
 //   - 审计槽 plugin_storage[990169400 + owner*2]     = 本次抽取点数；
 //     plugin_storage[990169400 + owner*2 + 1]       = 强化门（1=门开/{2}-{3} 档，0=门闭）。
@@ -36,6 +37,7 @@
 // 场景回归：test/scenario/scenario_5530_random_drain_range.cpp（号段 5530-5539）。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -51,18 +53,8 @@ inline bool j223_has_stat_boost(const BattleContext* ctx, int side) {
     return false;
 }
 
-// 点数吸血（2274 口径：fixed_damage 走固伤通道吃护盾/免粉，按**实际扣减**回血、
-// 回血吃封回血与恢复修正）。
 void j223_drain_points(BattleContext* ctx, int owner, int opp, int points) {
-    if (!ctx || !g_core || !g_core->fixed_damage || !g_core->heal_amount || points <= 0) {
-        return;
-    }
-    const int before = ctx->getPet(opp).hp;
-    (void)g_core->fixed_damage(ctx, opp, points);
-    const int dealt = before - ctx->getPet(opp).hp;
-    if (dealt > 0) {
-        (void)g_core->heal_amount(ctx, owner, dealt);
-    }
+    (void)absorb_hp::take(ctx, owner, opp, points, DamageKind::FIXED);
 }
 
 // ── 1694 —— 随机吸取对手{0}-{1}点体力；自身有强化则改用{2}-{3}档 ──

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef HAMO_WING_RUNTIME_H
 #define HAMO_WING_RUNTIME_H
 
@@ -69,6 +70,8 @@ inline int wing_layers(const std::map<int, std::any>& storage) {
 // 免控**，直到层数低于2为止"。票 = 全时点 coverage + soul(魂免) + Ancient 层
 // （两只都在《浅谈主动毒与魂印免控判定》老魂免补丁名单）+ TEAM（**下场保留**：
 // 击杀 bundle 的"一小段免控"靠它跨切换存活；perform_switch 只清 ON_STAGE）。
+// 票挂 TEAM 但用条件回调限定只在**2987 本人在场且存活、层数仍≥2** 时命中——
+// 否则 TEAM 票会保护前台队友（审计确定项）。下场时条件自动不命中，回场后继续生效。
 inline void wing_adjust_layers(BattleContext* ctx, int owner, int slot, int delta) {
     if (!ctx || owner < 0 || owner > 1 || slot < 0 || slot > 5 || delta == 0) {
         return;
@@ -87,13 +90,20 @@ inline void wing_adjust_layers(BattleContext* ctx, int owner, int slot, int delt
     }
     storage[kWingLayersKey] = new_layers;
     if (old_layers < 2 && new_layers >= 2) {
+        auto onstage_wing = [owner, slot](const BattleContext* c, int) {
+            if (!c || c->on_stage[owner] != slot) {
+                return false;
+            }
+            const ElfPet& self = c->seerRobot[owner].elfPets[slot];
+            return self.hp > 0 && wing_layers(self.soulmark_storage) >= 2;
+        };
         ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
                             /*anomaly_mask=*/0, /*duration_rounds=*/0, kWingHandleAnomaly,
                             /*soul=*/true, EffectScope::TEAM, /*counts=*/0, /*effect_id=*/866,
-                            ImmunityTier::Ancient);
+                            ImmunityTier::Ancient, onstage_wing);
         ctx->grant_immunity(owner, ImmunityType::STAT_DROP, coverage_all(),
                             0, 0, kWingHandleStatDrop, /*soul=*/true, EffectScope::TEAM,
-                            0, 866, ImmunityTier::Ancient);
+                            0, 866, ImmunityTier::Ancient, onstage_wing);
     } else if (old_layers >= 2 && new_layers < 2) {
         ctx->revoke_immunity(owner, kWingHandleAnomaly);
         ctx->revoke_immunity(owner, kWingHandleStatDrop);

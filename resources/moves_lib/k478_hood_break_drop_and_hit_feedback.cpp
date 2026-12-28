@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K478 · 护罩消散降属 + 受击反馈两族 —— 1446×5 + 658×5（2026-11-18，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k478，分支 feat/k478，基点 7968ed04
 // 含 K461-K477 主线实现；场景 test/scenario/scenario_8650_k478.cpp，号段 8650-8659）
@@ -37,12 +38,8 @@
 //     ② 到期 = **结构不可达**：add duration=0（破盾前持续；J47 1753/K472 1938 同款），
 //       且 tick_duration 无任何 FSM 调用方（K472 头注实证）→ 模板无持续字样、
 //       官方无回合窗证据，无"到期"语义可辨。
-//     ③ 离场 = **不触发**。护罩槽挂 ElfPet 本体、perform_switch 不清 bank
-//       （battleFsm.cpp:580 全文无 bank 清理）→ 换宠/死亡护罩随宠走、"消失"不发生；
-//       回到场上护罩仍在，被打穿照常触发。arm 旗 slot 戳（armed_slot=获罩时
-//       on_stage）在触发时校验：不同宠（同侧换宠）在场时收到的破盾事件跳过不消费
-//       （旗保留给原宠回场）——键侧防串（K463 epoch 作废同源思想，按需弱化：
-//       过期旗惰性滞留无行为面，同 1753 单旗口径）。
+//     ③ Fight Lab engine.mjs resetFighterOnSwitchOut：离场清罩不触发。
+//       保留异槽跳过的审计记录。即使原槽回场，也不能因别的盾罩破裂追发降属。
 //   触发门 = armed 旗 + hood_bank_.quantity_of(1446)==0（**池语义**：本源护罩全空
 //     才算"护罩消失"；事件无 bank/source 归属（event_center.h BattleEvent 无此字段，
 //     1753 头注同款记档），池读数是唯一可辨面）——半吸收（护罩仍存）不触发、
@@ -205,7 +202,7 @@ EffectResult effect_1446_hood_break_all_drop(BattleContext* ctx, const EffectArg
     set_storage_int_local(ctx, audit_key(k1446AuditBase, self, 5), 0);
     set_storage_int_local(ctx, audit_key(k1446AuditBase, self, 9), 0);
 
-    auto on_shield_broken = [self](BattleContext* c, const BattleEvent& ev) {
+    auto on_shield_broken = [self, stage = ctx->watcher_valid_id[self]](BattleContext* c, const BattleEvent& ev) {
         if (!c || ev.target != self || !g_core || !g_core->stat_drop) {
             return;
         }
@@ -213,12 +210,12 @@ EffectResult effect_1446_hood_break_all_drop(BattleContext* ctx, const EffectArg
         if (storage_int_local(c, armed_key, 0) != 1) {
             return;   // 旗未置/已消费（一次性）
         }
-        // slot 戳校验：当前在场不是获罩那只 → 他人侧破盾事件跳过，旗保留（原宠
-        // 回场后护罩仍在，可照常触发）。过期旗惰性滞留无行为面（1753 单旗口径）。
+        // 异槽只记跳过；同槽也必须是本次在场所获的护罩。
         if (c->on_stage[self] != storage_int_local(c, audit_key(k1446AuditBase, self, 1), -1)) {
             set_storage_int_local(c, audit_key(k1446AuditBase, self, 9), 3);
             return;
         }
+        if (stage != c->watcher_valid_id[self]) return;
         // 池门：1446 源护罩全空才算"护罩消失"（半吸收/叠加部分破碎不触发）。
         if (c->getPet(self).hood_bank_.quantity_of(kSourceHood) != 0) {
             return;

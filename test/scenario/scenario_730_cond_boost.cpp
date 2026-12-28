@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // 场景 730 —— G3 条件增伤族（999 / 1360 / 609，moves_lib/g_cond_boost.cpp）
 //（2026-09-29，worktree ../agents/g3；号段 730-739 一文件覆盖三效果、六载体）
@@ -8,22 +9,14 @@
 //        官方 L352 非通用增伤；孤立数值与加算相同 → 按 final×(100+N)/100 断言）；
 //   1360 自己出手时若自身体力**严格高于**对手 → 通用增伤 damage_add_pct +50%
 //        （loss == raw×150/100；相等不算高于——镜像载体镜像侧各一钉）；
-//   609  若对手处于{0}(=官方异常码 1=**中毒**) → 威力视图 ×2（132 同款物化 → 变威力
-//        重算覆盖）——非中毒异常（烧伤对照）不翻，钉死"指定异常"判据。
-//
-// 断言口径（常识速查 §五）：
-//   - 红伤 85%~100% 浮动 → loss == raw×(100+Σ)/100 比例断言（raw = 裸伤台账，
-//     变威力重算**之后**、管线之前的公式值——609 的 raw 已含双倍威力）；
-//   - 609 用闭式上下界 red_min/red_max 钉死重算后威力档（(0.84×攻/100×威力+2)
-//     ×(217+sbs_rand()%39)/255，攻取面板、防=100、无克制/本系/暴击——make_pet 属性
-//     {0,0} 克制 1x、harness 默认清零暴击）；
-//   - 毒/烧跳伤 = 行动方自己的 ACTION_START 结算 max(1,max_hp/8)（**确定性**）：
-//     对手总掉血 = raw + tick，tick 作已知常量并入断言；
+//   609  按 《术语一览·六①》:165–167，指定异常命中时保持 80 威力，红伤在取整后乘二。
+//        T10、T13 对比同种子无异常时的实际扣血，T11、T12 保留未触发对照。
 //   - 999 的"提升状态"前置直写本体 ability_levels（视图不动 → 先手权与伤害公式
 //     不受污染，650 场景同款）；链上邻接效果（521/928/773/1179/180）在对应构造下
 //     均 no-op（见实现文件头），不留随机噪声；
 //   - 载体 all must_hit（消 miss 噪声）；filler 用 ActionType::NONE（威力 0 有保底伤）。
 #include <algorithm>
+#include <nlohmann/json.hpp>
 #include <iostream>
 
 #include <entities/pet_factory.h>
@@ -266,31 +259,31 @@ int main() {
     // ════════════════════════════════════════════════════════════════
     // 609 神奇韭菜 / 幻魔空牙冲（物攻80，切片 [1]=中毒）
     // ════════════════════════════════════════════════════════════════
-    // 对手总掉血 = raw（重算后威力档）+ tick（毒/烧 ACTION_START 跳伤，确定性常量）。
-
-    // T10 神奇韭菜：对手中毒 → 威力视图 80→160（raw 落在威力 160 闭式界内）
-    {
-        ScenarioBattle b(make_party(self_pet({kShenQiJiuCai, kPaDa, kPaDa, kPaDa, kPaDa},
-                                             /*atk=*/2000, /*hp=*/99999)),
-                         make_party(foe_pet({kPaDa, kPaDa, kPaDa, kPaDa, kPaDa},
-                                            /*atk=*/1, /*hp=*/1000000)));
+    // 保留两个载体和原有的中毒、速度、血量、行动顺序。两次出手只差中毒。
+    auto poisoned_hit = [](int move, bool poisoned) {
+        ScenarioBattle b(make_party(self_pet({move, kPaDa, kPaDa, kPaDa, kPaDa}, 2000, 99999)),
+                         make_party(foe_pet({kPaDa, kPaDa, kPaDa, kPaDa, kPaDa}, 1, 1000000)));
         b.start();
-        BattleContext& ctx = b.ctx();
-        const ApplyAnomalyResult r =
-            apply_anomaly(&ctx, 1, kPoisonId, /*duration_rounds=*/3, /*actor=*/0);
-        REQUIRE(r == ApplyAnomalyResult::SUCCESS);
+        if (poisoned) {
+            const auto result = apply_anomaly(&b.ctx(), 1, kPoisonId, 3, 0);
+            REQUIRE(result == ApplyAnomalyResult::SUCCESS);
+        }
+        b.ctx().seed_rng(20260929);
         play_round(b, 0);
-        const int raw = ctx.ws.raw_attack_damage[0];
-        const int loss = 1000000 - ctx.getPet(1).hp;
-        const int tick = anomaly_tick(1000000);
-        CHECK_EQ(static_cast<int>(ctx.ws.skill_power_view[0].value), 160,
-                 "T10 核心：对手中毒 → 威力视图翻倍（80→160）");
-        CHECK(raw >= red_min(2000, 160), "T10：重算后 raw ≥ 威力160 下界");
-        CHECK(raw <= red_max(2000, 160), "T10：重算后 raw ≤ 威力160 上界");
-        CHECK_EQ(loss, raw + tick, "T10：总掉血 = 红伤 + 中毒跳伤（确定性）");
-        std::cout << "  [T10] 609 中毒威力翻倍（raw " << raw << " ∈ ["
-                  << red_min(2000, 160) << "," << red_max(2000, 160) << "]）通过\n";
-    }
+        auto board = nlohmann::json::parse(b.ctx().getFullStateJson());
+        CHECK_EQ(board.at("player0").at("party").at(0).at("skills").at(0).at("power").get<int>(),
+                 80, "609 面板威力不变");
+        return 1000000 - board.at("player1").at("party").at(0).at("hp").get<int>();
+    };
+    auto check_double = [&](int move) {
+        const int plain = poisoned_hit(move, false);
+        const int loss = poisoned_hit(move, true);
+        CHECK(plain >= red_min(2000, 80) && plain <= red_max(2000, 80), "609 普通红伤范围");
+        CHECK_EQ(loss, 2 * plain + anomaly_tick(1000000), "609 只翻红伤，中毒跳伤只计一次");
+        std::cout << "609 技能=" << move << " 普通=" << plain << " 中毒总扣血=" << loss << std::endl;
+    };
+    // T10 神奇韭菜
+    check_double(kShenQiJiuCai);
 
     // T11 神奇韭菜：对手无异常 → 视图保持 80（对照）
     {
@@ -334,25 +327,8 @@ int main() {
         std::cout << "  [T12] 609 非中毒异常对照 通过\n";
     }
 
-    // T13 幻魔空牙冲（第二载体，链 [180,609]）：对手中毒 → 视图 160
-    {
-        ScenarioBattle b(make_party(self_pet({kHuanMo, kPaDa, kPaDa, kPaDa, kPaDa},
-                                             /*atk=*/2000, /*hp=*/99999)),
-                         make_party(foe_pet({kPaDa, kPaDa, kPaDa, kPaDa, kPaDa},
-                                            /*atk=*/1, /*hp=*/1000000)));
-        b.start();
-        BattleContext& ctx = b.ctx();
-        const ApplyAnomalyResult r =
-            apply_anomaly(&ctx, 1, kPoisonId, /*duration_rounds=*/3, /*actor=*/0);
-        REQUIRE(r == ApplyAnomalyResult::SUCCESS);
-        play_round(b, 0);
-        const int raw = ctx.ws.raw_attack_damage[0];
-        CHECK_EQ(static_cast<int>(ctx.ws.skill_power_view[0].value), 160,
-                 "T13 核心：第二载体同模板 → 视图 160");
-        CHECK(raw >= red_min(2000, 160) && raw <= red_max(2000, 160),
-              "T13：重算后威力 160 界内");
-        std::cout << "  [T13] 609 第二载体（幻魔空牙冲）通过\n";
-    }
+    // T13 幻魔空牙冲，180 未断到回合，609 命中中毒条件。
+    check_double(kHuanMo);
 
     std::cout << "scenario_730_cond_boost all passed" << std::endl;
     return 0;

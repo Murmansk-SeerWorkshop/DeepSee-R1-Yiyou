@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J104 · 异常状态威力族 —— 513×14（2026-10-03，worktree ../agents/j104）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -7,10 +8,7 @@
 //   - 变威力 = SKILL_EFFECT 查自身 {烧伤2, 中毒1, 冻伤5} 任一（has_active_anomaly
 //     CoreApi 槽——非 inline 方法插件不可直调）→ skill_power_view = view×2
 //     （102 翻倍通道，batch_b:559 同款）。
-//   - 解除 = 同 tick 内对三码 reduce_active_anomaly_rounds(ctx, self, 99) 压到
-//     当回合前（CoreApi 215 槽；"只压剩余回合数"——end<round 即刻失活、由回合
-//     扣减自然收尾，星盘族冻结口径不受影响）。miss 不到 SKILL_EFFECT 桶 →
-//     "命中后"语义天然成立。
+//   - 克劳里菲 M3-3：只解烧伤、中毒、冻伤。2165 转来的流血等不能一起清除。
 //   - 零参 bind_participants → [owner, target]。
 //
 // 载体切片（unity 库 json_each 精确匹配 14；全零参自洽，脚本核算 2026-10-03）：
@@ -50,10 +48,8 @@ EffectResult effect_513_anom_power_purge(BattleContext* ctx, const EffectArgs& a
         if (view > 0) {
             ctx->ws.skill_power_view[self] = view * 2;   // 威力翻倍（102 通道）
         }
-        // 命中后解除三异常：剩余回合压尽（即刻失活，回合扣减自然收尾）。
-        if (g_core->reduce_active_anomaly_rounds) {
-            (void)g_core->reduce_active_anomaly_rounds(ctx, self, 99);
-        }
+        const int cleared[] = {fire, poison, frostbite};
+        g_core->cure_anomalies(ctx, self, cleared, 3);
     }
     return EffectResult::kOk;
 }

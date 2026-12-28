@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 帝皇之御 3512 魂印 —— 御（effect_icon 1106，2026-09-30；场景回归 scenario_781_diwang_3512）
 //
 // 官方 tips 全文（effect_icon.pet_id=[3512]，args={2,2,2,1,2,50,1}）：
@@ -29,8 +30,8 @@
 //     STAGE 域、窗口内再登场按剩余回合重授；boss 有效）。
 //   ★ 死亡传承：EVENT_DEATH（己方 3512 阵亡）→ 己方下一只登场（W 场景 once=false+自删
 //     监控同款）→ 2 回合内受到攻击伤害 -50%（ws.damage_reduce_add 每回合重写）+ 固定伤害
-//     -50%（pink REDUCE_EXTRA，tier==FIXED 门——百分比伤害不减）；窗口同为登场回合起
-//     [R, R+1]（boss 无效 → watcher 手动门）。
+//     -50%（pink REDUCE_EXTRA，tier==FIXED 门——百分比伤害不减）；死后补位从下个完整回合起
+//     计两轮（boss 无效 → watcher 手动门）。
 #include "common.h"
 
 namespace {
@@ -45,7 +46,7 @@ constexpr int kWindowEndKey = 35120203;     // +side：窗口最后有效回合
 constexpr int kReflectGuardKey = 35120204;  // +side：拦截求解中守卫（防同归互导重入）
 constexpr int kSelfDestructMarkKey = 35120208; // +side：守御八方自爆待决印记（moves_lib 1275 置、本文件 SECOND_MOVER_DEATH 结算）
 constexpr int kLegacyPendingKey = 35120205; // +side：待传承标记（阵亡时置、登场时消费）
-constexpr int kLegacyEndKey = 35120206;     // +side：传承窗口最后有效回合（0=无）
+constexpr int kLegacyEndKey = 35120206;     // 接替者在场期间：传承窗口最后有效回合（0=无）
 constexpr int kLegacyPinkKey = 35120207;    // +side：传承粉伤钩子接线标记
 
 // 免疫票固定句柄（重授同句柄 = 幂等刷新）。
@@ -62,12 +63,13 @@ bool window_active(const BattleContext* ctx, int side) {
         && any_int_or(end->second) >= ctx->roundCount;
 }
 
-bool legacy_active(const BattleContext* ctx, int side) {
+bool legacy_active(BattleContext* ctx, int side) {
     if (!ctx || side < 0 || side > 1) {
         return false;
     }
-    auto end = ctx->plugin_storage.find(kLegacyEndKey + side);
-    return end != ctx->plugin_storage.end() && any_int_or(end->second) >= ctx->roundCount;
+    // 传承只给下一只。其离场后，固定伤害减免也不能传给再下一只。
+    auto end = ctx->getPet(side).on_stage_storage.find(kLegacyEndKey);
+    return end != ctx->getPet(side).on_stage_storage.end() && any_int_or(end->second) >= ctx->roundCount;
 }
 
 bool on_stage_is_diwang(BattleContext* ctx, int side) {
@@ -178,18 +180,18 @@ void ensure_legacy_pink_hook(BattleContext* ctx, int owner) {
             if (!legacy_active(c, owner)) {
                 return;
             }
-            p.final -= p.final * 50 / 100;
+            p.final /= 2;
         });
 }
 
 // ── 传承落地：给刚登场的己方精灵挂 2 回合减伤包 ─────────────────────────────
-void grant_legacy_package(BattleContext* ctx, int owner) {
-    ctx->plugin_storage[kLegacyEndKey + owner] = ctx->roundCount + 1;   // [R, R+1]
-    // 红伤 -50%：ROUND_START tick（登场回合起算、不随后手顺延——与免死窗口同口径）。
+void grant_legacy_package(BattleContext* ctx, int owner, int start) {
+    ctx->getPet(owner).on_stage_storage[kLegacyEndKey] = start + 1;
+    // 红伤 -50%：ROUND_START tick，死亡补位从扣减点后的新一轮起算。
     Effect e(1106, 0, owner, /*duration=*/2, EffectArgs(std::vector<int>{owner}),
              &diwang_legacy_round_start);
     auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_ROUND_START, owner, 2,
-                                                 ctx->roundCount);
+                                                 start);
     ce->source_id_ = kMarkId;
     ctx->register_skill_effect(State::BATTLE_ROUND_START, owner, std::move(ce));
     ensure_legacy_pink_hook(ctx, owner);
@@ -238,7 +240,9 @@ EffectResult diwang_arm(BattleContext* ctx, const EffectArgs& args) {
                 if (pend != c->plugin_storage.end()
                     && any_int_or(pend->second) == 1) {
                     c->plugin_storage.erase(pend);
-                    grant_legacy_package(c, owner);
+                    // 死亡补位在旧轮倒计时之后。与 2511 的接替者窗口同起点。
+                    const int start = c->roundCount + (ev.switch_cause == int(SwitchCause::DEATH));
+                    grant_legacy_package(c, owner, start);
                 }
             },
             WatcherScope::TEAM);

@@ -1,4 +1,7 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
+#include "add02_heal.h"
+#include "foe_bound.h"
 // 批 8：剩余头部家族清理（2026-09-23，≈2000 个技能引用）——全部走现有内核原语，
 // 插件层零内核改动。按家族：
 //   威力视图族   37/645(HP阈值倍率) 88(概率倍率) 925(满体力+%)      —— 40/30 同套路
@@ -15,6 +18,7 @@
 //   "下N回合"用 register_next_rounds_effect、"N回合内"用 register_round_effect，
 //   见 round_window.cpp 批 7 头注释。）
 #include "common.h"
+#include "use_window.h"
 
 namespace {
 
@@ -226,7 +230,7 @@ EffectResult effect_463_damage_reduce(BattleContext* ctx, const EffectArgs& args
 
 // ── effect 54 —— {0}回合使对方攻击伤害是正常状态下的1/{1}倍（绿光波 10240 [1,2] 等，70 技）──
 // Args=[owner,target,rounds,divisor]。乘算减伤：减伤比例 = 1 - 1/divisor（÷2 → 50%），
-// 走 ws.damage_reduce_mul 槽（REDUCE_PCT 阶段乘算连乘， Calculation::applyDamageReduction）。
+// 走 ws.damage_reduce_mul 槽（REDUCE_PCT 阶段独立累乘，DamageSnapshot::reduce_extra）。
 // in_rounds 首回合生效套路：立即写当回合 + ROUND_START 窗口 tick 重写（ws 每回合 reset）。
 // 抢第一个空槽：0 = 无减伤，首个 0 槽即空位。
 EffectResult effect_54_damage_fraction_tick(BattleContext* ctx, const EffectArgs& args) {
@@ -234,7 +238,21 @@ EffectResult effect_54_damage_fraction_tick(BattleContext* ctx, const EffectArgs
         return EffectResult::kOk;
     }
     const int self = args.int_args[0];
-    const int pct = args.int_args[2];   // 减伤百分比（÷2 → 50）
+    const int divisor = args.int_args[2];
+    if (divisor <= 1) return EffectResult::kOk;
+    // 1/3 不能截成 33%。用和辛分担相同的分数通道，红伤减免合并后再取整。
+    if (100 % divisor != 0) {
+        const int epoch = ctx->round_effect_valid_id[1 - self], round = ctx->roundCount;
+        ctx->register_damage_effect(DamagePhase::REDUCE_PCT, self, DamageEffectCategory::MITIGATE,
+            [epoch, round, divisor](BattleContext* b, int defender) {
+                auto& d = b->resolvedDamage;
+                if (d.isRed && d.defenderId == defender && b->roundCount == round &&
+                    b->round_effect_valid_id[d.attackerId] == epoch)
+                    d.reduce_extra_fraction(divisor - 1, divisor);
+            }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
+        return EffectResult::kOk;
+    }
+    const int pct = 100 - 100 / divisor;
     int(&slots)[4] = ctx->ws.damage_reduce_mul[self];
     for (int i = 0; i < 4; ++i) {
         if (slots[i] == 0) {
@@ -255,13 +273,18 @@ EffectResult effect_54_damage_fraction(BattleContext* ctx, const EffectArgs& arg
     if (self < 0 || self > 1 || rounds <= 0 || divisor <= 1) {
         return EffectResult::kOk;
     }
-    const int pct = 100 - 100 / divisor;   // 1/divisor 倍 = 减伤 (1 - 1/divisor)×100%
-    if (pct <= 0) {
-        return EffectResult::kOk;
+    // 实测的 9[1,3] 在攻击者一侧。
+    // 起点看施放者；撤销本轮减伤及跨轮窗口均看受术者。
+    const int target = 1 - self;
+    const int start = ctx->round_effect_start_round(self, rounds);
+    const std::vector<int> args54{self, target, divisor};
+    if (start == ctx->roundCount) {
+        ctx->ws.count_round_slots(target, -1);
+        effect_54_damage_fraction_tick(ctx, EffectArgs(args54));
+        ctx->ws.count_round_slots(target, 1);
     }
-    effect_54_damage_fraction_tick(ctx, EffectArgs(std::vector<int>{self, 1 - self, pct}));
-    register_round_effect(ctx, State::BATTLE_ROUND_START, self, 54, rounds,
-                          {self, 1 - self, pct}, &effect_54_damage_fraction_tick);
+    foe_bound::round(ctx, self, State::BATTLE_ROUND_START, 54, rounds, start,
+                     args54, &effect_54_damage_fraction_tick);
     return EffectResult::kOk;
 }
 
@@ -286,7 +309,7 @@ EffectResult effect_927_heal_low_pink_tick(BattleContext* ctx, const EffectArgs&
         return EffectResult::kOk;
     }
     const int max_hp = max_hp_of(ctx, self);
-    const bool low = ctx->getPet(self).hp < max_hp / std::max(1, low_denom);
+    const bool low = 1LL * ctx->getPet(self).hp * low_denom < max_hp;
     const int healed = heal_max_hp_fraction(ctx, self, denom);
     if (low && healed > 0 && g_core && g_core->deal_pink_damage) {
         g_core->deal_pink_damage(ctx, opp, healed, DamageKind::PERCENT_VALUE, self);
@@ -307,7 +330,7 @@ EffectResult effect_927_heal_low_pink(BattleContext* ctx, const EffectArgs& args
         return EffectResult::kOk;
     }
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 927, rounds,
+        register_window_from_now(ctx, st, self, 927, rounds,
                               {self, opp, denom, low_denom}, &effect_927_heal_low_pink_tick);
     }
     return EffectResult::kOk;
@@ -334,7 +357,7 @@ EffectResult effect_1065_heal_pink_double_tick(BattleContext* ctx, const EffectA
     if (base <= 0 || !g_core || !g_core->heal_amount) {
         return EffectResult::kOk;
     }
-    const bool low = ctx->getPet(self).hp < max_hp / std::max(1, low_denom);
+    const bool low = 1LL * ctx->getPet(self).hp * std::max(1, low_denom) < max_hp;
     const int before = ctx->getPet(self).hp;
     g_core->heal_amount(ctx, self, low ? base * 2 : base);
     const int healed = ctx->getPet(self).hp - before;
@@ -357,8 +380,8 @@ EffectResult effect_1065_heal_pink_double(BattleContext* ctx, const EffectArgs& 
         return EffectResult::kOk;
     }
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 1065, rounds,
-                              {self, opp, denom, low_denom}, &effect_1065_heal_pink_double_tick);
+        register_cast_window<effect_1065_heal_pink_double_tick>(ctx, st, self, 1065, rounds,
+                              {self, opp, denom, low_denom});
     }
     return EffectResult::kOk;
 }
@@ -381,7 +404,7 @@ EffectResult effect_1067_heal_or_drain_tick(BattleContext* ctx, const EffectArgs
         return EffectResult::kOk;
     }
     const int max_hp = max_hp_of(ctx, self);
-    if (ctx->getPet(self).hp < max_hp / std::max(1, low_denom)) {
+    if (1LL * ctx->getPet(self).hp * low_denom < max_hp) {
         if (g_core && g_core->drain_hp) {
             g_core->drain_hp(ctx, /*actor=*/self, /*target=*/opp, drain_denom);
         }
@@ -406,7 +429,7 @@ EffectResult effect_1067_heal_or_drain(BattleContext* ctx, const EffectArgs& arg
         return EffectResult::kOk;
     }
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 1067, rounds,
+        register_window_from_now(ctx, st, self, 1067, rounds,
                               {self, opp, denom, low_denom, drain_denom},
                               &effect_1067_heal_or_drain_tick);
     }
@@ -459,11 +482,14 @@ EffectResult effect_444_pp_shift(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     g_core->pp_reduce(ctx, opp, /*amount=*/1);   // ① 降低对手所有 PP 一点（走原语/发事件）
-    for (Skills& self_sk : ctx->getPet(owner).skills) {   // ② 恢复自身所有 PP 一点
-        if (self_sk.pp >= 0 && self_sk.pp < self_sk.maxPP) {
-            self_sk.pp += 1;
-        }
-    }
+    // ② 恢复自身所有 PP 一点。早于行动结束时的自然扣费，满槽起手时本招仍少 1 点。
+    const auto st = acting_side_is_first(ctx) ? State::BATTLE_FIRST_AFTER_ACTION
+                                               : State::BATTLE_SECOND_AFTER_ACTION;
+    register_once_this_round(ctx, st, owner, 444, {owner},
+        [](BattleContext* c, const EffectArgs& a) {
+            g_core->pp_restore(c, a.int_args[0], 1, false);
+            return EffectResult::kOk;
+        });
     return EffectResult::kOk;
 }
 
@@ -505,21 +531,19 @@ EffectResult effect_425_random_stat_drain(BattleContext* ctx, const EffectArgs& 
 // ════════════════════════════════════════════════════════════════════
 
 // ── effect 570 —— 免疫下{0}次对手的攻击（闪光次元击 15648 等，70 技）──
-// Args=[owner,target,counts]。真次数免伤票：ImmunityType::DAMAGE + counts——内核
-// 默认 BLOCK 条目的注释原文就是这条语义（"免疫下N次攻击伤害"，命中即扣、扣完注销）。
+// Args=[owner,target,counts]。次数跟随本次在场者。
 EffectResult effect_570_count_attack_immunity(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
         return EffectResult::kOk;
     }
     const int owner = args.int_args[0];
-    const int counts = args.int_args[2] > 0 ? args.int_args[2] : 1;
-    if (owner < 0 || owner > 1) {
+    const int counts = args.int_args[2];
+    if (owner < 0 || owner > 1 || counts <= 0) {
         return EffectResult::kOk;
     }
-    ctx->grant_immunity(owner, ImmunityType::DAMAGE, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/0, /*source_id=*/570,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/counts, /*source_effect_id=*/570);
+    // 词条 318、433、560：免疫攻击在命中效果前判无效，裸免攻被穿不消耗。
+    g_core->seal_skill(ctx, owner, 1 - owner, 570, false, true, counts, 0,
+                       true, -1, EffectScope::ON_STAGE, false, 100, false);
     return EffectResult::kOk;
 }
 
@@ -736,10 +760,7 @@ EffectResult effect_905_clear_then_heal_block(BattleContext* ctx, const EffectAr
     if (g_core->clear_stat_boosts(ctx, opp) <= 0) {
         return EffectResult::kOk;
     }
-    ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/rounds, /*source_id=*/905,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/905);
+    skill_heal::block(ctx, self, 905, rounds, 0);
     return EffectResult::kOk;
 }
 
@@ -781,10 +802,7 @@ EffectResult effect_1199_drain_then_heal_block(BattleContext* ctx, const EffectA
     if (g_core->transfer_stat_boosts(ctx, /*from=*/opp, /*to=*/self) <= 0) {
         return EffectResult::kOk;
     }
-    ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/rounds, /*source_id=*/1199,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/1199);
+    skill_heal::block(ctx, self, 1199, rounds, 0);
     return EffectResult::kOk;
 }
 
@@ -925,9 +943,7 @@ EffectResult effect_1356_crit_percent_damage(BattleContext* ctx, const EffectArg
 
 // ── effect 849 —— {0}回合内每回合使用技能则造成伤害前随机吸取对手{1}项能力值-1
 //                   （万世一剑寒 19449 等，73 技）──
-// Args=[owner,target,rounds,count]。"造成伤害前"= BEFORE_SKILL_HIT（本轮出手链最早的
-// 技能时点，先手权已结算、伤害未算）；每回合 tick + used_skill 门。仅降对手（文本无
-// "附加给自己"，区别于 425）；走 stat_drop（查免弱、钳 -6）。
+// 伽玛篇 83、奥斯卡篇 75：在初伤取完等级后、伤害生效之前吸取三项。
 EffectResult effect_849_pre_damage_stat_drain_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3 || !g_core || !g_core->stat_drop) {
         return EffectResult::kOk;
@@ -938,6 +954,10 @@ EffectResult effect_849_pre_damage_stat_drain_tick(BattleContext* ctx, const Eff
     if (!used_skill_this_round(ctx, self) || count <= 0) {
         return EffectResult::kOk;
     }
+    const bool attack_phase = ctx->currentState == State::BATTLE_FIRST_ATTACK_DAMAGE ||
+                              ctx->currentState == State::BATTLE_SECOND_ATTACK_DAMAGE;
+    if (attack_phase != ctx->ws.skill_resolution_flags[self].allowAttackDamagePipeline)
+        return EffectResult::kOk;
     std::vector<int> pool;
     for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
         pool.push_back(i);
@@ -946,7 +966,9 @@ EffectResult effect_849_pre_damage_stat_drain_tick(BattleContext* ctx, const Eff
         const int pick = choose_skill_range(*ctx, 849, 0, self, opp, 0, static_cast<int>(pool.size()) - 1);
         const int stat = pool[static_cast<std::size_t>(pick)];
         pool.erase(pool.begin() + pick);
-        g_core->stat_drop(ctx, opp, stat, 1, self);
+        if (g_core->stat_drop(ctx, opp, stat, 1, self) == StatDropResult::SUCCESS) {
+            g_core->stat_change(ctx, self, stat, 1);
+        }
     }
     return EffectResult::kOk;
 }
@@ -962,11 +984,11 @@ EffectResult effect_849_pre_damage_stat_drain(BattleContext* ctx, const EffectAr
     if (self < 0 || self > 1 || opp < 0 || opp > 1 || rounds <= 0 || count <= 0) {
         return EffectResult::kOk;
     }
-    // 当次攻击：SKILL_EFFECT 跑在伤害重算/管线之前，此刻降的等级本次伤害吃得到
-    //（"造成伤害前"的当回合补位；窗口 tick 只覆盖后续回合——BEFORE_SKILL_HIT 已过）。
-    effect_849_pre_damage_stat_drain_tick(ctx, EffectArgs(std::vector<int>{self, opp, count}));
-    for (State st : {State::BATTLE_FIRST_BEFORE_SKILL_HIT, State::BATTLE_SECOND_BEFORE_SKILL_HIT}) {
-        register_round_effect(ctx, st, self, 849, rounds,
+    // 每次使用只结算一次。未进入正常伤害流程的用招在行动后补结算；
+    // 同招重施在首次触发前已按来源刷新，不会重复吸取。
+    for (State st : {State::BATTLE_FIRST_ATTACK_DAMAGE, State::BATTLE_SECOND_ATTACK_DAMAGE,
+                     State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
+        register_window_from_now(ctx, st, self, 849, rounds,
                               {self, opp, count}, &effect_849_pre_damage_stat_drain_tick);
     }
     return EffectResult::kOk;
@@ -994,7 +1016,7 @@ EffectResult effect_849_pre_damage_stat_drain(BattleContext* ctx, const EffectAr
     SKILL_EFFECT(444, effect_444_pp_shift);              // 对手全PP-1自身+1(叵口径)
     SKILL_EFFECT(425, effect_425_random_stat_drain);     // 随机吸取N项属性并附加给自己
     // 免疫/封属/窗口命中
-    SKILL_EFFECT(570, effect_570_count_attack_immunity); // 免疫下N次对手的攻击(次数免伤票)
+    SKILL_EFFECT(570, effect_570_count_attack_immunity); // 免疫下N次对手的攻击
     SKILL_EFFECT(980, effect_980_first_seal_attribute);  // 先手当回合封对手属性技能
     SKILL_EFFECT(470, effect_470_hit_anomaly_window);    // N回合内攻击命中P%附加异常
     // 消除成功族
@@ -1011,6 +1033,6 @@ EffectResult effect_849_pre_damage_stat_drain(BattleContext* ctx, const EffectAr
     SKILL_EFFECT(582, effect_582_undeathed_must_crit);   // 未击败→下N回合必暴(AFTER_ACTION桥)
     SKILL_EFFECT(1048, effect_1048_anomaly_damage_up);   // 对手异常→本次攻击额外增伤
     SKILL_EFFECT(1356, effect_1356_crit_percent_damage); // 暴击→附加最大体力1/N百分比伤害
-    SKILL_EFFECT(849, effect_849_pre_damage_stat_drain); // N回合内出手前随机降对手N项能力
+    SKILL_EFFECT(849, effect_849_pre_damage_stat_drain); // 出手前随机吸取对手能力
 
 }  // namespace

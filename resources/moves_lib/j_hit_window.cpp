@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J67 · 受击窗族 —— 2 宏/34 载体（2026-10-03，worktree ../agents/j67）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -12,15 +13,8 @@
 //     真用了攻击技 → 申报制异常 apply_anomaly_checked({1})（J3 口径）；否则 →
 //     heal_max_hp_fraction(self, 1/{2})（1290 口径）。触发时点较官方"攻击后"晚到回合末
 //     （同回合语义不变，记档）。
-//   - 1226 = 红伤扁平减：REDUCE_FLAT 管线回调（1717 同款 attackerId/防御侧判定 +
-//     回合界 lambda 内判 [r0, r0+{0}-1]），"受到攻击伤害"旗标写 plugin_storage
-//     （回调是 std::function 可捕获、ROUND_END tick 是裸 EffectFn 不可捕获 →
-//     经 storage 传旗标）；回合末 State::BATTLE_ROUND_END 窗 tick（双侧执行、本人
-//     名下条目每回合一次）读旗标：未受击 → 吸取对手{2}点（drain_hp_amount 未暴露
-//     → fixed_damage 落地后按实际扣血 heal_amount 回，canglan 先例），并清旗标跨回合。
-//
-// plugin_storage 键段（990167x，grep 全库无撞）：
-//   990167100 + owner   1226 本回合已受攻击伤害旗标（1/0，回合末清）
+//   - 1226：奥斯卡篇 M5-2，施放轮即可吸取。点减回调每次登场只挂一个，
+//     重放刷新截止轮和断回合版本。未受到攻击伤害按本轮实际扣血判定。
 //
 // 载体切片（unity 库 json_each 精确匹配 17+17 计账；两族全属性技载体，无纯链——
 // 场景走"兄弟全实现且良性"链，防链激活翻车）：
@@ -31,7 +25,8 @@
 // custom_effect_overrides 无声明 ③moves_lib 并集无既有注册——真缺口。
 // 场景回归：test/scenario/scenario_1540_hit_window.cpp（号段 1540-1549）。
 
-#include "common.h"
+#include "use_window.h"
+#include "../absorb.h"
 
 #include <primitives/battle_primitives.h>
 #include <abnormal-system/abnormal-types.h>
@@ -39,8 +34,7 @@
 namespace {
 
 constexpr int kActionSelectSkill = 1;        // = BattleFsm::ActionType::SELECT_SKILL
-constexpr int k1226HitKeyBase = 990167100;   // +owner：本回合已受攻击伤害旗标
-constexpr int k1226ArmKeyBase = 990167200;   // +owner：1226 管线回调已武装旗标（防叠注册）
+constexpr int k1226Window = 990167200; // 在场存储，截止轮、版本、点数
 constexpr int k1053LastSeqBase = 990167300;  // +owner：1053 对手 skill_use_seq 上次检查值
 
 int j67_stor(const BattleContext* ctx, int key) {
@@ -103,34 +97,10 @@ EffectResult effect_1053_foe_attack_watch(BattleContext* ctx, const EffectArgs& 
     return EffectResult::kOk;
 }
 
-// ── 1226 的回合末 tick —— payload={owner, target, drain, r0, rounds} ──
 EffectResult j67_1226_round_end_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 5 || !g_core || !g_core->fixed_damage
-        || !g_core->heal_amount) {
-        return EffectResult::kOk;
-    }
     const int owner = args.int_args[0];
-    const int target = args.int_args[1];
-    const int drain = args.int_args[2];
-    const int r0 = args.int_args[3];
-    const int rounds = args.int_args[4];
-    if (owner < 0 || owner > 1 || target < 0 || target > 1 || drain <= 0 || rounds <= 0) {
-        return EffectResult::kOk;
-    }
-    if (ctx->roundCount < r0 || ctx->roundCount > r0 + rounds - 1) {
-        return EffectResult::kOk;   // 窗口界
-    }
-    const int hit_key = k1226HitKeyBase + owner;
-    if (j67_stor(ctx, hit_key) == 0 && ctx->getPet(target).hp > 0) {
-        // "吸取"（drain_hp_amount 未暴露）：固伤落地后按实际扣血回（canglan 先例）
-        const int before = ctx->getPet(target).hp;
-        g_core->fixed_damage(ctx, target, drain);
-        const int dealt = before - ctx->getPet(target).hp;
-        if (dealt > 0) {
-            (void)g_core->heal_amount(ctx, owner, dealt);
-        }
-    }
-    ctx->plugin_storage[hit_key] = 0;   // 旗标跨回合清零
+    if (!ctx->ws.round_taken_attack_damage[owner])
+        (void)absorb_hp::take(ctx, owner, 1-owner, args.int_args[1], DamageKind::FIXED);
     return EffectResult::kOk;
 }
 
@@ -149,33 +119,23 @@ EffectResult effect_1226_flat_reduce_not_hit_drain(BattleContext* ctx, const Eff
                      1226, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(rounds > 0 && flat > 0 && drain > 0, 1226, args,
                      "需要 回合/减量/吸取点 > 0");
-    // ⚠️ 技能链每回合重跑 SKILL_EFFECT → 回调/窗条目会叠注册（实测 R3 减 900=3×300）
-    // → 武装旗标只注册一次，窗口以首用起算。
-    const int arm_key = k1226ArmKeyBase + owner;
-    if (j67_stor(ctx, arm_key) != 0) {
+    register_window_from_now(ctx, State::BATTLE_OLD_ROUND_END_1, owner, 1226, rounds,
+                             {owner, drain}, &j67_1226_round_end_tick);
+    auto& state = ctx->getPet(owner).on_stage_storage;
+    state[k1226Window + 1] = ctx->round_effect_valid_id[owner];
+    state[k1226Window + 2] = flat;
+    if (!state.insert_or_assign(k1226Window, ctx->roundCount + rounds).second)
         return EffectResult::kOk;
-    }
-    ctx->plugin_storage[arm_key] = 1;
-    // 扁平减（REDUCE_FLAT，1717 同款回调）：窗口 [r0, r0+{0}-1]，受击置旗标
-    const int r0 = ctx->roundCount;
     ctx->register_damage_effect(
         DamagePhase::REDUCE_FLAT, owner, DamageEffectCategory::MITIGATE,
-        [owner, flat, r0, rounds](BattleContext* c, int) {
-            if (!c || c->roundCount < r0 || c->roundCount > r0 + rounds - 1) {
-                return;   // 窗口界
-            }
-            DamageSnapshot& d = c->resolvedDamage;
-            if (d.defenderId != owner || !d.isRed) {
-                return;   // 只减打向自身的红伤
-            }
-            if (d.final > 0) {
-                c->plugin_storage[k1226HitKeyBase + owner] = 1;   // 受击旗标
-            }
-            d.final = std::max(0, d.final - flat);
-        });
-    // 回合末未受击检测（State::BATTLE_ROUND_END 双侧执行，本人名下每回合一次）
-    register_round_effect(ctx, State::BATTLE_ROUND_END, owner, 1226, rounds,
-                          {owner, target, drain, r0, rounds}, &j67_1226_round_end_tick);
+        [](BattleContext* c, int side) {
+            auto& d = c->resolvedDamage;
+            if (d.defenderId != side || !d.isRed || d.isDirect || d.final <= 0) return;
+            const auto& data = c->getPet(side).on_stage_storage;
+            if (!data.count(k1226Window) || c->roundCount >= any_int_or(data.at(k1226Window)) ||
+                c->round_effect_valid_id[side] != any_int_or(data.at(k1226Window + 1))) return;
+            d.final = std::max(0, d.final - any_int_or(data.at(k1226Window + 2)));
+        }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
     return EffectResult::kOk;
 }
 

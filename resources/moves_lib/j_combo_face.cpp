@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 · 连击面批产 —— 动态次数 / 逐段子效果（2026-10-03 白天专项，worktree=主仓）
 //
@@ -24,8 +25,7 @@
 //   - 612 = 解析器内 roll_skill_percent（{0}） → {1} : 1（每次使用掷一次，与静态 roll 同语义）。
 //   - 1454 = 静态次数（combo_arg_indices (0,1) 已物化）+ 逐段钩子：每段
 //     roll_skill_percent（{2}） → fixed_damage({3})（伤害类概率走原生掷点，非申报闸）。
-//   - 1172 = 静态次数（(1,2)）+ 逐段钩子：每段 apply_anomaly_checked({3}%，{4}，自身)
-//     （异常类概率走申报闸门，J3/J52 口径）。
+//   - 1172 = 每段独立投一次六维强化（鲁斯王 实测）。
 //   - 1685 = 解析器：对手有任一异常 → roll [{0},{2}]（上限提至{2}），否则 [{0},{1}]。
 //
 // plugin_storage 键段（990181x，grep 全库无撞）：
@@ -35,7 +35,7 @@
 //   484 [基数,步长,上限]：14226 月牙之刃 [5,1,10]（物25）
 //   612 [概率,次数]：18134 快速斩击 [60,5]（物50）
 //   1454 [下限,上限,概率,固伤]：34009 汤圆连打 [5,15,10,50]（物20）
-//   1172 [回合,下限,上限,概率,异常码,...]：30762 炽焰狙击 [1,2,6,30,1,...]（特30）
+//   1172 [回合,下限,上限,概率,六项能力变化]：30762 炽焰狙击 [1,2,6,30,1,...]（特30）
 //   1685 [下限,上限,上限提至]：35058 光能连击 [2,4,6]（物30）
 //
 // 动工前置三查（2026-10-03）：①内核无 5 id 行为硬编码（combo_arg_indices 的 1172/1454/1685
@@ -44,6 +44,7 @@
 // 场景回归：test/scenario/scenario_2070_combo_face.cpp（号段 2070-2079）。
 
 #include "common.h"
+#include "official_levels.h"
 
 #include <primitives/battle_primitives.h>
 #include <abnormal-system/abnormal-types.h>
@@ -142,24 +143,15 @@ EffectResult effect_1454_perhit_fixed(BattleContext* ctx, const EffectArgs& args
 }
 
 // ── 1172 —— {0}回合做{1}~{2}次攻击，每次攻击都有{3}%的概率令自身{4} ──
-// int_args = [owner, target, rounds, lo, hi, chance, anomaly]（args_num=10）。
-EffectResult effect_1172_perhit_self_anomaly(BattleContext* ctx, const EffectArgs& args) {
-    EFFECT_ARG_GUARD(ctx != nullptr, 1172, args, "需要 ctx");
-    EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 7, 1172, args,
-                     "1172 布局=[owner,target,回合,下限,上限,概率,异常码]");
-    const int owner = args.int_args[0];
-    const int chance = args.int_args[5];
-    const int anomaly = args.int_args[6];
-    EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && chance > 0
-                         && is_valid_abnormal_status_id(anomaly),
-                     1172, args, "需要 概率>0 且合法异常码");
-    if (!g_core || !g_core->apply_anomaly_checked) {
-        return EffectResult::kOk;
-    }
-    ctx->ws.combo_hit_hook[owner] = [owner, chance, anomaly](BattleContext* c, int) {
-        // 异常类概率走申报闸门（J3/J52 口径：掷骰在闸门内、"以实际概率为准"）
-        (void)g_core->apply_anomaly_checked(c, owner, anomaly, random_anomaly_duration(),
-                                            owner, chance, ChanceSource::Skill);
+// 实测：攻、速、命中同次上涨。六项是官方顺序向量，不是异常码。
+EffectResult effect_1172_perhit_stats(BattleContext* ctx, const EffectArgs& args) {
+    EFFECT_ARG_GUARD(args.int_count>=12,1172,args,"连击区间、概率和六项变化");
+    int s=args.int_args[0], chance=args.int_args[5];
+    std::array<int,6> delta{};
+    std::copy_n(args.int_args+6,6,delta.begin());
+    ctx->ws.combo_hit_hook[s]=[s,chance,delta](BattleContext* b,int hit){
+        if(!roll_skill_percent(*b,1172,hit,s,s,chance))return;
+        for(int i=0;i<6;++i)if(delta[i])g_core->stat_change(b,s,official_levels::slot[i],delta[i]);
     };
     return EffectResult::kOk;
 }
@@ -192,5 +184,5 @@ EffectResult effect_1685_status_cap_combo(BattleContext* ctx, const EffectArgs& 
 SKILL_EFFECT(484, effect_484_ramp_combo)
 SKILL_EFFECT(612, effect_612_chance_combo)
 SKILL_EFFECT(1454, effect_1454_perhit_fixed)
-SKILL_EFFECT(1172, effect_1172_perhit_self_anomaly)
+SKILL_EFFECT(1172, effect_1172_perhit_stats)
 SKILL_EFFECT(1685, effect_1685_status_cap_combo)

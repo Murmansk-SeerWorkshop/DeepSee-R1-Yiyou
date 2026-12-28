@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K498 / 8860：518伤害门自身能力变化；2084只核载体，不伪造定向PP吸取。
 // 口径依据 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:103〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets （2026-11-23当前库只读重切）。
@@ -10,7 +11,7 @@
 // 不手工emit伪造TAKE_DAMAGE。once必须过滤后消费；全盾/全挡桥清理在同回合单步观察，
 // 防止回合末cleanup遮蔽泄漏。命中失效/真miss/不选技、重复施放、镜像、换宠回场均验。
 // 〔源: include/effects/event_center.h:498-513〕
-// 禁提升、到+6/越界拒写均走原语，不假设钳到上限；在途桥不冒充驻留buff显示。
+// 禁提升、到顶与越界均走原语，按术语八限制到 +6；在途桥不冒充驻留buff显示。
 // 〔源: src/primitives/battle_primitives.cpp:1462-1485〕
 // 〔源: docs/07-工具与测试/效果显示gate规范.md:34-45〕
 // 2084缺pp_reduce_slot：不以全槽减后补回/全清后补回替代；两者事件面不等价。
@@ -264,13 +265,13 @@ int main() {
         CHECK_EQ(stat_events(f,0,expected_engine[slot],delta),delta==0?0:1,"E 单槽变化事件");
         no_state(f,"E");
     }
-    // F：禁提升与免弱是两条通道；+5/+6再+2是拒写，不钳+6；+4再+2可到上限。
+    // F：禁提升与免弱是两条通道；术语八 L19、28 按相加后的上限 +6 结算。
     for (int initial:{4,5,6}) {
         Fight f(0,true,31076);
         REQUIRE(stat_change(&f.ctx(),0,0,initial)==StatChangeResult::SUCCESS);
         cast(f,0);
-        CHECK_EQ(f.ctx().ability_levels[0][0],initial==4?6:initial,"F 上限拒写非钳写");
-        CHECK_EQ(stat_events(f,0,0,2),initial==4?1:0,"F 拒写不发等级事件");
+        CHECK_EQ(f.ctx().ability_levels[0][0],6,"F +4、+5、+6 再加两级均为 +6");
+        CHECK_EQ(stat_events(f,0,0,2),initial==4?1:0,"F 仅从 +4 起升足两级");
     }
     for (auto immunity:{ImmunityType::STAT_BOOST,ImmunityType::STAT_DROP}) {
         Fight f;

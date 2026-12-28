@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J297 · 未受击门封属性族 —— 1031×8（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -8,12 +9,8 @@
 //     施放时挂全战场长 EVENT_TAKE_DAMAGE watcher（TEAM），挨打置
 //     plugin_storage[991031100 + roundCount*2 + side]；结算读当回合格。
 //   - 结算锚 = BATTLE_OLD_ROUND_END_1（整回合口径，1708 同款；arm_round 守卫防同回合
-//     早执行）。门开 → seal_skill(属性回合型)：attribute=true / attack=false /
-//     count=0 / duration_rounds={0}+1（锚点补 1，见下）/ penetrable=true（919 同款）/ ON_STAGE +
-//     source_slot=on_stage[owner]（施放方换宠清）。
+//     早执行）。门开后从下一轮起封属性，按原始 {0} 计数，施放方下场清除。
 //   - 行参在位即消费：{0} 显式 0/负 = 不封（不设默认窗长）。
-//   - 回合型封属的授予窗补 1：OLD_ROUND_END_1 之后紧跟本回合 tick_rounds，
-//     不补会把"下 1 回合"当场扣光（实测记档）。
 //   - ⚠️ 首施放盲区（1708 已记档）：watcher 自首次施放才置旗——**首次施放回合施放前**
 //     已发生的受击不可见。本效果模板"出手时"通常发生在对手行动前，影响有限；
 //     场景 T6300.b 用**第二回合**的受击把门闭死，绕开盲区。
@@ -85,14 +82,8 @@ EffectResult j297_1031_settle(BattleContext* ctx, const EffectArgs& args) {
         j297_set_storage(ctx, kGateAuditBase + self, 0);
         return EffectResult::kOk;
     }
-    // 本 settle 锚在 OLD_ROUND_END_1，**本回合的 tick_rounds 紧随其后**会立刻扣掉
-    // 一回合 → 授予时补 1，实际生效窗恰为下 {rounds} 回合 [R+1, R+rounds]。
-    (void)g_core->seal_skill(ctx, /*source=*/self, /*target=*/opp, /*effect_id=*/1031,
-                             /*attribute=*/true, /*attack=*/false, /*count=*/0,
-                             /*duration_rounds=*/rounds + 1, /*penetrable=*/true,
-                             /*source_slot=*/ctx->on_stage[self], EffectScope::ON_STAGE,
-                             /*hit_invalid=*/false, /*chance_pct=*/100,
-                             /*consumed_when_pierced=*/false);
+    ctx->grant_skill_invalid(self, opp, ctx->on_stage[self], 1031, SealKind::SEAL_ATTRIBUTE,
+                             0, rounds, true, EffectScope::ON_STAGE, EffectWindowKind::NextRounds);
     j297_set_storage(ctx, kGateAuditBase + self, 1);
     return EffectResult::kOk;
 }

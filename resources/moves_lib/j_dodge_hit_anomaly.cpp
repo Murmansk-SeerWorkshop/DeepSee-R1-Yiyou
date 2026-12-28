@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J272 · 闪避窗命中异常族 —— 1 宏/9 载体（2026-10-22，worktree feat/jbatch）
 //
@@ -31,7 +32,7 @@
 //
 // 场景回归：test/scenario/scenario_6050_dodge_hit_anomaly.cpp（号段 6050-6059）。
 
-#include "common.h"
+#include "limited_skill.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -78,7 +79,7 @@ EffectResult effect_1975_dodge_hit_anomaly(BattleContext* ctx, const EffectArgs&
     // ① 闪避：当回合直写 + 窗内每回合 ROUND_START 重写（1390 双写口径）。
     std::vector<int> tick_args{self, opp, dodge};
     (void)j272_1975_dodge_tick(ctx, EffectArgs(tick_args));
-    register_round_effect(ctx, State::BATTLE_ROUND_START, self, 1975, rounds,
+    const int start=register_round_effect(ctx, State::BATTLE_ROUND_START, self, 1975, rounds,
                           std::move(tick_args), &j272_1975_dodge_tick);
 
     // ② 命中段：对手攻击技能命中自身 → 随机附加一异常。
@@ -86,27 +87,31 @@ EffectResult effect_1975_dodge_hit_anomaly(BattleContext* ctx, const EffectArgs&
     if (!g_core || !g_core->apply_anomaly_checked) {
         return EffectResult::kOk;
     }
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_HIT, self, ctx->roundCount, rounds, /*once=*/false,
-        [self, anomaly_a, anomaly_b](BattleContext* c, const BattleEvent& ev) {
+    // 复用已登记的闪避窗。during 同时登记空的 ROUND_START，会覆盖闪避 tick。
+    const int epoch=ctx->round_effect_valid_id[self];
+    limited_skill::watch(ctx,self,1975,EventType::EVENT_HIT,WatcherScope::ON_STAGE,
+        start+rounds-ctx->roundCount,
+        [self, anomaly_a, anomaly_b,start,epoch](BattleContext* c, const BattleEvent& ev) {
+            if (c->round_effect_valid_id[self]!=epoch) return true;
+            if (c->roundCount<start) return false;
             if (!c || !g_core || !g_core->apply_anomaly_checked || ev.target != self) {
-                return;
+                return false;
             }
             const int attacker = ev.actor;
             if (attacker < 0 || attacker > 1 || attacker == self) {
-                return;
+                return false;
             }
             // EVENT_HIT 属性技能也发（skills.cpp 注释），"攻击技能"须显式过滤。
             if (!executed_skill_is_attack(c, attacker)) {
-                return;
+                return false;
             }
             const int code = roll_skill_gate(*c, 1975, 0, self, attacker, 1, 2)
                 ? anomaly_a : anomaly_b;
             c->plugin_storage[kAuditBase + self] = code;
             (void)g_core->apply_anomaly_checked(c, attacker, code, random_anomaly_duration(),
                                                 self, 100, ChanceSource::Skill);
-        },
-        WatcherScope::TEAM);
+            return false;
+        });
     return EffectResult::kOk;
 }
 

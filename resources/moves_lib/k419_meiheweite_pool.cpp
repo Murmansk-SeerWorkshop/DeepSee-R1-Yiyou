@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K419 逐宠定制池四批 —— 梅赫维特 4853 定制族（7 宏落地 + 6 id 留续单记档）
 // （看板 K419，a01-k419 2026-11-06，worktree ~/.agent-workspaces/workspaces/sbs-local/k419，
 //  分支 feat/k419；场景号段 7970-7979，场景 test/scenario/scenario_7970_meiheweite_pool.cpp；
@@ -149,6 +150,7 @@
 //   - 72（无为·魂切 36506，K418 已记档段外散号）不在本单。
 
 #include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -288,9 +290,8 @@ EffectResult effect_1311_opp_attr_all_down_watch(BattleContext* ctx, const Effec
     }
     ctx->plugin_storage[k1311ArmAudit] = rounds;
     ctx->plugin_storage[k1311TriggerAudit] = 0;
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_SKILL_USED, owner, ctx->roundCount, rounds, /*once=*/false,
-        [owner, opp, down](BattleContext* c, const BattleEvent& ev) {
+    // 绑自身回合类：对手换人后，新对手用属性技能也算（Fight Lab《梅赫维特》M5-4）。
+    auto fn=[owner, opp, down](BattleContext* c, const BattleEvent& ev) {
             if (!c || ev.actor != opp || !ev.used_attribute) {
                 return;   // 只认"对手使用属性技能"（492 同款载荷判据）
             }
@@ -301,8 +302,8 @@ EffectResult effect_1311_opp_attr_all_down_watch(BattleContext* ctx, const Effec
             for (int slot = 0; slot < BattleContext::kAbilityLevelSlotCount; ++slot) {
                 (void)g_core->stat_drop(c, opp, slot, down, owner);
             }
-        },
-        WatcherScope::TEAM, 0, 1311);
+        };
+    limited_skill::during(ctx,owner,1311,EventType::EVENT_SKILL_USED,rounds,fn);
     return EffectResult::kOk;
 }
 
@@ -400,11 +401,10 @@ EffectResult effect_2371_self_anomaly_attack_immune(BattleContext* ctx,
     if (!k419_anomaly_landed(r)) {
         return EffectResult::kOk;   // "触发成功"门——未落地无免疫子句
     }
-    // 免疫下{2}次对手的攻击：次数型 DAMAGE 票（570 直系，命中即扣、扣完注销）。
-    ctx->grant_immunity(owner, ImmunityType::DAMAGE, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/0, /*source_id=*/2371,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/counts, /*source_effect_id=*/2371);
+    // 免疫下{2}次对手的攻击：次数型攻击免疫（570 同类）。
+    // 词条 318、433、560：免疫攻击在命中效果前判无效，裸免攻被穿不消耗。
+    g_core->seal_skill(ctx, owner, 1 - owner, 2371, false, true, counts, 0,
+                       true, -1, EffectScope::ON_STAGE, false, 100, false);
     ctx->plugin_storage[k2371ImmuneAudit] = counts;
     return EffectResult::kOk;
 }

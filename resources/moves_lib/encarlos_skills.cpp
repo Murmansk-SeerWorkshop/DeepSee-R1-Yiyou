@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 光之惩戒·英卡洛斯 3577 技能组（moves_lib）——批 9 补全 9 个缺口效果
 //
 // 官方文本（DB effect_info 表，arg_count 来自 side_effect 表；参数按 arg_count 顺序切分）：
@@ -18,12 +19,15 @@
 //   26031 光之惩戒[191,1255,1188] / 26032 无始源光[585,433,971,694,776]
 //
 // 口径备注（2026-09-24 批 9，v1 拍板见 docs_local/docs/06-交接/未来链接与克制锁-交接.md）：
-//   - 1040/1188/1255 的"未触发"= 异常没有成功落上（免疫/抗性/反弹都算）；1255 按回合独立结算。
+//   - 1040/1188/1255 的"未触发"= 异常没有成功落上（免疫/抗性/反弹都算）；1188、1255 按回合独立结算。
 //   - 1188 的"使对手"= 施加给**攻击者**（受到谁攻击就给谁）。
 //   - 1258 的"高于{0}"为严格大于（与魂印 ② 的 280 同一族）；免疫走 counts=1 次数票。
 //   - 699 与魂印 1164 锁的关系：锁先把 0 抬到 2，699 的"0→1"只在无锁时可见（两者独立）。
 #include <iostream>
+#include "add09_carrier.h"
 #include "common.h"
+#include "limited_skill.h"
+#include "use_window.h"
 
 namespace {
 
@@ -83,6 +87,19 @@ EffectResult encarlos_433_round_stats(BattleContext* ctx, const EffectArgs& args
     return EffectResult::kOk;
 }
 
+// 实测：71 在阶段 2 被清，不能因己方先结算回合初就提前取得续跳。
+// 未选技能仍按原时点处理。选招时，等双方回合初都结完再给，保持原来的先手比较时点。
+EffectResult encarlos_433_next(BattleContext* ctx, const EffectArgs& args) {
+    const int self = args.int_args[0];
+    if (!used_skill_this_round(ctx, self)) {
+        return encarlos_433_round_stats(ctx, args);
+    }
+    register_window_from_now(ctx, State::BATTLE_FIRST_MOVE_RIGHT, self, 433, 1,
+                             args.owned_int_args,
+                             &encarlos_433_round_stats);
+    return EffectResult::kOk;
+}
+
 EffectResult effect_433_round_stat_window(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || args.int_count < 9) {
         return EffectResult::kOk;
@@ -102,7 +119,7 @@ EffectResult effect_433_round_stat_window(BattleContext* ctx, const EffectArgs& 
     encarlos_433_round_stats(ctx, EffectArgs(payload));
     if (rounds > 1) {
         register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, self, 433, rounds - 1,
-                                    payload, &encarlos_433_round_stats);
+                                    payload, &encarlos_433_next);
     }
     return EffectResult::kOk;
 }
@@ -156,64 +173,35 @@ EffectResult effect_769_no_anomaly_damage_up(BattleContext* ctx, const EffectArg
     return EffectResult::kOk;
 }
 
-// ── 1040 当回合未击败对手 → {0}%令对手{1}；未触发 → 全属性+{2}（出手流程结束时判定）──
-EffectResult encarlos_1040_at_action_end(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || args.int_count < 7 || !g_core) {   // 载荷[self,foe,pad,arm_round,pct,anomaly,stat_n]
+// ── 1040 当回合未击败对手 → {0}%令对手{1}；未触发 → 全属性+{2} ──
+// 「未击败对手时」结算，晚于后手行动（实测）。自身要存活。
+EffectResult encarlos_1040_settle(BattleContext* ctx, const EffectArgs& args) {
+    const int self = args.int_args[0], foe = args.int_args[1];
+    // 实测：击败后不进入补偿分支。
+    if (ctx->getPet(self).hp <= 0 || ctx->getPet(foe).hp <= 0) {
         return EffectResult::kOk;
     }
-    const int self = args.int_args[0];
-    const int arm_round = args.int_args[3];
-    if (self < 0 || self > 1 || arm_round != ctx->roundCount) {
-        return EffectResult::kOk;   // 只在使用的当回合出手流程结束时结算
-    }
-    if (!mover_is(ctx, self)) {
+    if (roll_skill_percent(*ctx, 1040, 0, self, foe, args.int_args[2])
+        && anomaly_triggered(g_core->apply_anomaly(ctx, foe, args.int_args[3],
+                                                   random_anomaly_duration(), self))) {
         return EffectResult::kOk;
     }
-    const int foe = 1 - self;
-    if (ctx->getPet(foe).hp <= 0) {
-        return EffectResult::kOk;   // 已击败：整段不结算
-    }
-    const int pct = args.int_args[4];
-    if (roll_skill_percent(*ctx, 1040, 0, self, foe, pct) && g_core->apply_anomaly) {
-        const ApplyAnomalyResult r =
-            g_core->apply_anomaly(ctx, foe, args.int_args[5], /*duration=*/2, self);
-        if (r == ApplyAnomalyResult::SUCCESS || r == ApplyAnomalyResult::REPLACED_EXISTING
-            || r == ApplyAnomalyResult::DURATION_EXTENDED) {
-            return EffectResult::kOk;   // 触发成功
-        }
-    }
-    // 未触发补偿：全属性+{2}（含命中，749 同口径）。
-    if (g_core->stat_change) {
-        for (int i = 0; i < 6; ++i) {
-            g_core->stat_change(ctx, self, i, args.int_args[6]);
-        }
+    for (int i = 0; i < 6; ++i) {
+        g_core->stat_change(ctx, self, i, args.int_args[4]);
     }
     return EffectResult::kOk;
 }
 
-EffectResult effect_1040_defer_to_action_end(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || args.int_count < 5) {   // [owner, target, pct, anomaly, stat_n]
+EffectResult effect_1040_defer(BattleContext* ctx, const EffectArgs& args) {
+    if (!ctx || args.int_count < 5 || !g_core) {   // [owner, target, pct, anomaly, stat_n]
         return EffectResult::kOk;
     }
-    const int self = args.int_args[0];
-    if (self < 0 || self > 1) {
-        return EffectResult::kOk;
-    }
-    // 载荷 [self, foe, ?pad, arm_round, pct, anomaly, stat_n]；出手流程结束时结算。
-    const std::vector<int> payload{self, 1 - self, 0, ctx->roundCount,
-                                   args.int_args[2], args.int_args[3], args.int_args[4]};
-    for (const State st : {State::BATTLE_FIRST_ACTION_END, State::BATTLE_SECOND_ACTION_END}) {
-        Effect e(1040, 0, self, -1, EffectArgs(payload), &encarlos_1040_at_action_end);
-        auto ce = std::make_unique<ContinuousEffect>(e, st, self, /*duration=*/-1,
-                                                     ctx->roundCount);
-        ce->source_id_ = 1040;
-        ce->once_ = false;
-        ctx->register_skill_effect(st, self, std::move(ce));
-    }
+    register_round_effect(ctx, State::BATTLE_OPPONENT_DEFEAT_STATUS, args.int_args[0], 1040, 1,
+                          std::vector<int>(args.int_args, args.int_args + 5), &encarlos_1040_settle);
     return EffectResult::kOk;
 }
 
-// ── 1044 吸取对手能力提升；成功 → 下{0}回合伤害翻倍（复用 776 通用增伤通道）──
+// ── 1044 吸取对手能力提升；成功 → 下{0}回合伤害翻倍（和 776 同为乘算）──
 EffectResult effect_1044_drain_boosts_double(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || args.int_count < 3 || !g_core) {
         return EffectResult::kOk;
@@ -226,32 +214,17 @@ EffectResult effect_1044_drain_boosts_double(BattleContext* ctx, const EffectArg
     if (g_core->transfer_stat_boosts(ctx, 1 - self, self) <= 0) {
         return EffectResult::kOk;   // 吸取不成功 → 无后续
     }
-    register_round_effect(ctx, State::BATTLE_ROUND_START, self, 1044, rounds,
-                          {self, 1 - self, /*pct=*/100}, &effect_set_damage_amp);
+    // 原文"下{0}回合"= NextRounds；1044 未在认证数据声明 next_rounds，默认 InRounds
+    // 会让先手方当回合 START 已过、整窗少一回合 → 显式 NextRounds（与 776 家族岔口记档）。
+    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, self, 1044, rounds,
+                                {self, 1 - self, /*pct=*/100}, &effect_set_damage_amp_extra);
     return EffectResult::kOk;
 }
 
-// ── 1188 {0}回合内自身受到攻击则使攻击者{1}；未触发 → 窗口末吸取对手最大体力 1/{2} ──
-EffectResult encarlos_1188_expiry_check(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || args.int_count < 6 || !g_core) {
-        return EffectResult::kOk;
-    }
-    const int self = args.int_args[0];
-    const int expiry = args.int_args[3];
-    if (self < 0 || self > 1 || ctx->roundCount != expiry) {
-        return EffectResult::kOk;   // 窗口结束的那个回合开始时结算一次
-    }
-    auto done = ctx->plugin_storage.find(990118801 + self);
-    if (done != ctx->plugin_storage.end() && any_int_or(done->second) == 1) {
-        return EffectResult::kOk;   // 已触发过
-    }
-    ctx->plugin_storage[990118801 + self] = 2;   // 标记已结算，防重复吸取
-    if (g_core->drain_hp) {
-        g_core->drain_hp(ctx, self, 1 - self, args.int_args[5]);
-    }
-    return EffectResult::kOk;
-}
-
+// ── 1188 {0}回合内自身受到攻击则使对手{1}，未触发则吸取对手最大体力 1/{2} ──
+// 实测窗口内对手用属性技，不触发回吸。
+// 对手实际出了攻击才判补偿。攻击未命中按 conditional-triggered.mjs 的 attackMiss 处理，
+// 命中后免疫/反弹仍在受击点按 319 补偿。
 EffectResult effect_1188_hit_anomaly_window(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || args.int_count < 5 || !g_core) {
         return EffectResult::kOk;
@@ -261,43 +234,19 @@ EffectResult effect_1188_hit_anomaly_window(BattleContext* ctx, const EffectArgs
     if (self < 0 || self > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    // 受击 watcher：窗口内第一次被攻击 → 尝试给攻击者上异常；成功记 1（免疫=未触发）。
-    ctx->plugin_storage[990118801 + self] = 0;
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
-        [self, anomaly = args.int_args[3]](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != self || !g_core || !g_core->apply_anomaly) {
-                return;
-            }
-            auto done = c->plugin_storage.find(990118801 + self);
-            if (done == c->plugin_storage.end() || any_int_or(done->second) != 0) {
-                return;   // 已触发或已结算
-            }
-            const int actor = ev.actor;
-            if (actor < 0 || actor > 1) {
-                return;
-            }
-            const ApplyAnomalyResult r =
-                g_core->apply_anomaly(c, actor, anomaly, /*duration=*/2, self);
-            if (r == ApplyAnomalyResult::SUCCESS || r == ApplyAnomalyResult::REPLACED_EXISTING
-                || r == ApplyAnomalyResult::DURATION_EXTENDED) {
-                c->plugin_storage[990118801 + self] = 1;
-            }
-        },
-        WatcherScope::TEAM);
-    // 窗口末检查：round_effect_start_round 起算 R..R+N-1，过期点 = 起点+N（下回合开始时）。
-    const EffectWindowKind kind = (g_core && g_core->effect_window_kind)
-        ? g_core->effect_window_kind(1188)
-        : EffectWindowKind::InRounds;
-    const int start = ctx->round_effect_start_round(self, rounds, kind);
-    const std::vector<int> payload{self, 1 - self, 0, start + rounds, 0, args.int_args[4]};
-    {
-        Effect e(1188, 0, self, -1, EffectArgs(payload), &encarlos_1188_expiry_check);
-        auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_ROUND_START, self,
-                                                     /*duration=*/-1, ctx->roundCount);
-        ce->source_id_ = 1188;
-        ctx->register_skill_effect(State::BATTLE_ROUND_START, self, std::move(ce));
-    }
+    const int denom = args.int_args[4];
+    limited_skill::otherwise(ctx, self, 1188, rounds, {denom},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            if (!executed_skill_this_round(c, foe) || !executed_skill_is_attack(c, foe)) return;
+            g_core->drain_hp(c, owner, foe, p[0]);
+        });
+    limited_skill::during(ctx, self, 1188, limited_skill::kAttackedEvents, rounds,
+        [self, anomaly = args.int_args[3], denom](BattleContext* c, const BattleEvent& ev) {
+            if (!limited_skill::attacked(c, ev, self, 1188)) return;
+            limited_skill::responded(c, self, 1188);
+            if (!anomaly_triggered(g_core->apply_anomaly(c, ev.actor, anomaly, /*duration=*/2, self)))
+                g_core->drain_hp(c, self, ev.actor, denom);
+        });
     return EffectResult::kOk;
 }
 
@@ -311,15 +260,12 @@ EffectResult encarlos_1255_round_settle(BattleContext* ctx, const EffectArgs& ar
     if (self < 0 || self > 1 || ctx->roundCount >= expiry) {
         return EffectResult::kOk;
     }
+    if (ctx->roundCount < args.int_args[2]) return EffectResult::kOk;
     auto attempted = ctx->plugin_storage.find(990125501 + self);
-    if (attempted == ctx->plugin_storage.end()
-        || any_int_or(attempted->second) != ctx->roundCount) {
-        return EffectResult::kOk;   // 本回合没用过技能
-    }
-    auto ok = ctx->plugin_storage.find(990125503 + self);
-    if (ok != ctx->plugin_storage.end() && any_int_or(ok->second) == 1) {
+    if (attempted == ctx->plugin_storage.end() || any_int_or(attempted->second) != ctx->roundCount)
+        return EffectResult::kOk;   // 本回合没用过技能，不结算
+    if (any_int_or(ctx->plugin_storage[990125503 + self]) == 1)
         return EffectResult::kOk;   // 异常已落上
-    }
     ctx->plugin_storage[990125501 + self] = -1;   // 结算完清账，防重复附加
     const ElfPet& foe = ctx->getPet(1 - self);
     if (foe.hp > 0 && g_core->deal_pink_damage) {
@@ -344,34 +290,45 @@ EffectResult effect_1255_per_round_anomaly_window(BattleContext* ctx, const Effe
         : EffectWindowKind::InRounds;
     const int start = ctx->round_effect_start_round(self, rounds, kind);
     ctx->plugin_storage[990125501 + self] = -1;
-    // 技能使用 watcher：窗口内每回合第一次使用技能 → 掷 {1}% 上异常。
+    auto attempt = [self, pct = args.int_args[3], anomaly = args.int_args[4]](BattleContext* c) {
+        if (!c || !g_core || !g_core->apply_anomaly_checked) {
+            return;
+        }
+        auto attempted = c->plugin_storage.find(990125501 + self);
+        if (attempted != c->plugin_storage.end()
+            && any_int_or(attempted->second) == c->roundCount) {
+            return;   // 本回合已尝试
+        }
+        c->plugin_storage[990125501 + self] = c->roundCount;
+        const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
+            c, 1 - self, anomaly, /*duration=*/2, self, pct, ChanceSource::Skill);
+        // effect_des 319：被转化同样视作未触发。
+        c->plugin_storage[990125503 + self] =
+            (anomaly_triggered(r))
+                ? 1
+                : 0;
+    };
+    // "每回合使用技能"= 使用即触发（EVENT_SKILL_USED：miss/被封也算），不是仅命中。
+    // 当次技能的 EVENT_SKILL_USED 已在注册前发出：窗口包含本回合时补一次当回合尝试。
+    if (ctx->roundCount >= start && ctx->roundCount < start + rounds) {
+        attempt(ctx);
+    }
+    const int watcher_duration = std::max(1, start + rounds - ctx->roundCount);
+    limited_skill::cancel(ctx, self, 1255, EventType::EVENT_SKILL_USED);
     ctx->event_center_.register_watcher(
-        EventType::EVENT_HIT, self, ctx->roundCount, rounds, /*once=*/false,
-        [self, start, rounds, pct = args.int_args[3], anomaly = args.int_args[4]](
-            BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.actor != self || !g_core || !g_core->apply_anomaly) {
+        EventType::EVENT_SKILL_USED, self, ctx->roundCount, watcher_duration, /*once=*/false,
+        [self, start, rounds, attempt](BattleContext* c, const BattleEvent& ev) {
+            if (!c || ev.actor != self) {
                 return;
             }
             if (c->roundCount < start || c->roundCount >= start + rounds) {
                 return;   // 窗口外
             }
-            auto attempted = c->plugin_storage.find(990125501 + self);
-            if (attempted != c->plugin_storage.end()
-                && any_int_or(attempted->second) == c->roundCount) {
-                return;   // 本回合已尝试
-            }
-            c->plugin_storage[990125501 + self] = c->roundCount;
-            const ApplyAnomalyResult r =
-                g_core->apply_anomaly(c, 1 - self, anomaly, /*duration=*/2, self);
-            c->plugin_storage[990125503 + self] =
-                (r == ApplyAnomalyResult::SUCCESS || r == ApplyAnomalyResult::REPLACED_EXISTING
-                 || r == ApplyAnomalyResult::DURATION_EXTENDED)
-                    ? 1
-                    : 0;
+            attempt(c);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[self], 1255, BattleCallbackCopy::Audited);
     // 每回合回合结束结算未触发补偿（窗口内）。
-    const std::vector<int> payload{self, 1 - self, 0, start + rounds, 0, 0, args.int_args[5]};
+    const std::vector<int> payload{self, 1 - self, start, start + rounds, 0, 0, args.int_args[5]};
     Effect e(1255, 0, self, -1, EffectArgs(payload), &encarlos_1255_round_settle);
     auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_ROUND_END, self,
                                                  /*duration=*/-1, ctx->roundCount);
@@ -393,7 +350,9 @@ EffectResult encarlos_1258_at_action_end(BattleContext* ctx, const EffectArgs& a
     if (!mover_is(ctx, self)) {
         return EffectResult::kOk;
     }
-    const int dealt = ctx->ws.raw_attack_damage[self];
+    // 原文"造成的攻击伤害"=管线结算后的最终红伤（增/减伤/护盾都已作用），不是裸伤。
+    const DamageSnapshot& dmg = ctx->resolvedDamage;
+    const int dealt = (dmg.attackerId == self && dmg.defenderId == 1 - self) ? dmg.final : 0;
     if (dealt <= args.int_args[4]) {
         return EffectResult::kOk;   // 严格大于（=={0} 不触发，280 阈值族口径）
     }
@@ -429,8 +388,8 @@ EffectResult effect_1258_high_damage_anomaly_immune(BattleContext* ctx, const Ef
 SKILL_EFFECT(433, effect_433_round_stat_window);            // 无始源光：2回合每回合攻+1速+1
 SKILL_EFFECT(511, effect_511_chance_power_double);          // 幻影双刃：20%威力翻倍（低体+40%）
 SKILL_EFFECT(769, effect_769_no_anomaly_damage_up);         // 天河圣芒斩：对手无异常伤害+50%
-SKILL_EFFECT(1040, effect_1040_defer_to_action_end);        // 光·断罪裁决：未击败80%疲惫/全属性+1
+SKILL_EFFECT(1040, effect_1040_defer);        // 光·断罪裁决：未击败80%疲惫/全属性+1
 SKILL_EFFECT(1044, effect_1044_drain_boosts_double);        // 碎梦袭：吸强成功下2回合伤害翻倍
-SKILL_EFFECT(1188, effect_1188_hit_anomaly_window);         // 光之惩戒：受击反制疲惫/窗口末吸取
+SKILL_EFFECT(1188, effect_1188_hit_anomaly_window);         // 光之惩戒：受击反制/攻击未触发才吸取
 SKILL_EFFECT(1255, effect_1255_per_round_anomaly_window);   // 光之惩戒：每回合用技失明/1/3补偿
 SKILL_EFFECT(1258, effect_1258_high_damage_anomaly_immune); // 天河圣芒斩：>280 免疫下1次异常

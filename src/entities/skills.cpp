@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+#include <effects/add11_anomaly.h>
 #include <entities/skills.h>
 #include <numerical-calculation/calculation.h>   // checked_pct_mul（乘区溢出响亮报错）
 
@@ -14,6 +16,7 @@
 #include <effects/common_trait_effects.h>
 #include <effects/trait_state.h>
 #include <fsm/battleContext.h>
+#include "../../resources/leichen_runtime.h"
 
 namespace {
 
@@ -70,15 +73,12 @@ State effect_register_state(int effect_id) {
         case 6:
         case 8:
             return State::BATTLE_FIRST_ATTACK_DAMAGE;
+        case 2296:  // 限界归无：初伤公式仍用原防御，抬上限、降五维须早于本击落血。
         case 1249:  // 两代五技共有"造成伤害的{0}%恢复自身体力(+条件等量百分比伤害)"：
                     // 需伤害结算后读 ws.raw_attack_damage（攻伤台账），同 422/1256 族
             return State::BATTLE_FIRST_ATTACK_DAMAGE;
-        case 2020:  // 末法迪知 "若自身处于异常状态则先制+3"：先制计算时点判定
-            return State::BATTLE_FIRST_MOVE_RIGHT;
-        // （1491 的选择期路由走 loadSkills 的 selection_effects_ 路由表（J327 起 DB
-        //   custom_skill_selection_routes 驱动，原硬编码表已撤）——2020 的
-        //   effect_register_state 路由注册进的是用技期分支，赶不上首回合先制判定，
-        //   J66 实测勘误：条件先制族须走选择期路由（DB 加行），勿再加 case。）
+        case 1952:  // 神眷之惠在同招1164反转之前判断是否有强化可无视。
+        case 972:   // 出手血线：在同招命中效果（如945回满）之前比双方当前体力。
         case 168:   // J289 "若对手处于睡眠状态，则威力翻倍"：
                     // 睡眠在 ON_SKILL_HIT 的 anomaly_on_attack_hit_hook 里被清除
                     // （先于 SKILL_EFFECT，K2 口径）→ 必须注册在 ON_SKILL_HIT 桶：
@@ -90,6 +90,11 @@ State effect_register_state(int effect_id) {
                     // "击败对手后"时点才可知；归因读 pet 槽 kWingKillRoundKey
                     // （魂印侧 EVENT_DEATH watcher 写；wing_skills.cpp，2026-09-23）
             return State::BATTLE_AFTER_DEFEATING_OPPONENT;
+        // 万籁悦性 M4-3：736 消强后判睡眠。2429 留在默认技能效果桶，排在 879 后。
+        case 1485:
+        case 935:   // 星魂 M5-3、M5-4：攻击后按此时血量顺序判断异常与换血。
+        case 773:
+        case 904:   // 自爆发生在本次攻击伤害之后
         case 1256:  // 王·酷烈风息 "造成的伤害低于X"：需伤害结算后读 resolvedDamage.final
         case 101:   // "伤害数值的{0}%恢复自身"（吸血）：同上，伤害结算后按最终伤害回血
         case 422:   // "附加所造成伤害值{0}%的固定伤害"：伤害结算后读**裸伤台账**
@@ -115,29 +120,32 @@ State effect_register_state(int effect_id) {
                     // 1221/521 同族（天启帝君 3550 线，2026-09-20）
         case 505:   // 天启帝君·流风剑道 "打出致命一击则伤害值{0}%回血"：
                     // 暴击与否与最终伤害都在结算后可知
+        // 补位前判定本招是否击败在场目标。AFTER_DEFEATING_OPPONENT 执行时已换上接替者。
+        case 1709:  // 先结算本次攻击，再判附加百分比伤害及未击败回血。
+        case 1128:  // 击败后封对手下一次攻击
+        case 2252:  // 击败后自身免疫异常
+        case 1960:  // 击败后保护自身强化
+        case 2105:  // 未击败时消逝对方首位阵亡精灵，须等本招伤害落地。
         case 1306:  // 天启帝君·纵横三千界 "造成的伤害低于350…"：1256 同款读 resolvedDamage.final
         case 1307:  // 天启帝君·纵横三千界 "未击败对手则…"：击败与否在伤害落地后判定
         case 1308:  // 天启帝君·纵横三千界 "击败对手则…"：同上（1307 的补集分支）
         case 1382:  // 圣光莫妮卡·万籁俱寂 "命中后获得{0}层，若造成的伤害高于{1}则额外+{2}层"：
                     // 伤害阈值在结算后可知（1256 同族；圣莫技能组 2026-09-25）
+        case 820:   // 未击败才加先制
+        case 933:   // 未击败才赋予己方下次攻击必暴
+        case 2430:  // 未造成攻击伤害才断回合、附加异常
+        case 2432:  // 造成攻击伤害后给下只出战精灵累计PP
+        case 2426:  // 王·圣语空心：伤害落地后才知道是否击败，再按剩余的律开窗。
         case 1054:  // 圣光莫妮卡·王·鸾歌余音 "反转自身能力下降，反转成功则对手{0}"：
                     // 1221/521 反转族口径——攻击先结算伤害再反转
             return State::BATTLE_FIRST_AFTER_ACTION;
+        case 1019:  // 高伤封属与低伤追真均以本次实际攻击判定
+        case 1820:  // 笙·形影合弦：红伤落定后才判断低伤追真
         case 531:   // 莫塔里安·黯狱责罚 "造成的伤害低于280时每相差2点有1%概率使对手害怕"
                     // → 概率由**最终伤害**决定，伤害结算后才知道（1256/1306 同族）
         case 793:   // 莫塔里安·禁命永囚劫 "若造成的伤害低于{0}，则下{1}回合每回合造成{2}点固伤"
                     // → 同上，读 final 判阈值
             return State::BATTLE_FIRST_AFTER_ACTION;
-        case 1070:  // 莫塔里安·尘沙结天咒 "对手处于能力下降状态时自身先制+1"
-                    // → 先手权判定时读对手等级（固有效果族；每回合重判）
-        case 2079:  // 灵巢之主·无念归空净 "对手处于护盾状态时先制+1并无视对手护盾效果"
-        case 881:   // 阿尔忒弥斯·森语百兽谣 "若自身处于能力下降状态则技能先制+3"
-        case 2273:  // 阿尔忒弥斯·穿林响 "对手选择攻击技能时此技能先制+3"
-                    // → 同为条件先制族，一律挂先手权判定时点
-            return State::BATTLE_FIRST_MOVE_RIGHT;
-        case 1960:  // 希拓·神煌炎舞斩 "击败对手则令自身N回合内强化无法被消除或吸取"
-                    // → 击败对手后时点（本轮线性序最后，本技能效果仍在桶里）
-            return State::BATTLE_AFTER_DEFEATING_OPPONENT;
         // ── 空元之诗（空元行者 4586；官方 effect_icon 1791）────────────────────
         // 「空元行者技能中的空元之诗效果**不因原本的行动而触发**，每次行动结束后，若本回合
         //   所选技能的空元之诗效果生效且条件满足，空元行者会抹除一篇空妄诗章，抹除成功后
@@ -224,6 +232,7 @@ EffectResult effect_apply_base_priority(BattleContext* ctx, const EffectArgs& ar
  */
 SkillExecResult default_branch_for_effect(int effect_id) {
     switch (effect_id) {
+        case 1803:  // 技能无效时回血并封属，只响应本次技能。
         case 2006:
         case 2501:
         case 2126:  // 烬灭神咒剑：技能无效时消除对手回合类/能力提升 + 焚烬
@@ -233,13 +242,15 @@ SkillExecResult default_branch_for_effect(int effect_id) {
                     //  语义归属 SKILL_INVALID 单桶，命中趟不注册；自灭体 =
                     //  moves_lib/j335_miss_self_destruct.cpp）
         case 2418:  // 大赤殓：技能无效时获得对手最大体力1/3的护盾、护罩
+        case 1861:  // 技能无效时断回合并沉默，不走命中分支。
+        case 1794:  // 神钢扶摇：本次技能无效时回复并获得下次受击减伤
         case 2175:  // 混色神·虚之彩：技能无效时随机附加2种非限制类异常（D27 涂蝶 4861，
                     // 实现 moves_lib/d5_D27.cpp；池 = 全池⊖限制类）
         case 2593:  // 镇世神岳·玄武 4995 记忆铭刻 38548：「技能无效时，消除对手回合类
                     // 效果并令对手石化」（K451，2026-11-10；内核表项授权 = a31-orch，
                     // 本 id 独占）。整个效果就是"无效时才执行"→ SKILL_INVALID 单桶：
                     // execute 的无效趟每次都注册本分支（registerSkillEffects=true），
-                    // **首次使用即无效也当场执行**——无 2269/1803 事件桥的"首用漏触发"
+                    // **首次使用即无效也当场执行**——无 2269 事件桥的"首用漏触发"
                     // 缺口（工单明令禁桥）。命中趟不注册、插件无需判趟别。
                     // 实现 moves_lib/k451_xuanwu_2592_2593.cpp。
         case 2570:  // 万霆神律·雷伊 4946 雷·裂阳圣耀 38536 / 承影 38624+38630：
@@ -323,6 +334,13 @@ void materialize_attack_credential(BattleContext* ctx, int owner, const Skills& 
     cred.ignore_attack_immunity |= skill.penetration_flags.ignore_attack_immunity;
     cred.ignore_damage_limit |= skill.penetration_flags.ignore_damage_limit;
     cred.force_execute |= skill.penetration_flags.force_execute;
+    // effect_des 445 的“命中效果强制生效”也绕过命中失效。按本次在场的觉醒期限读取，
+    // 不永久改写技能自带的穿透位，切换、到期和额外行动都使用当前状态。
+    if (leichen_awaken_active(ctx->getPet(owner), ctx->roundCount))
+        cred.force_execute = true;
+    // 八方真武帝（effect_des 572）：只认玄武本次上场实际获得的强制命中。
+    if (ctx->getPet(owner).soulMark.id == 2553 && ctx->getPet(owner).on_stage_storage.count(572))
+        cred.force_execute = true;
     cred.level = std::max(cred.level, skill.penetration_flags.level);
     // 次数型/窗口型「无视」凭证：查 **RuleCenter 的 PENETRATE_ATTACK 门**。
     // ⚠️ 这里查的是"攻击技能"那条路 —— 只注册了 PENETRATE_ATTRIBUTE 的凭证（薇尔诗式全凭证
@@ -458,11 +476,12 @@ bool Skills::loadSkills() {
     priority = record->priority;
     maxPP = record->max_pp;
     pp = record->max_pp;
-    // 暴击率（官方 moves.crit_rate，用户 2026-09-13 定口径）：**分母 16 的分子**——
-    // crit_rate=8 → 8/16 = 50%、=16 → 100%；**`0` = 0/16 = 永不必暴**
-    // （不是"基础 1/16"——确实有天生暴击率为 0 的技能，没有别的引爆效果就永远不会暴击）。
+    // 暴击率（官方 moves.crit_rate）：**分母 16 的分子**——crit_rate=8 → 8/16 = 50%、=16 → 100%。
+    // 攻击技能基础 1/16：官方表 0 = 没填，按 1/16 算；属性技能不暴击。
+    // 依据 seer-fight-lab simulator/engine.mjs:679-692 critChance。
     // 本字段存**百分比**（与 ws.crit_rate_mod 的乘算口径一致，效果可直接改 mod 缩放它）。
-    critical_strike_rate = static_cast<float>(record->crit_rate) * 100.0f / 16.0f;
+    critical_strike_rate = static_cast<float>(
+        record->crit_rate == 0 && type != SkillType::Attribute ? 1 : record->crit_rate) * 100.0f / 16.0f;
     element[0] = record->type_id;
     element[1] = 0;
     rawEffectRecords = record->effects;
@@ -604,9 +623,13 @@ bool Skills::loadSkills() {
         // 无路由行的效果保持既有执行分支（下方 custom program / 普通注册路径）；
         // custom program 查询仍发生在本路由**之后**（优先级不变，防插件被离线程序截走）。
         if (const official_data::SelectionRouteRecord* route =
-                store.repository().find_selection_route(effect_record.effect_id)) {
+                store.repository().find_selection_route(effect_record.effect_id);
+            route || effect_record.effect_id == 1002 || effect_record.effect_id == 714 ||
+            effect_record.effect_id == 1070 || effect_record.effect_id == 2020 ||
+            effect_record.effect_id == 2079 || effect_record.effect_id == 2273) {
+            // 这些条件先制尚无选择期表行。首次出招也必须赶在先手比较前，直接沿用 plain。
             EffectArgs sel_args = build_effect_args_for_skill(effect_record);
-            if (route->arg_adapter == official_data::kSelectionRouteAdapterStaticElements) {
+            if (route && route->arg_adapter == official_data::kSelectionRouteAdapterStaticElements) {
                 // 首版严格仅用于零参效果（R4 §3.2）：args 固定 [owner,target,e0,e1]，
                 // 不在此解析成组件、也不读 ws.skill_element_view。
                 // 声明 static 而切片非零 = 数据/补丁不一致，fail-closed 报错。
@@ -644,8 +667,11 @@ bool Skills::loadSkills() {
             }
             selection_effects_.push_back(
                 SkillEffectNode(std::move(sel), State::BATTLE_FIRST_MOVE_RIGHT));
-            continue;
+            // 714 消强、2273 附异常还要在本招真正命中后执行。
+            if (effect_record.effect_id != 714 && effect_record.effect_id != 2273) continue;
         }
+        // 1538 是公式选项，直接取本次实际攻击对象的双攻，不改任一方的能力面板。
+        if (effect_record.effect_id == 1538) continue;
         // ── 认证数据层（custom_* 表）──────────────────────────────
         // ① override(官差纠偏, 待 seeds 落地后接 dispatch：ignore/dead_column/map_to/...)；
         // ② program(离线编码效果程序)：命中则用 JSON 加载器构造单元, 替代下方"注册函数→
@@ -676,22 +702,6 @@ bool Skills::loadSkills() {
             effect_args.owned_int_args[4] = id;
             effect_args.refresh_views();
         }
-        // 元神神之宣告（27021）的免断**特判路由**：821 通用模板（25+ 技能共享，含轮回之狱）
-        // 保持不动，只有元神被官方特殊处理为 **n-1 回合**——最准确描述是
-        // 「1回合免断 ➕ 下1次免断」，不是描述上的 2 回合（语料《机制解析—免断》
-        // + 作者顶置；"元神2回合免断和圣雷2回合免断比起来，会少1回合"）。
-        // 内部变体 id = 技能id×10 = 270210（刻意避开 DB effect id 空间，DB 8000~9000
-        // 段现为空、4 位 id 空间仍会扩充），由 qiling 插件注册实现。
-        if (id == 27021 && effect_record.effect_id == 821) {
-            Effect variant = clone_effect(270210, build_effect_args_for_skill(effect_record));
-            if (variant.logic) {
-                add_effect_node(
-                    default_branch_for_effect(effect_record.effect_id),
-                    SkillEffectNode(std::move(variant),
-                                    effect_register_state(effect_record.effect_id)));
-            }
-            continue;
-        }
         Effect effect = clone_effect(effect_record.effect_id, std::move(effect_args));
         if (!effect.logic) {
             // ⚠️废弃通道（2026-11-05 裁决：保留+标注废弃+冻结扩展，禁止扩语法/新增 pattern）——未注册函数：
@@ -704,7 +714,8 @@ bool Skills::loadSkills() {
         }
         add_effect_node(
             default_branch_for_effect(effect_record.effect_id),
-            SkillEffectNode(std::move(effect), effect_register_state(effect_record.effect_id))
+            SkillEffectNode(std::move(effect),
+                effect_register_state(effect_record.effect_id))
         );
     }
 
@@ -838,6 +849,8 @@ void Skills::on_selected(BattleContext* ctx, int owner) {
             effect, State::BATTLE_FIRST_MOVE_RIGHT, owner, duration, ctx->roundCount
         );
         ce->source_id_ = id;  // 技能 id 作为来源，同源去重
+        // 固有先制只算本回合这一次；不作废会留在桶里，下回合换招后仍被累加。
+        ce->once_ = left_round < 0;
         ctx->registerEffect(State::BATTLE_FIRST_MOVE_RIGHT, owner, std::move(ce), EffectContainer::Skill);
     }
 }
@@ -853,27 +866,35 @@ SkillUsageResult Skills::query_usage(BattleContext* ctx, int owner) {
     const bool is_attribute = (type == SkillType::Attribute);
     ctx->crit_happened[owner] = false;   // 每次技能使用先清，miss 时不残留
 
+    // 487：免疫仍由可穿的条件盔处理。技能可能是复合编号，精灵通常是两个分量。
+    // 核心可访问系别表，先把这次攻击的非同系判断交给盔，不能只比编号或单个父系。
+    if (ctx->getPet(1 - owner).soulMark.id == 2492) {
+        auto normalized = [](const int (&types)[2]) {
+            auto [a,b] = ElementalAttributes::componentsOf(types[0]);
+            if (types[1] != 0) b = types[1];
+            return std::pair{std::min(a,b), std::max(a,b)};
+        };
+        ctx->ws.nonnative_immune_armed[1 - owner] = !is_attribute &&
+            normalized(ctx->ws.skill_element_view[owner]) != normalized(ctx->ws.view_elementalAttributes[owner]);
+    }
+
     // ① 命中判定（优先级最高）。三个分支，**顺序不可换**：
     //   (a) 强制执行：隐含必定命中 → 跳过一切命中判定（含失明）。
-    //   (b) 失明（异常 20）：**非必中技能必定 miss**；**必中技能 50% 正常命中 / 50% 命中效果失效**。
-    //   (c) 常规命中率 roll。
-    // "是否必中"一律读**凭证** `cred.must_hit`（技能固有 moves.must_hit ∨ 本回合条件必中授予
-    // ∨ 强制执行），不要只读 `this->must_hit`——条件必中固有效果是出手前授予的。
-    bool blind_hit_invalid = false;   // 失明掷出的"命中效果失效"档（照常继续走 ② 门判定）
+    //   (b) 官方 effect_des 18、术语十:43。失明只限制攻击。非必中仍要过正常命中判定。
+    //   (c) 必中攻击命中但可能同时失去命中效果和攻击伤害。强制执行另由凭证处理。
+    bool blind_hit_invalid = false;
     if (!cred.force_execute) {
-        if (ctx->has_active_abnormal_status(owner, static_cast<int>(AbnormalStatusId::Blind))) {
-            // 失明：见 abnormal-types.h AbnormalStatusId::Blind。
-            if (cred.must_hit) {
-                // 必中技能：50% 正常命中 / 50% 命中效果失效（官方口径，用户 2026-09-13 确认）。
-                blind_hit_invalid = !ctx->roll_legacy_gate(1, 2,
-                    engine_chance(EngineChanceRule::Blinded, 0, owner, owner), ChanceSingleton::ConsumeDraw);
-            } else {
-                // 非必中技能：必定 miss。走到这里就是 miss（不再掷命中率）。
+        if (!is_attribute && add11::anomaly_effect(ctx, owner, static_cast<int>(AbnormalStatusId::Blind))
+            && !ctx->roll_legacy_gate(1, 2, engine_chance(EngineChanceRule::Blinded, 0, owner, owner),
+                                      ChanceSingleton::ConsumeDraw)) {
+            if (!cred.must_hit) {
                 ctx->rule_center_.notify(ctx, owner, is_attribute, this->power,
                                          cred.ignore_attack_immunity, ctx->roundCount);
                 return SkillUsageResult::MISS;
             }
-        } else if (!cred.must_hit) {
+            blind_hit_invalid = true;
+        }
+        if (!cred.must_hit) {
             // **属性攻击对自身必定 miss**（effect 86 圣洁）：被保护方置的 `attribute_must_miss`，
             // 攻击方出手时查 `1 - owner`。⚠️ 是"必定 **miss**"（技能打空）不是"失效"——
             // 所以走这条 miss 路径（照常 notify 消费对方的次数类盔，文档 §2.3），
@@ -932,11 +953,11 @@ SkillUsageResult Skills::query_usage(BattleContext* ctx, int owner) {
                 if (ctx->ws.hit_rate_mod_attack[owner] != 1.0f) {
                     accuracy = static_cast<int>(accuracy * ctx->ws.hit_rate_mod_attack[owner]);
                 }
-                if (ctx->has_active_abnormal_status(
+                if (add11::anomaly_effect(ctx,
                         owner, static_cast<int>(AbnormalStatusId::Confusion))) {
                     accuracy = accuracy * 20 / 100;
                 }
-                if (ctx->has_active_abnormal_status(
+                if (add11::anomaly_effect(ctx,
                         owner, static_cast<int>(AbnormalStatusId::Flammable))) {
                     accuracy = accuracy * 70 / 100;
                 }
@@ -945,6 +966,8 @@ SkillUsageResult Skills::query_usage(BattleContext* ctx, int owner) {
             // accuracy_fix_100 跳过必闪减避（"必定闪避词条都无法生效"，2026-09-30 实测口径）。
             const int hit_chance = cred.accuracy_fix_100
                 ? accuracy
+                // 1125、2615 的必闪不能被普通命中等级抵消。必中已走上方独立分支。
+                : (!is_attribute && dodge_chance >= 1.0f) ? 0
                 : accuracy - static_cast<int>(dodge_chance * 100);
             // 通用特性·虚无：**有概率闪避对手攻击技能**（必修6：本质是闪避、不是挡伤）——
             // 只对攻击技能生效；命中失败照走 miss 出口（含"miss 也消费次数类盔"的既有约定）。
@@ -1053,6 +1076,12 @@ SkillUsageResult Skills::query_usage(BattleContext* ctx, int owner) {
         return SkillUsageResult::OK;
     }
     if (nr == SkillInvalidNotifyResult::INVALID) {
+        // 词条 8、术语十：攻击未 miss 即打醒，先于盔。被挡时后续命中钩子会跳过；
+        // 仅补睡眠解除，不触发易燃转化等需要技能命中的效果。
+        const int sleep = static_cast<int>(AbnormalStatusId::Sleep);
+        if (!is_attribute && ctx->has_active_abnormal_status(1 - owner, sleep)) {
+            ctx->set_abnormal_status_end_round(1 - owner, sleep, 0);
+        }
         return SkillUsageResult::SEALED;      // 被无效（盔/威/封属）→ SKILL_INVALID + 补偿
     }
     if (nr == SkillInvalidNotifyResult::HIT_INVALID) {
@@ -1072,49 +1101,33 @@ SkillUsageResult Skills::query_usage(BattleContext* ctx, int owner) {
         // 沉默 30：官方 effect_des 30「该状态下精灵**第五技能无效**，且每回合结束后受到…百分比伤害」；
         // 语料 idx=473《机制讲解—龙威》「沉默：**第五效果必定无效**」。
         // 按**替换后**的技能槽判 —— idx=51「骑士对决…转化为第五**会受到沉默影响**」。
-        if (ctx->has_active_abnormal_status(owner, static_cast<int>(AbnormalStatusId::Silence))
+        if (add11::anomaly_effect(ctx, owner, static_cast<int>(AbnormalStatusId::Silence))
             && ctx->executing_skill_slot(owner) == kFifthSkillSlot) {
             return SkillUsageResult::SEALED;
         }
         // 失神 29：官方 effect_des 29「该状态下精灵使用**属性技能 50% 无效**」；
         // 语料 idx=473「失神：50 概率属性无效」。
         if (is_attribute
-            && ctx->has_active_abnormal_status(owner, static_cast<int>(AbnormalStatusId::Distraction))
+            && add11::anomaly_effect(ctx, owner, static_cast<int>(AbnormalStatusId::Distraction))
             && ctx->roll_legacy_gate(50, 100,
                 engine_chance(EngineChanceRule::Distraction, 0, owner, owner), ChanceSingleton::ConsumeDraw)) {
             return SkillUsageResult::SEALED;
         }
-        // ②.1' **非同系攻击免疫门**（圣光莫妮卡 2492 神谕口径，2026-09-25 待落①落地）：
-        // 守方有律武装 → **攻击技能**（属性技能不进门）系别（skill_element_view，上方
-        // resolve_skill_execution 的 ON_SKILL_HIT 物化点已按"选择期授予 > 面板"刷新）
-        // ∉ 守方系别集（view_elementalAttributes，系别视图）→ 技能无效（SEALED，走补偿趟）。
-        // 官方语料口径（调研报告 115/163）：非同系技能免疫 = "攻击系别∈守方系别集才可伤"；
-        // 本质是**可穿盔**——攻方凭证 valid（穿透 697/699 ∪ 强制执行）照样穿（!cred.valid 门）。
-        // 排在 ②.1 同一收口位：拦截条目已消费、沉默/失神先判（同为"没有别的无效时的收口"）。
-        if (!is_attribute && !cred.valid && ctx->ws.nonnative_immune_armed[1 - owner]) {
-            const int defender = 1 - owner;
-            const int (&sv)[2] = ctx->ws.skill_element_view[owner];
-            const int (&dv)[2] = ctx->ws.view_elementalAttributes[defender];
-            const bool same_type =
-                (sv[0] != 0 && (sv[0] == dv[0] || sv[0] == dv[1]))
-                || (sv[1] != 0 && (sv[1] == dv[0] || sv[1] == dv[1]));
-            if (!same_type) {
-                return SkillUsageResult::SEALED;
-            }
-        }
+
     }
 
-    // ②.5 ③层"命中效果失效"（防御方按次挂载）：**按技能类型分别消费**。
+    // ②.5 ③层"命中效果失效"（防御方按次或按回合挂载）：**按技能类型分别消费**。
     // ⚠️ 用户 2026-09-13 口径：命中失效**不是属性技能专用**，攻击技能同样会被失效，
     //    所以 RuleCenter 里拆成两个类别（HIT_INVALID_ATTACK / HIT_INVALID_ATTRIBUTE），
     //    本次是攻击技能就消费攻击那条、属性技能就消费属性那条；要"两种都失效"就注册两条。
     //    消费点收口在本函数末尾（而不是 execute 里各判一次），与 miss/sealed 同一处出结果。
     //    强制执行由 `cred.force_execute` 绕过（在 is_hit_effect_invalid 里判）。
     if (!cred.force_execute) {
-        const std::optional<int> mode = ctx->rule_center_.consume_hit_invalid(1 - owner, is_attribute);
+        const std::optional<int> mode = ctx->rule_center_.consume_hit_invalid(1 - owner, is_attribute, ctx->roundCount);
         if (mode.has_value()) {
             ctx->ws.hit_invalid_detected[owner] = true;
-            ctx->ws.hit_invalid_mode[owner] = *mode;   // 供伤害路径判 kFullNull（白板归零）
+            // 即使对手另有只封效果的次数票，也不能覆盖失明造成的封攻。
+            ctx->ws.hit_invalid_mode[owner] = blind_hit_invalid ? static_cast<int>(HitInvalidMode::kFullNull) : *mode;
             return SkillUsageResult::HIT_INVALID;
         }
     }
@@ -1128,17 +1141,17 @@ SkillUsageResult Skills::query_usage(BattleContext* ctx, int owner) {
     //    第一趟结算里先拆掉缔笙挂在自己身上的光环（SKILL_EFFECT 时点删票），随后
     //    变威力重结算时票已不在 → 正常伤害（finish_attack_damage 查不到票）。
     if (!cred.force_execute) {
-        if (ctx->rule_center_.is_attack_nullified(owner, ctx->roundCount)) {
+        if (!is_attribute && ctx->rule_center_.is_attack_nullified(owner, ctx->roundCount, /*hit_effects=*/true)) {
             ctx->ws.hit_invalid_detected[owner] = true;
             ctx->ws.hit_invalid_mode[owner] = static_cast<int>(HitInvalidMode::kFullNull);
             return SkillUsageResult::HIT_INVALID;
         }
     }
 
-    // 失明的 50% 档：命中效果失效（无挂载条目可消费，纯异常效果）。
+    // 必中攻击遭失明拦截时，命中效果与红伤均失效。
     if (blind_hit_invalid) {
         ctx->ws.hit_invalid_detected[owner] = true;
-        ctx->ws.hit_invalid_mode[owner] = static_cast<int>(HitInvalidMode::kEffectsOnly);
+        ctx->ws.hit_invalid_mode[owner] = static_cast<int>(HitInvalidMode::kFullNull);
         return SkillUsageResult::HIT_INVALID;
     }
 
@@ -1270,10 +1283,14 @@ std::pair<SkillExecResult, SkillResolutionFlags> Skills::execute(BattleContext* 
     const SkillUsageResult usage = query_usage(ctx, owner);
     if (usage == SkillUsageResult::MISS || usage == SkillUsageResult::SEALED) {
         const SkillResolutionFlags flags = resolution_flags_for(SkillExecResult::SKILL_INVALID);
-        ctx->event_center_.emit(BattleEvent{EventType::EVENT_SKILL_INVALID, owner, ctx->opponent(owner)});
-        register_branch(ctx, owner, SkillExecResult::SKILL_INVALID, flags);
+        BattleEvent invalid{EventType::EVENT_SKILL_INVALID, owner, ctx->opponent(owner)};
+        // 1101 只对 MISS 触发献祭，命中后被封不触发。
+        invalid.blocked = usage == SkillUsageResult::SEALED;
+        invalid.skill_id = id;
+        ctx->event_center_.emit(invalid);
+        register_branch(ctx, owner, SkillExecResult::SKILL_INVALID, flags, usage);
         // 固有效果（INHERENT）：miss/被封属/盔挡的这趟**照常注册**（用户 2026-09-20 口径）
-        register_branch(ctx, owner, SkillExecResult::INHERENT, flags);
+        register_branch(ctx, owner, SkillExecResult::INHERENT, flags, usage);
         return {SkillExecResult::SKILL_INVALID, flags};
     }
     // 成功使用攻击技能 → 统一消费次数型穿透授予（"下一次攻击"语义：即使对手无阻挡也消费）。
@@ -1284,12 +1301,12 @@ std::pair<SkillExecResult, SkillResolutionFlags> Skills::execute(BattleContext* 
     // 天然为假 → 行为与改动前一致（它从来不消费）。
     if (type != SkillType::Attribute) {
         ctx->consume_penetration_grants_after_attack(owner);
-        ctx->consume_attack_boost_grants_after_attack(owner);  // 次数型攻击增伤同步消费（"下1次攻击"语义）
+        ctx->consume_attack_boosts(owner, BattleContext::BoostConsumption::OnDeclaration);
     }
 
     // 命中失效：技能照常命中，但效果不被注册、不触发 SKILL_INVALID 补偿。两个来源合流到这条：
     //   ① ② 门判定的 `SEAL_ATTRIBUTE_HIT`（封属·命中失效，**只可能是属性技能**）；
-    //   ② ③层"命中效果失效"（防御方按次挂载，攻击/属性都可能）与失明的 50% 档
+    //   ② ③层"命中效果失效"（防御方按次或按回合挂载，攻击/属性都可能）与失明的 50% 档
     //      —— 由 `query_usage` ②.5 消费后返回（`ws.hit_invalid_detected` 置位）。
     // 两者都走同一执行路径（逐节点 nullify 过滤 + EVENT_HIT），
     // **不 emit EVENT_SKILL_INVALID**、不注册无效补偿分支。
@@ -1300,17 +1317,17 @@ std::pair<SkillExecResult, SkillResolutionFlags> Skills::execute(BattleContext* 
             ctx->ws.hit_invalid_zero_damage[owner] = true;
         }
         const SkillResolutionFlags flags = resolution_flags_for(SkillExecResult::HIT);
-        register_branch(ctx, owner, SkillExecResult::HIT, flags, /*filter_hit_invalid=*/true);
+        register_branch(ctx, owner, SkillExecResult::HIT, flags, usage);
         // 固有效果照常注册，但沿用同一张 nullify 过滤——逐节点 hit_effect_invalidatable
         // 就是"该效果可被封"的元数据开关（未被标记的固有效果在此趟不受影响）。
-        register_branch(ctx, owner, SkillExecResult::INHERENT, flags, /*filter_hit_invalid=*/true);
+        register_branch(ctx, owner, SkillExecResult::INHERENT, flags, usage);
         ctx->event_center_.emit(BattleEvent{EventType::EVENT_HIT, owner, ctx->opponent(owner)});
         return {SkillExecResult::HIT, flags};
     }
 
     const SkillResolutionFlags flags = resolution_flags_for(SkillExecResult::HIT);
-    register_branch(ctx, owner, SkillExecResult::HIT, flags);
-    register_branch(ctx, owner, SkillExecResult::INHERENT, flags);
+    register_branch(ctx, owner, SkillExecResult::HIT, flags, usage);
+    register_branch(ctx, owner, SkillExecResult::INHERENT, flags, usage);
 
     // 技能命中事件（"技能命中后/受到攻击后"监听；属性技能也算命中，但无伤害量）
     ctx->event_center_.emit(BattleEvent{EventType::EVENT_HIT, owner, ctx->opponent(owner)});
@@ -1319,7 +1336,8 @@ std::pair<SkillExecResult, SkillResolutionFlags> Skills::execute(BattleContext* 
 }
 
 void Skills::register_branch(BattleContext* ctx, int owner, SkillExecResult result,
-                             const SkillResolutionFlags& flags, bool filter_hit_invalid) {
+                             const SkillResolutionFlags& flags, SkillUsageResult usage) {
+    const bool filter_hit_invalid = usage == SkillUsageResult::HIT_INVALID;
     if (!flags.registerSkillEffects) {
         return;
     }
@@ -1328,9 +1346,14 @@ void Skills::register_branch(BattleContext* ctx, int owner, SkillExecResult resu
     if (it == effectBranches.end()) return;
 
     for (const SkillEffectNode& node : it->second) {
+        // 希拓篇 M1-3、D1-3-1-：2126 只在技能被拦截时反制，闪避不触发焚烬。
+        if (usage == SkillUsageResult::MISS && node.effect.id == 2126) continue;
         Effect effect = node.effect;
         bind_participants(effect, owner);
         if (!effect.logic) continue;
+        // 2553 护的是己方，不能要求玄武自己站场。只挡敌方剥系及其依赖剥系的后续。
+        if (effect.id == 2284 && ctx->find_pet_with_soulmark(1-owner,2553) >= 0)
+            continue;
         // ③层：命中效果失效时跳过可否决节点（逐效果 nullify 标签，非整技能一刀切）
         if (filter_hit_invalid) {
             const EffectMeta* meta = EffectMetaCatalog::instance().find(effect.id);
@@ -1351,6 +1374,11 @@ void Skills::register_branch(BattleContext* ctx, int owner, SkillExecResult resu
             }
         }
 
+        // 复制只能在原招通过命中与封锁判定后决定，赶在攻击视图与伤害结算之前。
+        if (effect.id == 1619) {
+            if (!filter_hit_invalid) effect.logic(ctx, effect.args);
+            continue;
+        }
         const State register_state = state_for_owner(node.registerState, owner, ctx);
         // one-shot (left_round==0) 归一化为本回合有效的 1 回合效果，否则立即过期永不执行
         const int duration = duration_for_effect(effect.left_round);

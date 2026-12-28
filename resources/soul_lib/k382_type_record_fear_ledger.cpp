@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K382 类型记录+害怕对账+命中吸取族 —— effect 2501（1 宏 / 2 行）
 //（安瑟伦（黄金圣徒）4894 row2081 本体 + row2104 伙伴行；号段 7290-7299，
 //  worktree ../agents/k382，2026-10-24）
@@ -37,7 +38,7 @@
 //   ③ 属性命中对账（FIRST/SECOND_ON_SKILL_HIT 桶——属性技无伤害管线进不了
 //     DETECT，G5 常识）：当次用技为属性技（roundChoice 读法）且对手害怕 →
 //     害怕剩余回合 +1 + 吸取对手 max×pct（deal_pink_damage FIXED + heal_amount
-//     等量，不越过存量——K302/K338 拆原语）；pct = max(db[3], db[2] − 10×已生效次数)。
+//     等量，恢复按应吸的量——K302/K338 拆原语）；pct = max(db[3], db[2] − 10×已生效次数)。
 //   账本：soulmark_storage K382Runtime（last_type/has_last、same_round 戳、
 //   atk_procs/attr_procs 梯计数）；DETECT lambda 经 getPet().soulmark_storage 同容器。
 // 注册：SOUL_PROGRAM(2501) 五节点（arm + ROUND_END + FMR 戳消费 +
@@ -45,6 +46,7 @@
 // 场景回归：test/scenario/scenario_7290_type_record_fear_ledger.cpp（7290-7299）。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <abnormal-system/abnormal-types.h>
 #include <primitives/battle_primitives.h>
@@ -294,15 +296,7 @@ EffectResult k382_2501_on_skill_hit(BattleContext* ctx, const SoulNodeArgs& a) {
     }
     shift_fear_rounds(ctx, opp, +1);
     if (ctx->getPet(opp).hp > 0 && pct > 0) {
-        int drain = resolve_pet_max_hp(ctx->getPet(opp)) * pct / 100;
-        const int foe_hp = ctx->getPet(opp).hp;
-        if (drain > foe_hp) {
-            drain = foe_hp;   // 吸取不越过存量（K302/K338 口径）
-        }
-        if (drain > 0) {
-            (void)g_core->deal_pink_damage(ctx, opp, drain, DamageKind::FIXED, owner);
-            (void)g_core->heal_amount(ctx, owner, drain);
-        }
+        (void)absorb_hp::take(ctx, owner, opp, resolve_pet_max_hp(ctx->getPet(opp)) * pct / 100, DamageKind::PERCENT_VALUE);
     }
     ++rt.attr_procs;
     return EffectResult::kOk;

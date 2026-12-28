@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K466 · 封顶反弹 + 消除接附加伤 两族 —— 1834×6 + 1849×6（2026-11-13，
 // worktree ~/.agent-workspaces/workspaces/sbs-local/k466，分支 feat/k466，基点 31fe17d7；
 // 场景 test/scenario/scenario_8530_k466.cpp，号段 8530-8539）
@@ -360,14 +361,14 @@ EffectResult effect_1849_purge_boosts_then_amp(BattleContext* ctx, const EffectA
     EFFECT_ARG_GUARD(counts > 0, 1849, args, "需要 次数>0");
     set_storage_int_local(ctx, audit_key_of(k1849AuditBase, self, 2), counts);
     set_storage_int_local(ctx, audit_key_of(k1849AuditBase, self, 3), denom);
-    if (!g_core || !g_core->clear_stat_boosts || !g_core->clear_stat_drops) {
+    if (!g_core || !g_core->clear_stat_boosts || !g_core->clear_stat_boosts_as || !g_core->clear_stat_drops) {
         set_storage_int_local(ctx, audit_key_of(k1849AuditBase, self, 11), 0);
         set_storage_int_local(ctx, audit_key_of(k1849AuditBase, self, 13), 1);  // 跳过：缺原语
         return EffectResult::kOk;
     }
     // 消除双方提升、下降（四象限独立调用、独立计数——"消除**双方**能力提升、下降状态"）。
-    const int clear_self_up = g_core->clear_stat_boosts(ctx, self);
-    const int clear_opp_up = g_core->clear_stat_boosts(ctx, opp);
+    const int clear_self_up = g_core->clear_stat_boosts_as(ctx, self, self);
+    const int clear_opp_up = g_core->clear_stat_boosts_as(ctx, opp, self);
     const int clear_self_down = g_core->clear_stat_drops(ctx, self);
     const int clear_opp_down = g_core->clear_stat_drops(ctx, opp);
     set_storage_int_local(ctx, audit_key_of(k1849AuditBase, self, 7), clear_self_up);

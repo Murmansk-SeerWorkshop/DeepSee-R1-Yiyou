@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J100 · 消回合双分支/闪避窗族 —— 1777×14 / 991×14（2026-10-03，worktree ../agents/j100）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -8,12 +9,8 @@
 //   - 1777 = 2038 双分支同构（j_purge_round 行）：break_round_effects(opp) →
 //     **仅 NO_EFFECTS 分支**（对手本就无回合类效果）→ 申报制异常 chance={0}
 //     （SUCCESS/IMMUNE 分支无后续——模板"若…则"字面）。
-//   - 991 = 未击败门（J12 桥：当回合双态 AFTER_ACTION 探针 duration=1、行动方
-//     过滤 + 对手 hp>0）→ NextRounds({0}) ROUND_START tick 抬 dodge_rate {1}%
-//     （{0} 回合窗）。⚠️ 事件选型记档："下{0}次攻击"无法 per-attack 抬避——
-//     EVENT_SKILL_USED emit 只入队（drain 晚于 roll，实证失效）、
-//     BEFORE_SKILL_HIT 锚点每回合仅首动方一次（二动方攻击收不到）→ 按 J18 1204
-//     "次≈回合"既定口径取回合窗（{0}=1 载体 10/14 等价"下一回合"）。
+//   - 991 未击败后按对手实际使用攻击的次数消耗。先手施放也覆盖本轮对方的攻击。
+//     属性技、换人和空过不消耗。必中沿用引擎的闪避绕过规则。
 //
 // 载体切片（unity 库 json_each 精确匹配 14/14=28；顺序切分 side_effect.arg_count
 // 全载体自洽、零剩余，脚本核算 2026-10-03）：
@@ -28,7 +25,7 @@
 //   568/J62（dodge_rate 消费面 = skills.cpp 命中 roll）、J12 桥（未击败门）。
 // 场景回归：test/scenario/scenario_1910_break_noeffect_dodge.cpp（1910 号段，一文件两宏）。
 
-#include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -50,21 +47,18 @@ int j100_bucket_acting_side(const BattleContext* ctx, int self) {
     }
 }
 
-// ── 991 的 NextRounds ROUND_START tick —— 下回合整回合抬避 {1}% ──
-// ⚠️ 口径记档（J18 1204"次≈回合"同款）："下{0}次攻击"以**回合窗**表达——
-// {0}=1 载体（全库 10/14）等价"下一回合"；多段攻击/额外行动同回合共享窗。
-// EVENT_SKILL_USED/BEFORE_SKILL_HIT 均无法做 per-attack 抬避（前者 drain 晚于
-// roll、后者每回合仅首动方一次），故取回合窗。
+constexpr int kDodgeLeft = 9910001;
+constexpr int kDodgePct = 9910002;
+constexpr int kDodgeApplied = 9910003;
+
 EffectResult j100_991_dodge_tick(BattleContext* c, const EffectArgs& a) {
-    if (!c || !a.int_args || a.int_count < 4) {
-        return EffectResult::kOk;
+    const int self=a.int_args[0];
+    auto& st=c->plugin_storage;
+    if (any_int_or(st[kDodgeLeft+self*10])>0 && selected_skill_is_attack(c,1-self)
+        && any_int_or(st[kDodgeApplied+self*10],-1)!=c->roundCount) {
+        c->ws.dodge_rate[self]+=any_int_or(st[kDodgePct+self*10])/100.f;
+        st[kDodgeApplied+self*10]=c->roundCount;
     }
-    const int self = a.int_args[0];
-    const int pct = a.int_args[3];
-    if (self < 0 || self > 1 || pct <= 0) {
-        return EffectResult::kOk;
-    }
-    c->ws.dodge_rate[self] += pct / 100.0f;
     return EffectResult::kOk;
 }
 
@@ -83,9 +77,31 @@ EffectResult j100_991_arm_probe(BattleContext* c, const EffectArgs& a) {
     if (!j100_bucket_acting_side(c, self)) {
         return EffectResult::kOk;   // 只在自身行动结束后武装一次（双桶择一）
     }
-    register_next_rounds_effect(c, State::BATTLE_ROUND_START, self, 991,
-                                /*rounds=*/attacks, {self, opp, attacks, pct},
-                                &j100_991_dodge_tick);
+    auto& st=c->plugin_storage;
+    st[kDodgeLeft+self*10]=attacks;
+    st[kDodgePct+self*10]=pct;
+    // 991 文本指向双方。次数和监听属于队伍，重施只刷新，不重复挂载常驻节点。
+    if (st.try_emplace(9910004+self*10,true).second) {
+        Effect tick(991,0,self,-1,EffectArgs(std::vector<int>{self}),&j100_991_dodge_tick);
+        constexpr auto timing=State::BATTLE_FIRST_MOVE_RIGHT;
+        auto next=std::make_unique<ContinuousEffect>(tick,timing,self,-1,c->roundCount);
+        next->source_id_=991;
+        next->scope_=EffectScope::TEAM;
+        c->register_skill_effect(timing,self,std::move(next));
+    }
+    if (!c->is_second_mover(self)) j100_991_dodge_tick(c,a);
+    limited_skill::watch(c,self,991,EventType::EVENT_SKILL_USED,WatcherScope::TEAM,0,
+        [self,opp](BattleContext* b,const BattleEvent& e){
+            if(e.actor!=opp || e.used_attribute)return false;
+            auto& slots=b->plugin_storage;
+            int remaining=any_int_or(slots[kDodgeLeft+self*10])-1;
+            slots[kDodgeLeft+self*10]=remaining;
+            if(any_int_or(slots[kDodgeApplied+self*10],-1)==b->roundCount) {
+                b->ws.dodge_rate[self]-=any_int_or(slots[kDodgePct+self*10])/100.f;
+                slots.erase(kDodgeApplied+self*10);
+            }
+            return remaining<=0;
+        });
     return EffectResult::kOk;
 }
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K453 · PP 吸取族 —— 2564×1（2026-11-10，worktree ~/.agent-workspaces/workspaces/sbs-local/k453）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -25,9 +26,9 @@
 // 时序（引擎内生，无需自造；场景两序各断言）：
 //   · 本效果在 SKILL_EFFECT 时点桶执行（effect_register_state default，
 //     src/entities/skills.cpp:182-183——未列 id 全落 SKILL_EFFECT，无路由改动）；
-//   · 用技消耗 PP 在 AFTER_ACTION（src/fsm/battleFsm.cpp:1981/2123
+//   · 用技消耗 PP 在 ACTION_END（src/fsm/battleFsm.cpp:1981/2123
 //     consume_selected_skill_pp）→ 先手方吸取打到对手"将用未耗"的 PP 值
-//     （对手本回合消耗在其 AFTER_ACTION 才发生），后手方吸取读到已耗后的值。
+//     （对手本回合消耗在其 ACTION_END 才发生），后手方吸取读到已耗后的值。
 //
 // 载体切片（unity 库 json_each 精确匹配；side_effect 表 2440-2621 段无行，
 //   arg_count 权威回落 effect_info.args_num，顺序切分全载体零剩余）：

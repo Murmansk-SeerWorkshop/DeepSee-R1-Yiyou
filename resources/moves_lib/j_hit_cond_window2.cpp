@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J132 · 命中后窗族 —— 1028×13（2026-10-04，worktree ../agents/j132）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -15,10 +16,9 @@
 //     {0}-1 跳；{0}=1 不注册 tick）。"每回合使对手{1}"=每跳对全部非零槽 stat_drop
 //     （免弱通道，actor=owner）。
 //   - "未触发"= 本跳**零槽 SUCCESS**（stat_drop 返回 IMMUNE/AT_FLOOR 档——免降票/
-//     已在 -6 地板）→ reduce_max_hp_pct(对手, on_stage[slot], 100/{7}, floor=1)
+//     已在 -6 地板）→ reduce_max_hp_flat(对手, on_stage[slot], 上限/{7}, floor=1)
 //     （1102 直系 d5_D3 同款：消逝 floor 守不变量）。
-//   - denom 换算：pct=100/{7}（整数除；{7}=3 → 33%，工单行 ceil 口径按 1102 现行
-//     整数直除落地，差异记档）。
+//   - effect_info 1028 直接按分母整除，不能先把 1/3 截成 33%。
 //
 // 载体切片（unity 库 json_each + side_effect.arg_count 脚本核算 2026-10-04，13/13 自洽）：
 //   [rounds,六槽,denom]：28739 星光·压迫（纯链）、19909 粉碎敲头棰（纯链）、
@@ -53,12 +53,12 @@ int j132_drop_once(BattleContext* ctx, int owner, int target, const int* vals) {
     return landed;
 }
 
-// 未触发兜底：减对手最大体力 1/{denom}%（1102 直系：slot=on_stage，floor=1）。
+// 未触发兜底：减对手最大体力 1/{denom}（1102 直系：slot=on_stage，floor=1）。
 void j132_fallback_max_hp(BattleContext* ctx, int target, int denom) {
-    if (!g_core || !g_core->reduce_max_hp_pct) {
+    if (!g_core || !g_core->reduce_max_hp_flat || denom <= 0) {
         return;
     }
-    (void)g_core->reduce_max_hp_pct(ctx, target, ctx->on_stage[target], 100 / denom,
+    (void)g_core->reduce_max_hp_flat(ctx, target, ctx->on_stage[target], max_hp_of(ctx, target) / denom,
                                     /*floor=*/1);
 }
 

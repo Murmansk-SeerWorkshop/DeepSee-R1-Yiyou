@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef TIMED_BUCKET_H
 #define TIMED_BUCKET_H
 
@@ -75,13 +76,13 @@ public:
             }
             key = next_anonymous_key_++;
         }
-        if (effect->isRoundEffect() && !effect->isActionOneShot()) {
+        effect->counted_ = effect->isRoundEffect() && !effect->isActionOneShot();
+        if (effect->counted_) {
             ++active_round_count_[owner];
         }
         effect->valid_id_ = epoch_valid_id;
         auto it = effects.find(key);
-        if (it != effects.end() && it->second->isRoundEffect()
-            && !it->second->isActionOneShot()) {
+        if (it != effects.end() && it->second->counted_) {
             --active_round_count_[owner];
             if (active_round_count_[owner] < 0) {
                 active_round_count_[owner] = 0;
@@ -146,6 +147,13 @@ public:
     void reset_round_count(int owner) {
         if (owner >= 0 && owner <= 1) {
             active_round_count_[owner] = 0;
+            for (auto& [state, per_player] : buckets_) {
+                (void)state;
+                for (auto& [key, effect] : per_player[owner]) {
+                    (void)key;
+                    effect->counted_ = false;
+                }
+            }
         }
     }
 

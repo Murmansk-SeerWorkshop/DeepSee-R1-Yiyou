@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 龙神哈莫 3809 魂印 —— 敖（effect_icon 1392，2026-09-30；场景回归 scenario_875_hamo_3809_ao）
 //
 // 官方 tips 全文（effect_icon.pet_id=[3809]，args={50,1,25,10,10,150,300,1}）：
@@ -110,6 +111,7 @@ void ensure_ao_wiring(BattleContext* ctx, int owner) {
             if (view[0] != kElementDragon && view[1] != kElementDragon) {
                 return;
             }
+            d.addPct -= 25;
             d.final = d.final * 75 / 100;
         });
 }

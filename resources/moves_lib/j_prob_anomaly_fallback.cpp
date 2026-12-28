@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J3 · 概率异常未触发族 —— 21 宏 / 113 载体（2026-10-01，worktree ../agents/j3）
 //
@@ -9,8 +10,7 @@
 //
 // 21 宏与兜底分支（args_num = side_effect.arg_count 全一致，无 R1 型分歧）：
 //   1111 [4] 兜底={2}回合内自身造成的攻击伤害额外提升{3}% —— "额外提升"=
-//            AMP_EXTRA 乘法通道（693 判据）；窗口=当回合直写 + ROUND_START tick
-//            重写（950 双写口径，ws 每回合 reset）
+//            AMP_EXTRA 乘法通道（693 判据）；攻击招式在该击之后获益，属性招式保持原回合窗。
 //   1231 [3] 兜底=附加对手最大体力1/{2}百分比伤害（1255 同款 PERCENT_VALUE 粉）
 //            ⚠️ 时点：模板无时点词；4399 两载体措辞分裂（时分公主"回合结束时"/
 //            柯尔霍德立即）→ 从模板无"回合结束后"字样（2068 有）取**立即**，记档
@@ -45,7 +45,7 @@
 //            ⚠️ 载体 29000（地面守护）链切片欠参：1932(2)+1372(3)+2005(3)=8 参
 //            但 DB 只给 6 → 2005 恒守卫拦截（R 组数据工单候选记档）；
 //            场景用 28319（大雪纷飞 [100,6,600] 切片完整）作载体
-//   2068 [2] 兜底=回合结束后消除对手回合类效果 —— 一次性 ROUND_END tick
+//   2068 [2] 兜底=回合结束后消除对手回合类效果 —— 一次性回合扣减点 tick
 //            （1655 注册面，rounds=1 InRounds 覆盖当回合）
 //   2096 [4] 兜底=未触发**或**对手处于{2}状态 → {3}回合内免疫对手的攻击 ——
 //            570 同款 DAMAGE 票但窗口型（counts=0 + duration_rounds={3}，
@@ -65,8 +65,11 @@
 // 场景回归：test/scenario/scenario_900_prob_anomaly_fallback.cpp（900-904 号段）。
 
 #include "common.h"
+#include "use_window.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
+#include <primitives/add02_skill_heal.h>
 
 #include <cstdlib>
 #include <vector>
@@ -76,13 +79,6 @@ namespace {
 // 语义序（攻,防,特攻,特防,速,命中）→ 引擎能力槽（encarlos kKingStatMap 同表）。
 constexpr int kStatMap[6] = {0, 2, 1, 3, 4, 5};
 
-// 现代施加的"落地"判定（batch_a/burn_trio anomaly_landed 同口径）。
-bool j3_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
-
 // ── 主干共体：{0}%令对手{1}（申报制，916 同口径）；返回是否落地 ──
 bool j3_try_main(BattleContext* ctx, int owner, int target, int chance, int anomaly) {
     if (!g_core || !g_core->apply_anomaly_checked || chance <= 0
@@ -91,7 +87,7 @@ bool j3_try_main(BattleContext* ctx, int owner, int target, int chance, int anom
     }
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, target, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
-    return j3_landed(r);
+    return anomaly_triggered(r);
 }
 
 // ── 1111 兜底 tick —— 每回合把"攻击伤害额外提升{3}%"写回 AMP_EXTRA 首空槽 ──
@@ -121,6 +117,18 @@ EffectResult j3_2068_break_tick(BattleContext* ctx, const EffectArgs& args) {
         || !g_core->break_round_effects) {
         return EffectResult::kOk;
     }
+    // 时点一览 §7①：2067「效果结束后」列在 2068 前，对手本回合到期的回补先结。
+    const int foe = args.int_args[1];
+    {
+    const skill_heal::Scope scope(ctx, foe);   // 和核心派发技能桶一样，封“通过自身技能恢复”时照样拦
+    for (auto& [key, effect] : ctx->skills_effects.at(State::BATTLE_ROUND_REDUCTION_ALL_ROUND_MINUS, foe)) {
+        (void)key;
+        if (effect->source_id_ == 2067 && effect->valid_id_ == ctx->round_effect_valid_id[foe]
+            && !effect->isExpired(ctx->roundCount)) {
+            (*effect)(ctx);
+        }
+    }
+    }
     (void)g_core->break_round_effects(ctx, args.int_args[1]);
     return EffectResult::kOk;
 }
@@ -128,13 +136,14 @@ EffectResult j3_2068_break_tick(BattleContext* ctx, const EffectArgs& args) {
 // ── 1278/1727 共体 —— 免疫下{count}次攻击伤害并反馈免疫量的{pct}%固定伤害 ──
 // 816 弦月锋华 BLOCK 闭包变体：落在 BLOCK 相位拿**归零前 final**（次数型免伤票据
 // 的默认回调先归零、取不到值，816 原注释）；计数放闭包状态（用两次=两条各自计数）。
-void j3_arm_immune_reflect_fixed(BattleContext* ctx, int self, int count, int pct) {
+void j3_arm_immune_reflect_fixed(BattleContext* ctx, int self, int count, int pct,
+                                 DamageKind kind = DamageKind::FIXED) {
     if (!ctx || self < 0 || self > 1 || count <= 0) {
         return;
     }
     ctx->register_damage_effect(
         DamagePhase::BLOCK, self, DamageEffectCategory::BLOCK,
-        [self, remaining = count, pct](BattleContext* c, int bucket_owner) mutable {
+        [self, remaining = count, pct, kind](BattleContext* c, int bucket_owner) mutable {
             if (!c || bucket_owner != self || remaining <= 0 || !g_core) {
                 return;
             }
@@ -156,7 +165,7 @@ void j3_arm_immune_reflect_fixed(BattleContext* ctx, int self, int count, int pc
             d.mulCoef = 0.0;
             const int reflect = immune_amount * pct / 100;
             if (reflect > 0 && g_core->deal_pink_damage) {
-                g_core->deal_pink_damage(c, attacker, reflect, DamageKind::FIXED, self);
+                g_core->deal_pink_damage(c, attacker, reflect, kind, self);
             }
         });
 }
@@ -182,10 +191,15 @@ EffectResult effect_1111_chance_or_amp_extra(BattleContext* ctx, const EffectArg
     if (j3_try_main(ctx, owner, target, chance, args.int_args[3])) {
         return EffectResult::kOk;
     }
-    // 兜底：AMP_EXTRA 乘法通道窗口（当回合直写 + ROUND_START tick 重写）
+    // 魂帝篇 M1-3、D46-4-2- T1：神游失败后获得两回合增伤，不能追溯放大这一击。
     if (rounds > 0 && pct != 0) {
         std::vector<int> tick_args{owner, target, pct};
-        effect_set_damage_amp_extra(ctx, EffectArgs(tick_args));   // 当回合直写
+        if (ctx->ws.skill_type_view[owner] != int(SkillType::Attribute)) {
+            register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, owner, 1111, rounds,
+                                        std::move(tick_args), &j3_1111_amp_extra_tick);
+            return EffectResult::kOk;
+        }
+        effect_set_damage_amp_extra(ctx, EffectArgs(tick_args));
         register_round_effect(ctx, State::BATTLE_ROUND_START, owner, 1111, rounds,
                               std::move(tick_args), &j3_1111_amp_extra_tick);
     }
@@ -331,8 +345,7 @@ EffectResult effect_1660_chance_or_pp_down(BattleContext* ctx, const EffectArgs&
 }
 
 // ── 1727 —— {0}%令对手{1}，未触发则免疫下{2}次所受攻击的伤害并反弹{3}%的百分比伤害 ──
-// 4399 莫伊莱原文："未触发则免疫对手下1次攻击技能造成的伤害，并附加给对手此攻击
-// 伤害100%的固定伤害"——反弹量 = 免疫量 × {3}%、FIXED 粉伤。
+// 日月安属依据官方 effect_info 1727 走百分比抗性。其他载体沿用既有实现。
 EffectResult effect_1727_chance_or_immune_reflect_pct(BattleContext* ctx,
                                                       const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1727, args, "需要 ctx");
@@ -347,7 +360,7 @@ EffectResult effect_1727_chance_or_immune_reflect_pct(BattleContext* ctx,
     if (j3_try_main(ctx, owner, args.int_args[1], args.int_args[2], args.int_args[3])) {
         return EffectResult::kOk;
     }
-    j3_arm_immune_reflect_fixed(ctx, owner, count, pct);
+    j3_arm_immune_reflect_fixed(ctx, owner, count, pct, DamageKind::PERCENT_VALUE);
     return EffectResult::kOk;
 }
 
@@ -564,14 +577,14 @@ EffectResult effect_2068_chance_or_round_end_break(BattleContext* ctx, const Eff
     if (j3_try_main(ctx, owner, target, args.int_args[2], args.int_args[3])) {
         return EffectResult::kOk;
     }
-    // 一次性 ROUND_END tick：rounds=1 InRounds 窗口 [当回合, 当回合+1) → 本回合末恰跑一次
-    register_round_effect(ctx, State::BATTLE_ROUND_END, owner, 2068, /*rounds=*/1,
-                          {owner, target}, &j3_2068_break_tick);
+    // 时点一览 §7①、圣谕邪魇篇：净世新生时点断回合，早于束缚粉、沉默粉和回合数扣减，只断本回合。
+    register_window_from_now(ctx, State::BATTLE_ROUND_REDUCTION_ALL_ROUND_MINUS, owner, 2068,
+                             /*rounds=*/1, {owner, target}, &j3_2068_break_tick);
     return EffectResult::kOk;
 }
 
 // ── 2096 —— {0}%令对手{1}，未触发或对手处于{2}状态则{3}回合内免疫对手的攻击 ──
-// 570 同款 DAMAGE 票的窗口型（counts=0 + duration_rounds={3}，4399 蔓古/孤烛灯使/
+// 570 同款免攻的窗口型（counts=0 + duration_rounds={3}，4399 蔓古/孤烛灯使/
 // 薇丝珀三载体逐字："未触发或对手处于寄生/烧伤状态则N回合内免疫对手的攻击"）。
 EffectResult effect_2096_chance_or_attack_immune(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 2096, args, "需要 ctx");
@@ -590,10 +603,9 @@ EffectResult effect_2096_chance_or_attack_immune(BattleContext* ctx, const Effec
         && is_valid_abnormal_status_id(state_id)
         && g_core->has_active_anomaly(ctx, target, state_id);
     if (!landed || foe_in_state) {
-        ctx->grant_immunity(owner, ImmunityType::DAMAGE, coverage_all(), /*anomaly_mask=*/0,
-                            /*duration_rounds=*/rounds, /*source_id=*/2096,
-                            /*soul_immunity=*/false, EffectScope::ON_STAGE, /*counts=*/0,
-                            /*source_effect_id=*/2096);
+        // 词条 318、433、560：免疫攻击在命中效果前判无效，裸免攻被穿不消耗。
+        g_core->seal_skill(ctx, owner, 1 - owner, 2096, false, true, 0, rounds,
+                           true, -1, EffectScope::ON_STAGE, false, 100, false);
     }
     return EffectResult::kOk;
 }

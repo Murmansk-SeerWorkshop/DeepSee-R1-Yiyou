@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K486 · 属性技反制+切换触发两族 —— 2060×5 + 1562×5（2026-11-19，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k486，分支 feat/k486，基点 0a9b328a
 // 实含 K461-K485 主线实现；场景 test/scenario/scenario_8730_k486.cpp，号段 8730-8739）
@@ -199,6 +200,8 @@
 //   抓漏修复（"回退已执行=1"口径），变异前已入库正确版。
 
 #include "common.h"
+#include "limited_skill.h"
+#include "add09_carrier.h"
 
 #include <effects/damage_pipeline.h>
 
@@ -259,10 +262,35 @@ EffectResult effect_2060_attr_use_counter_heal(BattleContext* ctx, const EffectA
     // 行参回显 + 窗起点折算（"{0}回合内"= InRounds 家族口径：先手 [R,R+{0}-1]、
     // 后手顺延 [R+1,R+{0}]；custom_effect_overrides 无 2060 声明=默认 InRounds，
     // K461 1645 同字面同折算）。
-    const EffectWindowKind wk = (g_core && g_core->effect_window_kind)
-        ? g_core->effect_window_kind(/*effect_id=*/2060)
-        : EffectWindowKind::InRounds;
-    const int start_round = ctx->round_effect_start_round(self, rounds, wk);
+    auto compensate = [](BattleContext* c, int self, int opp, const int* params) {
+        const int denom = params[0];
+        set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 1), 1);
+        if (c->getPet(self).hp <= 0) {
+            return;   // 生存门（K453 保守读法）：自身已倒不恢复不反伤
+        }
+        const int healed = heal_max_hp_fraction(c, self, denom);
+        set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 8), healed);
+        if (healed <= 0) {
+            set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 10),
+                                  storage_int_local(c,
+                                      audit_key_of(k2060AuditBase, self, 10)) + 1);
+            return;   // healed=0（满血/封回血）：恢复零实得 → 等量反伤为 0
+        }
+        if (!g_core->deal_pink_damage) {
+            set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 15), 2);
+            return;
+        }
+        set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 14), healed);
+        set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 10),
+                              storage_int_local(c, audit_key_of(k2060AuditBase, self, 10))
+                                  + 1);
+        (void)g_core->deal_pink_damage(c, /*target=*/opp, healed,
+                                       DamageKind::PERCENT_VALUE, self);
+    };
+    limited_skill::otherwise(ctx, self, 2060, rounds, {denom}, compensate);
+    const int start_round = register_round_effect(ctx, State::BATTLE_ROUND_START, self, 2060, rounds,
+        {self}, [](BattleContext*, const EffectArgs&) { return EffectResult::kOk; });
+    const int epoch = ctx->round_effect_valid_id[self];
     set_storage_int_local(ctx, audit_key_of(k2060AuditBase, self, 3), rounds);
     set_storage_int_local(ctx, audit_key_of(k2060AuditBase, self, 4), chance);
     set_storage_int_local(ctx, audit_key_of(k2060AuditBase, self, 5), anomaly);
@@ -290,15 +318,17 @@ EffectResult effect_2060_attr_use_counter_heal(BattleContext* ctx, const EffectA
     const int handle = ctx->event_center_.register_watcher(
         EventType::EVENT_SKILL_USED, /*owner=*/self, /*register_round=*/start_round,
         /*duration_rounds=*/rounds, /*once=*/false,
-        [self, opp, chance, anomaly, denom, start_round, rounds](BattleContext* c,
+        [self, opp, chance, anomaly, denom, start_round, rounds, epoch, compensate](BattleContext* c,
                                                                  const BattleEvent& ev) {
             if (!c || ev.actor != opp || ev.target != self || !ev.used_attribute) {
                 return;   // 条件：对手使用的是属性技（使用即触发，E13 字面）
             }
             // 窗口双保险（watcher 过期摘除由 event_center 管，此处防晚摘一格）。
-            if (c->roundCount < start_round || c->roundCount > start_round + rounds - 1) {
+            if (c->round_effect_valid_id[self] != epoch || c->roundCount < start_round ||
+                c->roundCount > start_round + rounds - 1) {
                 return;
             }
+            limited_skill::responded(c, self, 2060);
             set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 13),
                                   storage_int_local(c, audit_key_of(k2060AuditBase, self, 13))
                                       + 1);
@@ -309,7 +339,7 @@ EffectResult effect_2060_attr_use_counter_heal(BattleContext* ctx, const EffectA
             // 主支：{1}% 申报制掷点（亮节闸门管辖；0%/100% 短路不耗 rand）。
             const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                 c, opp, anomaly, random_anomaly_duration(), self, chance, ChanceSource::Skill);
-            const bool landed = k486_anomaly_landed(r);
+            const bool landed = anomaly_triggered(r);
             set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 0), landed ? 1 : 0);
             set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 7),
                                   static_cast<int>(r));
@@ -321,28 +351,7 @@ EffectResult effect_2060_attr_use_counter_heal(BattleContext* ctx, const EffectA
             // 未触发（掷歪/免疫/抗性/反弹）：回退 = 恢复自身最大体力的1/{3} +
             // 造成等量百分比伤害（1005 家族实口径：等量=实际恢复量 hp delta，
             // healed=0 → 不反伤——满血钳零/封回血两档统一）。
-            set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 1), 1);
-            if (c->getPet(self).hp <= 0) {
-                return;   // 生存门（K453 保守读法）：自身已倒不恢复不反伤
-            }
-            const int healed = heal_max_hp_fraction(c, self, denom);
-            set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 8), healed);
-            if (healed <= 0) {
-                set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 10),
-                                      storage_int_local(c,
-                                          audit_key_of(k2060AuditBase, self, 10)) + 1);
-                return;   // healed=0（满血/封回血）：恢复零实得 → 等量反伤为 0
-            }
-            if (!g_core->deal_pink_damage) {
-                set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 15), 2);
-                return;
-            }
-            set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 14), healed);
-            set_storage_int_local(c, audit_key_of(k2060AuditBase, self, 10),
-                                  storage_int_local(c, audit_key_of(k2060AuditBase, self, 10))
-                                      + 1);
-            (void)g_core->deal_pink_damage(c, /*target=*/opp, healed,
-                                           DamageKind::PERCENT_VALUE, self);
+            compensate(c, self, opp, &denom);
         },
         WatcherScope::ON_STAGE,
         /*valid_id=*/ctx->watcher_valid_id[self]);   // 必传当前 epoch——缺省 0 永不匹配

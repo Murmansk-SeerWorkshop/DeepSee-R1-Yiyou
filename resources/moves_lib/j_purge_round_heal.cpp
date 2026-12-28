@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J265 · 消除回合类恢复族 —— 1 宏/7 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -9,7 +10,7 @@
 //      SUCCESS=清掉了东西 / NO_EFFECTS=本来没有 / IMMUNE=免断。
 //   2) 基础恢复**无条件**：heal_amount(自身, {0}) —— 模板"消除…且恢复…"是并列句，
 //      与"消除成功则 X"的 J1 门槛族不同（{0} 是点数，0=显式不恢复，按数量语义跳过）。
-//   3) 额外吸取**仅 SUCCESS**：fixed_damage(对手, {1}) 后按**实际扣减量**回血
+//   3) 额外吸取**仅 SUCCESS**：fixed_damage(对手, {1}) 后按应吸的量回血
 //      （1523 口径；固定伤害吃护盾/固定抗性，与 1523 的直写 hp 差异记档）。
 //   4) 审计槽（场景精确断门，9xxxx 私有段）：
 //        991877100 + owner = 断回合结果（0=NONE / 1=SUCCESS / 2=IMMUNE）
@@ -28,6 +29,7 @@
 // 场景回归：test/scenario/scenario_5960_purge_round_heal.cpp（号段 5960-5969）。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -70,16 +72,10 @@ EffectResult effect_1877_purge_heal_drain(BattleContext* ctx, const EffectArgs& 
     }
     ctx->plugin_storage[kAuditHeal + owner] = healed;
 
-    // 额外吸取：仅断回合成功；按实际扣减量回血（1523 口径）。
+    // 额外吸取：仅断回合成功。
     int dealt = 0;
-    if (break_state == 1 && drain > 0 && g_core && g_core->fixed_damage
-        && ctx->getPet(target).hp > 0) {
-        const int before = ctx->getPet(target).hp;
-        (void)g_core->fixed_damage(ctx, target, drain);
-        dealt = before - ctx->getPet(target).hp;
-        if (dealt > 0 && g_core->heal_amount) {
-            (void)g_core->heal_amount(ctx, owner, dealt);
-        }
+    if (break_state == 1) {
+        dealt = absorb_hp::take(ctx, owner, target, drain, DamageKind::FIXED).lost;
     }
     ctx->plugin_storage[kAuditDrain + owner] = dealt;
     return EffectResult::kOk;

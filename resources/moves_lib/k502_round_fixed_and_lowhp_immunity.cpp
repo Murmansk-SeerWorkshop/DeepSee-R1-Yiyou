@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K502 · 1583 后手轮次固伤 / 1554 低体力自异常且次数免伤（2026-11-23）。
 // 工单 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:107〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets ，本区只读库现查：
@@ -96,10 +97,9 @@ EffectResult effect_1554_lowhp_self_anomaly_and_immunity(BattleContext* ctx,
     }
     (void)g_core->apply_anomaly(ctx, owner, anomaly, random_anomaly_duration(), owner);
     if (counts > 0) {
-        ctx->grant_immunity(owner, ImmunityType::DAMAGE, coverage_all(), /*anomaly_mask=*/0,
-                            /*duration_rounds=*/0, /*source_id=*/0, /*soul_immunity=*/false,
-                            EffectScope::ON_STAGE, counts, /*source_effect_id=*/1554,
-                            ImmunityTier::Modern);
+        // 词条 318、433、560：免疫攻击在命中效果前判无效，裸免攻被穿不消耗。
+        g_core->seal_skill(ctx, owner, 1 - owner, 1554, false, true, counts, 0,
+                           true, -1, EffectScope::ON_STAGE, false, 100, false);
     }
     return EffectResult::kOk;
 }

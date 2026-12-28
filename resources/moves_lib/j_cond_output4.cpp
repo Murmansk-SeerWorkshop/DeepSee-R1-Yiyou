@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J49 · 条件输出族四 —— 3 宏/55 载体（2026-10-02，worktree ../agents/j49）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -97,8 +98,9 @@ EffectResult effect_476_second_heal(BattleContext* ctx, const EffectArgs& args) 
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && args.int_args[1] >= 0 && args.int_args[1] <= 1,
                      476, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(points > 0, 476, args, "需要 点数 > 0");
-    if (acting_side_is_first(ctx)) {
-        return EffectResult::kOk;   // 后手门：先手无事发生
+    // 未出手的一方即使持权，也不能使另一方成为实际后出手者。
+    if (acting_side_is_first(ctx) || !executed_skill_this_round(ctx, 1-self)) {
+        return EffectResult::kOk;
     }
     if (g_core && g_core->heal_amount) {
         (void)g_core->heal_amount(ctx, self, points);   // heal 钳满

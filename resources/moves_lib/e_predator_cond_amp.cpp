@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // E9 · 天敌/条件增伤族批产（2026-09-29，工单：docs_local/docs/05-任务清单/E组批量效果工单.md E9）
 //
 // 家族成员（effect_info 模板 × args_num）：
@@ -20,9 +21,7 @@
 //   resolve 时已按面板 materialize 打底，SKILL_EFFECT 时点 view.value>0 可直接乘；
 //   ATTACK_DAMAGE 按新威力重算覆盖）。条件 = `has_any_active_abnormal_status(对手)`
 //   （1048 同判据）。
-//   ⚠️ 消除子句跳过（记档待内核线）："消除对手**相应的防御**能力提升"需要 per-stat 消除
-//   原语——现装 clear_stat_boosts 是全槽（会把攻击提升一起误清）；直写 ability_levels
-//   走 write_ability_level 唯一落点不可达（本体/视图分裂，common.h all_stats_up 教训）。
+//   《术语一览·六①》:49。非暴击只在本击红伤结算之后清对应防御，不触发被消强补偿。
 // ★ 1020 = 1991/1178 同款条件翻倍：`all_stats_up(ctx, owner, n)`，对手任一槽正等级存在
 //   则不翻倍。条件读对手 6 槽能力等级现值（SKILL_EFFECT 时点）。
 #include "common.h"
@@ -63,7 +62,7 @@ EffectResult effect_428_predator_fixed(BattleContext* ctx, const EffectArgs& arg
     return EffectResult::kOk;
 }
 
-// ── 188 —— 若对手处于异常状态，则威力翻倍（消除子句跳过，见文件头记档）─────────
+// ── 188 —— 异常时威力翻倍；北斗噬月斩、跃动幻刃还要消除物防提升─────────
 EffectResult effect_188_anomaly_power_double(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 188, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_count >= 2, 188, args, "需要 [owner,target]");
@@ -73,6 +72,20 @@ EffectResult effect_188_anomaly_power_double(BattleContext* ctx, const EffectArg
                      "owner/target 越界");
     if (!ctx->has_any_active_abnormal_status(opp)) {
         return EffectResult::kOk;
+    }
+    // 暴击自带破防仍由引擎在重算前处理。非暴击保留本击的防御强化。
+    const int defense = ctx->ws.skill_type_view[owner] == int(SkillType::Special) ? 3 : 2;
+    if (!ctx->crit_happened[owner] && ctx->ability_level(opp, defense) > 0
+        && !ctx->is_immune(opp, ImmunityType::STAT_CLEAR, ctx->currentState)) {
+        auto when = acting_side_is_first(ctx) ? State::BATTLE_FIRST_AFTER_ACTION
+                                               : State::BATTLE_SECOND_AFTER_ACTION;
+        register_round_effect(ctx, when, owner, 188, 1, {owner, opp, defense, ctx->on_stage[opp]},
+            [](BattleContext* b, const EffectArgs& a) {
+                const int t = a.int_args[1], stat = a.int_args[2];
+                if (b->on_stage[t] == a.int_args[3] && b->ability_level(t, stat) > 0)
+                    g_core->stat_change(b, t, stat, -b->ability_level(t, stat));
+                return EffectResult::kOk;
+            });
     }
     auto& view = ctx->ws.skill_power_view[owner];
     if (view.value > 0) {

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K448 · 雷辰点亮机 soul 侧引擎 —— 魂印 2376（effect_icon row 1966，4765 怒雷神裁·雷伊）
 //（场景 test/scenario/scenario_8360_leichen_engine.cpp，号段 8360-8369；2026-11-10，
 //  worktree k448；调研文档 = docs_local/docs/05-任务清单/
@@ -43,12 +44,8 @@
 //       "有效性回调里实时判"纪律）。
 //     ⑥ 不受 PP 限制 = ctx->ignore_pp（无为觉者 2260 同槽：PP=0 技能仍可选；窗内 FMR
 //       置位，窗末 ROUND_END 对称清 + 换宠由 invalidate_on_stage_effects 引擎清）。
-//     ⑦ 必中 = ws.must_hit_grant（凭证物化在 query_usage，81 必中族同通道）；**「命中
-//       效果强制生效」半边无内核授予通道**（force_execute 只来自技能穿透旗/PENETRATE_
-//       ATTACK 票面无 force 字段/force_execute_on_pp0 异形）→ 记档内核微任务，不阻塞；
-//       「命中**才**生效」边界以 ⑤ 的 DETECT 票（isRed && final>0 才回血）承载——
-//       技能被打盔/无效（无命中事实）时不回血，T4z 负腿锁定。
-//     + 效果结束重置 = 窗末 ROUND_END 清位图/序列 + 清窗（本文件）。
+//     ⑦ 必中使用 must_hit_grant，skills.cpp 按觉醒时限物化强制执行凭证。
+//     + 效果结束重置 = 回合结束后清位图/序列 + 清窗。
 //   · 4946 万霆神律·雷伊（魂印 2548，row 2146）= 辰律生产端**已落地**（2026-11-10
 //     K448 接续段，编排指令"2548 不因量级留续单"）：四段实现见
 //     resources/soul_lib/k448_wanshen_2548.cpp（①场下概率附加攒辰律 / ②场上体%
@@ -86,6 +83,7 @@
 //   头注；合计 ≥ 派发要求 6 支。）
 
 #include "common.h"
+#include "leichen_awakening.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -220,8 +218,16 @@ void leichen_on_skill_used(BattleContext* c, int owner, const BattleEvent& ev) {
     // 觉醒窗内不再推进评估（位图满时窗内不可再亮，见 ROUND_END 节点分支序）。
 }
 
+bool has_stars(BattleContext* c, int owner) {
+    if (!c || owner < 0 || owner > 1 || c->on_stage[owner] < 0 || c->on_stage[owner] >= 6)
+        return false;
+    const int mark = c->getPet(owner).soulMark.id;
+    return mark == kMarkId || mark == 2548;
+}
+} // namespace
+
 // ── 节点①：ENTER_EXIT_STAGE（ROSTER）—— 接线（watcher + DETECT 回血票）────────
-EffectResult leichen_arm(BattleContext* ctx, const SoulNodeArgs& a) {
+EffectResult leichen::arm(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1) {
         return EffectResult::kOk;
     }
@@ -246,7 +252,7 @@ EffectResult leichen_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 if (!c || bucket_owner != owner || !g_core || !g_core->heal_amount) {
                     return;
                 }
-                if (c->is_boss_challenge || !holder_on_stage(c, owner)) {
+                if (c->is_boss_challenge || !has_stars(c, owner)) {
                     return;
                 }
                 ElfPet& me = c->getPet(owner);
@@ -265,7 +271,7 @@ EffectResult leichen_arm(BattleContext* ctx, const SoulNodeArgs& a) {
 }
 
 // ── 节点②：ROUND_START（STAGE）—— tips③ 麻痹自解 + 下回合先制+1 武装 ──────────
-EffectResult leichen_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
+static EffectResult leichen_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1 || !holder_on_stage(ctx, a.owner)) {
         return EffectResult::kOk;
     }
@@ -288,8 +294,8 @@ EffectResult leichen_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
 }
 
 // ── 节点③：FIRST_MOVE_RIGHT（STAGE）—— 先制旗消费 + 觉醒窗逐回合重写 ──────────
-EffectResult leichen_move_right(BattleContext* ctx, const SoulNodeArgs& a) {
-    if (!ctx || a.owner < 0 || a.owner > 1 || !holder_on_stage(ctx, a.owner)) {
+EffectResult leichen::priority(BattleContext* ctx, const SoulNodeArgs& a) {
+    if (!ctx || a.owner < 0 || a.owner > 1 || !has_stars(ctx, a.owner)) {
         return EffectResult::kOk;
     }
     const int owner = a.owner;
@@ -298,7 +304,7 @@ EffectResult leichen_move_right(BattleContext* ctx, const SoulNodeArgs& a) {
     // tips③ 消费门（2026-11-10 K450 刷库定案）：现行冻结库 tips+analyze 双「当回合」
     // （effect_icon row 1966 段②）→ SOP §六.1 tips 权威落**当回合**（旧库"下回合"
     // 已随刷库消失）。武装回合 == 当前回合 → 本回合 FMR 桶（双桶均先于比较）消费。
-    if ((flags & kFlagPrioNext) && ((flags >> 8) & 0xFF) == (ctx->roundCount & 0xFF)) {
+    if (me.soulMark.id == kMarkId && (flags & kFlagPrioNext) && ((flags >> 8) & 0xFF) == (ctx->roundCount & 0xFF)) {
         // 行参 db_at(row,2) = 当回合先制+1 量（官方行第 3 位；缺位回退 1）。
         ctx->ws.preemptive_level[owner] += lei_db_at(lei_host_row(ctx, owner), 2, 1);
         leichen_set_flags(me, flags & ~kFlagPrioNext);
@@ -318,14 +324,14 @@ EffectResult leichen_move_right(BattleContext* ctx, const SoulNodeArgs& a) {
         ctx->ws.must_crit[owner] = true;            // ④ 必定打出致命一击
         // ⑥ 使用技能不受 PP 值限制：ignore_pp 已在**觉醒进入时**置位（ctx 字段不随
         //    回合 memset，窗内持续有效；FMR 重复置位是晚期信号——验收修正移除）。
-        ctx->ws.must_hit_grant[owner] = true;       // ⑦ 必中半边（强制生效半边记档）
+        ctx->ws.must_hit_grant[owner] = true;       // ⑦ 命中效果强制生效见 skills.cpp
     }
     return EffectResult::kOk;
 }
 
-// ── 节点④：ROUND_END（STAGE）—— 四颗判定 / 回满重置 / 窗末重置 ────────────────
-EffectResult leichen_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
-    if (!ctx || a.owner < 0 || a.owner > 1 || !holder_on_stage(ctx, a.owner)) {
+// ── 节点④：OLD_ROUND_END_2（STAGE）—— 四颗判定 / 回满重置 / 窗末重置 ────────────────
+EffectResult leichen::settle(BattleContext* ctx, const SoulNodeArgs& a) {
+    if (!ctx || a.owner < 0 || a.owner > 1 || !has_stars(ctx, a.owner)) {
         return EffectResult::kOk;
     }
     const int owner = a.owner;
@@ -373,8 +379,10 @@ EffectResult leichen_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
             const int n = g_core->clear_stat_drops(ctx, owner);
             set_storage_int_local(ctx, audit_key_of(owner, 12), n);
         }
-        // 行参 db_at(row,0) = 觉醒持续回合（des444「进入3回合的觉醒状态」；缺位回退 3）。
-        const int awaken_rounds = lei_db_at(lei_host_row(ctx, owner), 0, 3);
+        // 2548 的行参并非时长。词条444与万霆篇 实测均为三回合。
+        constexpr int star_rounds = 3;
+        const int awaken_rounds = me.soulMark.id == kMarkId
+            ? lei_db_at(lei_host_row(ctx, owner), 0, star_rounds) : star_rounds;
         const int end_round = ctx->roundCount + awaken_rounds;
         leichen_set_awaken_end(me, end_round);
         set_storage_int_local(ctx, audit_key_of(owner, 7), 1);
@@ -391,12 +399,12 @@ EffectResult leichen_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
         ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
                             /*anomaly_mask=*/0, /*duration_rounds=*/immune_rounds, kHandleAnomaly,
                             /*soul_immunity=*/true, EffectScope::ON_STAGE,
-                            /*counts=*/0, /*source_effect_id=*/kMarkId,
+                            /*counts=*/0, /*source_effect_id=*/me.soulMark.id,
                             ImmunityTier::Ancient);
         ctx->grant_immunity(owner, ImmunityType::STAT_DROP, coverage_all(),
                             /*anomaly_mask=*/0, /*duration_rounds=*/immune_rounds, kHandleStatDrop,
                             /*soul_immunity=*/true, EffectScope::ON_STAGE,
-                            /*counts=*/0, /*source_effect_id=*/kMarkId,
+                            /*counts=*/0, /*source_effect_id=*/me.soulMark.id,
                             ImmunityTier::Modern);
     } else {
         // 非 ㄣ → 恢复自身全部体力值 + 重置雷辰进度（effect_des 444 原文口径）。
@@ -412,18 +420,16 @@ EffectResult leichen_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
     return EffectResult::kOk;
 }
 
-}  // namespace
-
 SOUL_PROGRAM(kMarkId,
-             {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &leichen_arm,
+             {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &leichen::arm,
                         /*once=*/false, /*early=*/false, SoulScope::ROSTER,
                         /*boss_invalid=*/true),
               SOUL_NODE(State::BATTLE_ROUND_START, &leichen_round_start,
                         /*once=*/false, /*early=*/false, SoulScope::STAGE,
                         /*boss_invalid=*/true),
-              SOUL_NODE(State::BATTLE_FIRST_MOVE_RIGHT, &leichen_move_right,
+              SOUL_NODE(State::BATTLE_FIRST_MOVE_RIGHT, &leichen::priority,
                         /*once=*/false, /*early=*/false, SoulScope::STAGE,
                         /*boss_invalid=*/true),
-              SOUL_NODE(State::BATTLE_ROUND_END, &leichen_round_end,
+              SOUL_NODE(State::BATTLE_OLD_ROUND_END_2, &leichen::settle,
                         /*once=*/false, /*early=*/false, SoulScope::STAGE,
                         /*boss_invalid=*/true)});

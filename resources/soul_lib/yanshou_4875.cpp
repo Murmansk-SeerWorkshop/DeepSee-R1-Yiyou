@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 永烬劫炎·上古炎兽 4875 魂印 —— 神惧劫炎 / 虚拟烧伤源头 / 自身异常转化
 //
 // 官方魂印（effect_icon 2481，4399 问答 1010874）：
@@ -31,6 +32,9 @@
 //   ★ 恢复分支的"附加恢复量的百分比伤害"走 PERCENT_VALUE（值已算好、档位仍属百分比，
 //     吃护罩/免粉）；"未减少对手体力"= 这段粉伤一点没打进去（护罩全吸/免粉）→ 补魂印盾。
 #include "common.h"
+// 与格劳恩斯招式 2481 的下次击败记录独立。
+STATE_DISPLAY(4875001, "神惧劫炎剩余回合", "int")
+#include "../moves_lib/add09_carrier.h"
 #include <effects/burn_perception.h>
 #include "../burn_trio_runtime.h"
 
@@ -40,39 +44,11 @@ namespace {
 // perform_switch 会清 ctx->anomaly_conversion[owner]，两侧生命周期对齐）。
 constexpr int kYanshouConvArmedKey = 2483;
 
-// "对手使用攻击技能时"已响应的回合号（on_stage_storage）——双节点去重用。
-// ⚠️ 桶语义：AFTER_ACTION 族只跑**行动方**自己的条目，本方节点抓不到"对方桶"。
-// 捕获点 = 本方 BATTLE_SECOND_ACTION_START（本方后手：先手对手刚行动完）+
-// 本方 BATTLE_ROUND_END（本方先手：对方行动后本方没有更早的自有桶）。
-constexpr int kYanshouReactedRoundKey = 2484;
-
 constexpr int kBurnId = static_cast<int>(AbnormalStatusId::Burn);
 
 bool yanshou_on_stage(BattleContext* ctx, int side) {
     return ctx && side >= 0 && side <= 1 && ctx->on_stage[side] >= 0
         && ctx->on_stage[side] < 6 && ctx->getPet(side).id == kYanshouPetId;
-}
-
-int first_mover_of(const BattleContext* ctx) {
-    return ctx->preemptive_right == PreemptiveRight::SEER_ROBOT_2 ? 1 : 0;
-}
-
-bool opponent_used_attack_skill(BattleContext* ctx, int side) {
-    const int opp = 1 - side;
-    if (ctx->roundChoice[opp][0] != 1 /*SELECT_SKILL*/) {
-        return false;
-    }
-    const int idx = ctx->roundChoice[opp][1];
-    if (idx < 0 || idx >= static_cast<int>(ctx->getPet(opp).skills.size())) {
-        return false;
-    }
-    // "使用攻击技能"：静态技能类型判（变系别视图场景待实测）。
-    return ctx->getPet(opp).skills[static_cast<std::size_t>(idx)].type != SkillType::Attribute;
-}
-
-bool already_reacted(const ElfPet& host, int round) {
-    const auto it = host.on_stage_storage.find(kYanshouReactedRoundKey);
-    return it != host.on_stage_storage.end() && any_int_or(it->second) == round;
 }
 
 // ── "下1次进入的异常 → 2回合烧伤"：预置转化表 + 落地监听 ──
@@ -88,31 +64,31 @@ void arm_burn_conversion(BattleContext* ctx, int owner) {
         ctx->anomaly_conversion[owner][id] = kBurnId;
     }
     host.on_stage_storage[kYanshouConvArmedKey] = 1;
-    // 落地监听：转化后的烧伤落地（APPLIED 事件 amount = 落地异常 id）→ 改 2 回合 + 撤除。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_ANOMALY_APPLIED, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/true,
-        [owner](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != owner || ev.amount != kBurnId) {
-                return;   // 古早通道绕过转化落地别的异常：不算，转化仍预置
-            }
-            ElfPet& pet = c->seerRobot[owner].elfPets[c->on_stage[owner]];
-            if (!pet.on_stage_storage.count(kYanshouConvArmedKey)) {
-                return;   // 已被撤（换宠清转化表）：不重复改时长
-            }
-            pet.on_stage_storage.erase(kYanshouConvArmedKey);
-            c->anomaly_conversion[owner].clear();
-            c->abnormal_status_end_round[owner][kBurnId] = c->roundCount + 2;
-        },
-        WatcherScope::TEAM);
 }
 
-// ── 登场：接线神惧劫炎的攻击伤害 +100%（管线实时读持有状态，零上古对局零开销）──
+void yanshou_react_to_attack(BattleContext* ctx, int side);
+
 EffectResult yanshou_enter(BattleContext* ctx, const EffectArgs& args) {
     const int side = resolve_owner_from_args(ctx, args);
-    if (side < 0 || side > 1 || !yanshou_on_stage(ctx, side)) {
-        return EffectResult::kOk;
-    }
+    if (!yanshou_on_stage(ctx, side)) return EffectResult::kOk;
+    // effect_icon 2062 在使用时反制，早于临世圣歌等同招解异常效果。
+    // 只响应本次在场实际使用的攻击，被控跳过和换人不触发。
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_SKILL_USED, side, ctx->roundCount, 0, false,
+        [side](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor == 1 - side && !ev.used_attribute && yanshou_on_stage(c, side)
+                && c->getPet(side).hp > 0)
+                yanshou_react_to_attack(c, side);
+        }, WatcherScope::ON_STAGE, ctx->watcher_valid_id[side], kYanshouMarkId);
+    // 对方先被烧伤不能耗掉自己下一次转化。只在本人的烧伤实际落地后撤销。
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_ANOMALY_APPLIED, side, ctx->roundCount, 0, false,
+        [side](BattleContext* c, const BattleEvent& ev) {
+            if (ev.target != side || ev.amount != kBurnId ||
+                !c->getPet(side).on_stage_storage.erase(kYanshouConvArmedKey)) return;
+            c->anomaly_conversion[side].clear();
+            c->abnormal_status_end_round[side][kBurnId] = c->roundCount + 2;
+        }, WatcherScope::ON_STAGE, ctx->watcher_valid_id[side], kYanshouMarkId);
     if (ctx->plugin_storage.count(kYanshouPipelineWiredKey)) {
         return EffectResult::kOk;
     }
@@ -169,9 +145,7 @@ void yanshou_react_to_attack(BattleContext* ctx, int side) {
     }
     const ApplyAnomalyResult r =
         g_core->apply_anomaly(ctx, opp, kBurnId, /*duration=*/-1, side);
-    const bool landed = r == ApplyAnomalyResult::SUCCESS
-                     || r == ApplyAnomalyResult::REPLACED_EXISTING
-                     || r == ApplyAnomalyResult::DURATION_EXTENDED;
+    const bool landed = anomaly_triggered(r);
     if (!landed && g_core->break_round_effects) {
         // 未触发 → 消除对手回合类效果（真原语：查免断 + EVENT_BREAK 全链路）。
         g_core->break_round_effects(ctx, opp);
@@ -179,38 +153,6 @@ void yanshou_react_to_attack(BattleContext* ctx, int side) {
     if (!is_burn_effective(ctx, side)) {
         arm_burn_conversion(ctx, side);
     }
-}
-
-// 节点①：本方为后手 —— 先手对手刚行动完（本方 BATTLE_SECOND_ACTION_START）。
-EffectResult yanshou_react_as_second(BattleContext* ctx, const EffectArgs& args) {
-    const int side = resolve_owner_from_args(ctx, args);
-    if (side < 0 || side > 1 || !yanshou_on_stage(ctx, side)) {
-        return EffectResult::kOk;
-    }
-    if (!opponent_used_attack_skill(ctx, side)) {
-        return EffectResult::kOk;   // 对手没用攻击技能（属性/嗑药/被控/换宠）
-    }
-    ctx->getPet(side).on_stage_storage[kYanshouReactedRoundKey] = ctx->roundCount;
-    yanshou_react_to_attack(ctx, side);
-    return EffectResult::kOk;
-}
-
-// 节点②：本方为先手 —— 对手（后手）行动后的最早自有桶 = 本方 ROUND_END。
-EffectResult yanshou_react_as_first(BattleContext* ctx, const EffectArgs& args) {
-    const int side = resolve_owner_from_args(ctx, args);
-    if (side < 0 || side > 1 || !yanshou_on_stage(ctx, side)) {
-        return EffectResult::kOk;
-    }
-    if (first_mover_of(ctx) != side || !opponent_used_attack_skill(ctx, side)) {
-        return EffectResult::kOk;
-    }
-    ElfPet& host = ctx->getPet(side);
-    if (already_reacted(host, ctx->roundCount)) {
-        return EffectResult::kOk;   // 节点①已响应（本方后手路径）
-    }
-    host.on_stage_storage[kYanshouReactedRoundKey] = ctx->roundCount;
-    yanshou_react_to_attack(ctx, side);
-    return EffectResult::kOk;
 }
 
 // ── 战斗阶段结束（BATTLE_ROUND_END）：神惧劫炎结算 + 主子句 ──
@@ -224,21 +166,7 @@ EffectResult yanshou_round_end(BattleContext* ctx, const EffectArgs& args) {
     ElfPet& foe = ctx->getPet(opp);
     const bool was_active = yanshou_shenju_rounds(host) > 0;
 
-    // ① PP 调整：自身某槽已损失 PP 高于对手对应位置 → 把**对手**的已损失拉到与自身相同。
     if (was_active) {
-        const int n = std::min(host.skills.size(), foe.skills.size());
-        for (std::size_t i = 0; i < n; ++i) {
-            const Skills& mine = host.skills[i];
-            Skills& theirs = foe.skills[i];
-            if (mine.pp < 0 || theirs.pp < 0) {
-                continue;   // 无限 PP 槽跳过
-            }
-            const int my_lost = mine.maxPP - mine.pp;
-            const int their_lost = theirs.maxPP - theirs.pp;
-            if (my_lost > their_lost) {
-                theirs.pp = std::max(0, theirs.pp - (my_lost - their_lost));
-            }
-        }
         // ② 自身先出手：效果回合数-1 且对手的（真实）烧伤回合数+1。
         if (yanshou_first_mover_round(host) == ctx->roundCount
             && is_real_burn(ctx, opp)) {
@@ -263,10 +191,34 @@ EffectResult yanshou_round_end(BattleContext* ctx, const EffectArgs& args) {
             g_core->deal_pink_damage(ctx, opp, healed, DamageKind::PERCENT_VALUE, side);
         }
         // 此伤害未减少对手体力（护罩全吸/免粉/零恢复都没打进）→ 额外获得 1/3 魂印盾。
-        if (healed > 0 && foe.hp == foe_hp_before) {
+        if (foe.hp == foe_hp_before) {
             host.shield_bank_.add(ShieldBank::kSoulShieldPriority,
                                   resolve_pet_max_hp(host) / 3, kYanshouMarkId,
                                   /*duration=*/0);
+        }
+    }
+    return EffectResult::kOk;
+}
+
+// effect_des 神惧劫炎：PP 比较在回合结束后，包含战斗阶段结束时刚获得的效果。
+EffectResult yanshou_pp_after_round(BattleContext* ctx, const EffectArgs& args) {
+    const int side = resolve_owner_from_args(ctx, args);
+    if (!yanshou_on_stage(ctx, side)) return EffectResult::kOk;
+    ElfPet& host = ctx->getPet(side);
+    ElfPet& foe = ctx->getPet(1 - side);
+    if (yanshou_shenju_rounds(host) > 0) {
+        const int n = std::min(host.skills.size(), foe.skills.size());
+        for (std::size_t i = 0; i < n; ++i) {
+            const Skills& mine = host.skills[i];
+            Skills& theirs = foe.skills[i];
+            if (mine.id <= 0 || theirs.id <= 0 || mine.pp < 0 || theirs.pp < 0) {
+                continue;   // 无限 PP 槽跳过
+            }
+            const int my_lost = mine.maxPP - mine.pp;
+            const int their_lost = theirs.maxPP - theirs.pp;
+            if (my_lost > their_lost) {
+                theirs.pp = std::max(0, theirs.pp - (my_lost - their_lost));
+            }
         }
     }
     return EffectResult::kOk;
@@ -281,9 +233,7 @@ SOUL_PROGRAM(kYanshouMarkId,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION, &yanshou_first_after_action,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_SECOND_ACTION_START, &yanshou_react_as_second,
-                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_ROUND_END, &yanshou_react_as_first,
+              SoulMarkNodeRef(State::BATTLE_OLD_ROUND_END_2, &yanshou_pp_after_round,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_ROUND_END, &yanshou_round_end,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE)});

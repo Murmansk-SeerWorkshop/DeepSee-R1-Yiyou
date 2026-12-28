@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // 启灵元神 3986 技能组（moves_lib 侧；魂印在 soul_lib/qiling_1581.cpp）
 //
@@ -29,6 +30,9 @@
 //   （qiling_runtime.h 15830000+side，魂印侧 EVENT_SWAP 挂层时发布）——层数本体在
 //   受害者 soulmark_storage[1581]（soul_lib 私有结构），跨 dylib 直接 any_cast 必炸。
 #include "common.h"
+#include "../absorb.h"
+#include "add07_shields.h"
+#include "use_window.h"
 #include "../qiling_runtime.h"
 
 namespace {
@@ -47,7 +51,8 @@ EffectResult effect_1533_low_damage_true(BattleContext* ctx, const EffectArgs& a
     if (ctx->getPet(target).hp <= 0) {
         return EffectResult::kOk;   // 已被打死：不再补真伤（避免多出一条归因）
     }
-    const int dealt = ctx->ws.raw_attack_damage[self];
+    // 启灵元神篇 实测：实打 0 仍补 420，实打 169 补 217。
+    const int dealt = ctx->resolvedDamage.final;
     if (dealt >= threshold) {
         return EffectResult::kOk;   // "低于{0}时"——达到阈值不触发
     }
@@ -85,6 +90,8 @@ EffectResult effect_1534_exile_pp_drain(BattleContext* ctx, const EffectArgs& ar
     }
     if (chosen < 0) {
         chosen = ctx->on_stage[target];   // 没有被放逐的 → 打当前精灵
+    } else if (ctx->rule_center_.has_off_field_protect(target)) {
+        return EffectResult::kOk;   // 武心婵 4500 在背包：场下 PP 不减少（神谕只护体力，不管 PP）
     }
     for (Skills& sk : ctx->seerRobot[target].elfPets[chosen].skills) {
         if (sk.pp > 0) {
@@ -133,7 +140,9 @@ EffectResult effect_1532_pp_zero_tick(BattleContext* ctx, const EffectArgs& args
     }
     for (int n = 0; n < stacks && !candidates.empty(); ++n) {
         const int slot = choose_skill_slot(*ctx, 1532, 0, self, target, candidates);
-        opp.skills[static_cast<std::size_t>(slot)].pp = 0;
+        if (g_core->pp_zero_slot) {
+            g_core->pp_zero_slot(ctx, target, slot, self);   // 真原语：发 PP 事件、尊重 PP 保留
+        }
         candidates.erase(std::find_if(candidates.begin(), candidates.end(),
                                       [slot](const ChanceOption& option) { return option.id == slot; }));
     }
@@ -235,6 +244,8 @@ EffectResult effect_847_gain_shield(BattleContext* ctx, const EffectArgs& args) 
     }
     ctx->getPet(self).shield_bank_.add(ShieldBank::kSoulShieldPriority, amount,
                                        /*source_id=*/847, /*duration=*/0);
+    // 「自身」仅本次在场。切换完成后清旧宠的同源存量，保留队友给的盾。
+    self_shield::expire_on_leave(ctx, self, 847, 847);
     return EffectResult::kOk;
 }
 
@@ -329,12 +340,7 @@ EffectResult effect_971_tick(BattleContext* ctx, const EffectArgs& args) {
     if (ctx->getPet(self).hp * low_denom < max_hp_of(ctx, self)) {
         drain *= 2;   // 自身体力低于 1/{2} → 吸取翻倍
     }
-    const int hp_before = ctx->getPet(target).hp;
-    g_core->deal_pink_damage(ctx, target, drain, DamageKind::FIXED, self);
-    const int received = hp_before - ctx->getPet(target).hp;
-    if (received > 0 && g_core->heal_amount) {
-        g_core->heal_amount(ctx, self, received);
-    }
+    (void)absorb_hp::take(ctx, self, target, drain, DamageKind::PERCENT_VALUE);
     return EffectResult::kOk;
 }
 
@@ -349,11 +355,14 @@ EffectResult effect_971_round_drain(BattleContext* ctx, const EffectArgs& args) 
     if (self < 0 || self > 1 || rounds <= 0 || denom <= 0 || low_denom <= 0) {
         return EffectResult::kOk;
     }
-    const std::vector<int> tick_args{self, 1 - self, denom, low_denom};
-    register_round_effect(ctx, State::BATTLE_FIRST_SKILL_EFFECT, self, 971, rounds,
-                          tick_args, &effect_971_tick);
-    register_round_effect(ctx, State::BATTLE_SECOND_SKILL_EFFECT, self, 971, rounds,
-                          tick_args, &effect_971_tick);
+    // DES323：烈武天征按比例吸取。记录施放来源，不读后续触发窗口的技能。
+    const int slot = ctx->executing_skill_slot(self);
+    const int origin = slot < 0 ? -1 : ctx->getPet(self).skills[slot].id;
+    const std::vector<int> tick_args{self, 1 - self, denom, low_denom, origin};
+    register_cast_window<effect_971_tick>(ctx, State::BATTLE_FIRST_SKILL_EFFECT, self, 971, rounds,
+                          tick_args);
+    register_cast_window<effect_971_tick>(ctx, State::BATTLE_SECOND_SKILL_EFFECT, self, 971, rounds,
+                          tick_args);
     return EffectResult::kOk;
 }
 
@@ -378,42 +387,7 @@ EffectResult effect_984_no_ko_next_priority(BattleContext* ctx, const EffectArgs
     return EffectResult::kOk;
 }
 
-// ── 270210 神之宣告「2回合内自身回合类效果不能被消除」的**元神 n-1 特判**
-//       （内部 id = 技能id×10，由 skills.cpp 按 (skill 27021, effect 821) 路由到此；
-//         821 通用模板 25+ 技能共享，保持不动）──
-// 语料《机制解析—免断》+ 作者顶置：元神的免断被官方特殊处理为 **n-1 回合**——
-// 最准确描述是「1回合免断 ➕ 下1次免断」，而不是描述上的 2 回合（官方双标产物；
-// "元神2回合免断和圣雷2回合免断比起来，会少1回合"）。
-// 落点（两张票并存，各占显式 source_effect_id）：
-//   · 窗口票：duration = n-1（本回合、延续至下回合开始的绝对窗口口径）；
-//   · 次数票：counts = 1、无时限 =「下1次免断」——消费点在 break_round_effects
-//     （窗口票覆盖期间不烧次数票，见 core 侧注释），窗口到期后由它接住下一断。
-// 注：821 模板自带的"后出手时回合数+1"骑缝不再叠加——通用模板的尾巴本就是
-//     "对手下1次技能出手流程结束后才结束"（变相次数免断，语料同段），特判的
-//     次数票已按真形态表达，旧骑缝是早期近似，不重复计入。
-EffectResult effect_270210_yuanshen_mianban(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
-        return EffectResult::kOk;
-    }
-    const int self = args.int_args[0];
-    const int rounds = args.int_args[2];
-    if (self < 0 || self > 1 || rounds <= 0) {
-        return EffectResult::kOk;
-    }
-    if (rounds > 1) {   // n-1 回合窗口（27021 的 n=2 → 1 回合）
-        ctx->grant_immunity(self, ImmunityType::BREAK, coverage_all(), /*anomaly_mask=*/0,
-                            /*duration_rounds=*/rounds - 1, /*source_id=*/270210,
-                            /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                            /*counts=*/0, /*source_effect_id=*/270210);
-    }
-    ctx->grant_immunity(self, ImmunityType::BREAK, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/0, /*source_id=*/270211,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/1, /*source_effect_id=*/270211);
-    return EffectResult::kOk;
-}
-
-// ── 效果注册（静态自注册，追加批次）──
+// 神之宣告按启灵元神 M4-4 走共用 821：两回合，后手多一回合。
 SKILL_EFFECT(1532, effect_1532_shenyin_crit_or_pp);       // 神游·浩渺星河：神印联动
 SKILL_EFFECT(1536, effect_1536_all_stats_shenyin_double); // 神之宣告：全属性+神印翻倍
 SKILL_EFFECT(600, effect_600_gender_damage_or_fatigue);   // 真神信仰：性别条件增伤/疲惫
@@ -422,6 +396,5 @@ SKILL_EFFECT(1346, effect_1346_roundly_stats);            // 神之佑：每回�
 SKILL_EFFECT(1440, effect_1440_count_anomaly_immune);     // 神之束缚：次数型免异常
 SKILL_EFFECT(971, effect_971_round_drain);                // 神之宣告：逐回合吸取窗口
 SKILL_EFFECT(984, effect_984_no_ko_next_priority);        // 神游·浩渺星河：未击败先制
-SKILL_EFFECT(270210, effect_270210_yuanshen_mianban);     // 神之宣告：免断 n-1 元神特判
 
 }  // namespace

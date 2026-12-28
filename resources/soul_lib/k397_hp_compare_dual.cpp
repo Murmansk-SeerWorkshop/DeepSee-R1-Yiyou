@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K397 体力对照双分支族首批 —— effect 1139/897/947/1149（4 宏 / 4 行，
 // 族 C 池 175 行/170 宏首刀；号段 7510-7519，worktree ../agents/k397，
 // a01-knight 2026-11-02）
@@ -44,9 +45,8 @@
 //         duration=1 每回合窗, 固定句柄刷新)——「属性技能无效」走 SEAL_ATTRIBUTE
 //         非 hit_invalid（K311 323 口径：官方"无效"= ②被无效、触发技能无效补偿）；
 //         条件持续语义 → ROUND_START 每回合重授（K311 每回合窗同款）。
-//   947   ROUND_START：hp>foe → ws.damage_add_pct[owner]+=db[0]（"伤害翻倍"=+100%，
-//         与"威力翻倍"（power_view ×2，K9 242）不同通道——字面是伤害倍率，走增伤
-//         乘区 final×(100+100)/100，记档辨析）；ROUND_END：hp<foe（当次判，K190 口径
+//   947   ROUND_START：hp>foe → 本回合攻击伤害翻倍（乘算；
+//         与"威力翻倍"（power_view ×2，K9 242）不同通道——字面是伤害倍率）；ROUND_END：hp<foe（当次判，K190 口径
 //         ——字面无"回合开始时"锚）→ grant_immunity(ANOMALY, coverage_all, mask=0
 //         全异常, duration=2, 固定句柄刷新, soul_immunity=true, ON_STAGE)。
 //         ⚠️ duration=2 而非 1：IMMUNE 是纯查询票（免 tick，绝对窗
@@ -82,6 +82,8 @@
 // 场景回归：test/scenario/scenario_7510_hp_compare_dual_k397.cpp（号段 7510-7519）。
 
 #include "common.h"
+#include "next_round_immunity.h"
+#include "../damage_amp.h"
 
 #include <abnormal-system/abnormal-types.h>
 #include <primitives/battle_primitives.h>
@@ -251,7 +253,7 @@ EffectResult k397_897_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
 
 // ════════════════════ 947 芊芊 ════════════════════
 
-// ROUND_START：高体 → 攻击伤害翻倍（增伤 +db[0]%）。
+// ROUND_START：高体 → 攻击伤害翻倍（乘算 +db[0]%）。
 EffectResult k397_947_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1) {
         return EffectResult::kOk;
@@ -262,13 +264,12 @@ EffectResult k397_947_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
     const HostRow row = host_row(ctx, a, kMark947);
     const int amp_pct = db_at(row, 0, 100);
     if (hp_branch(ctx, a.owner) == 1 && amp_pct > 0) {
-        ctx->ws.damage_add_pct[a.owner] += static_cast<float>(amp_pct);
+        amp_extra(ctx, a.owner, amp_pct);
     }
     return EffectResult::kOk;
 }
 
-// ROUND_END（战斗阶段结束时）：低体（当次判）→ 下回合全异常免疫（duration=2
-// 绝对窗恰覆盖下回合一回合，头注记档；低体持续期间每回合重授刷新）。
+// 战斗阶段结束时低体，下回合免疫所有异常状态。
 EffectResult k397_947_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1) {
         return EffectResult::kOk;
@@ -279,11 +280,7 @@ EffectResult k397_947_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
     if (hp_branch(ctx, a.owner) != 2) {
         return EffectResult::kOk;
     }
-    ctx->grant_immunity(a.owner, ImmunityType::ANOMALY, coverage_all(),
-                        /*anomaly_mask=*/0, /*duration_rounds=*/2,
-                        /*source_id=*/k947ImmuneHandle, /*soul_immunity=*/true,
-                        EffectScope::ON_STAGE, /*counts=*/0,
-                        /*source_effect_id=*/kMark947);
+    grant_next_anomaly_immunity(ctx, a.owner, 1, k947ImmuneHandle, kMark947, true);
     return EffectResult::kOk;
 }
 

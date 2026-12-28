@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+// 实测：未消除不补，消除后异常未生效才补。
 #include <utils/sbs_rand.h>
 // 场景 410：琉梦 4761 第五技「无觉之长梦 37930」缺失效果 2305、1756、805
 //（moves_lib/d5_D25.cpp，夜跑 night-2，2026-09-28）
@@ -7,7 +9,7 @@
 //   TB 2305 花存分支：魂印开场种花（状态存在）→ 消耗自身全部体力（hp=0）。
 //      ⛔ "危机感+1" 未落地（HopeState 为魂印侧私有结构，记档待拍板）。
 //   TC 1756 消除分支：对手持回合类票 → 清票 + 睡眠（100% 短路）+ 无属性封属兜底票。
-//   TD 1756 兜底分支：对手无回合类 → 封对手 1 次属性技（对手用属性技 → SKILL_INVALID）。
+//   TD 1756 兜底分支：对手无回合类 → 高速移动有效。
 //   TE 805：对手有强化 → 消除 + 随机 2 项技能 PP 归零。
 //   TF 805 对照：对手无强化 → 不清 PP。
 //
@@ -142,20 +144,18 @@ int main() {
         std::cout << "  [TC] 消除 + 睡眠 通过\n";
     }
 
-    //========== TD 1756 兜底分支：无回合类 → 封对手 1 次属性技 ==========
+    //========== TD 1756 兜底分支：无回合类 → 不封属 ==========
     {
         sbs_srand(20260928);
         ScenarioBattle b(scenario::make_party(plain_liumeng(/*speed=*/200)),
                          scenario::make_party(attr_foe(/*speed=*/100)));
         b.start();
         BattleContext& ctx = b.ctx();
-        drive_round(b, 0, 1);   // R1：己方无觉之长梦（兜底封属）；对手拍打（攻击技不消耗）
-        CHECK(ctx.rule_center_.has_seal_kind(1, SealKind::SEAL_ATTRIBUTE, ctx.roundCount),
-              "TD 核心：无回合类 → 封对手 1 次属性技（兜底票在场）");
-        drive_round(b, 1, 0);   // R2：对手用属性技（高速移动）→ 被封
-        CHECK_EQ(ctx.ws.skill_exec_result[1], SkillExecResult::SKILL_INVALID,
-                 "TD 核心：对手属性技被 SKILL_INVALID");
-        std::cout << "  [TD] 兜底封属性技 通过\n";
+        drive_round(b, 0, 1);   // R1：己方无觉之长梦（未消除）；对手拍打（攻击技不消耗）
+        const int speed = ctx.ability_levels[1][4];
+        drive_round(b, 1, 0);
+        CHECK_EQ(ctx.ability_levels[1][4], speed+2, "TD 未断到不封属，高速移动生效");
+        std::cout << "  [TD] 未断到不封属 通过\n";
     }
 
     //========== TE 805：有强化 → 消除 + 随机 2 项 PP 归零 ==========

@@ -1,4 +1,6 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
+#include "add09_carrier.h"
 // J 组 J161 · 窗内掷骰异常族 —— 2 宏/22 载体（2026-10-04，worktree ../agents/j161）
 //
 // 家族语义（effect_info 模板即权威；切片脚本核算 2026-10-04——⚠️ 工单行"纯链 [3,100]"
@@ -32,13 +34,6 @@
 
 namespace {
 
-// 申报制"落地"三档（j14_landed 同口径）。
-bool j161_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
-
 // ── 1007 tick —— 自身攻击 → 申报异常；未触发 → 对手全属性降 ──
 EffectResult j161_1007_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 6 || !g_core
@@ -59,7 +54,7 @@ EffectResult j161_1007_tick(BattleContext* ctx, const EffectArgs& args) {
     }
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), self, chance, ChanceSource::Skill);
-    if (j161_landed(r)) {
+    if (anomaly_triggered(r)) {
         return EffectResult::kOk;
     }
     for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {

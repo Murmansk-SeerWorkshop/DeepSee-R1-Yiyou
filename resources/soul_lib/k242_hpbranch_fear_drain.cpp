@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K242 双分支概率害怕/吸取族 —— effect 1414（1 宏 / 1 行）
 //（幽冥魅影 3828；author k-prod-6 2026-10-08 立单，号段 3860-3869）
 //
@@ -27,6 +28,8 @@
 // 场景回归：test/scenario/scenario_3860_hpbranch_fear_drain.cpp（号段 3860-3869）。
 
 #include "common.h"
+#include "../absorb.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -90,7 +93,7 @@ EffectResult k242_1414_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             ctx, opp, static_cast<int>(AbnormalStatusId::Fear),
             random_anomaly_duration(), owner, row.chance, ChanceSource::SoulMark);
-        if (r == ApplyAnomalyResult::ROLL_FAILED) {
+        if (!anomaly_triggered(r)) {
             drop_all_stats(ctx, owner, opp);
         }
         return EffectResult::kOk;
@@ -99,11 +102,7 @@ EffectResult k242_1414_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
         // 低体：75% 吸取对手 1/db[2] maxHP；未掷中 → 全属性-1
         if (roll_soul_percent(*ctx, kMarkId, 0, owner, opp, row.chance)) {
             const int drain = resolve_pet_max_hp(foe) / row.drain_denom;
-            if (drain > 0) {
-                (void)g_core->deal_pink_damage(ctx, opp, drain,
-                                               DamageKind::PERCENT_VALUE, owner);
-                (void)g_core->heal_amount(ctx, owner, drain);
-            }
+            (void)absorb_hp::take(ctx, owner, opp, drain, DamageKind::PERCENT_VALUE);
         } else {
             drop_all_stats(ctx, owner, opp);
         }

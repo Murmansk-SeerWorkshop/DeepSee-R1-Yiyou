@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J309 · 伤害不足→下N次增伤族 —— 918×7 + 1016×7（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威；两条同义，措辞不同）：
@@ -141,7 +142,7 @@ EffectResult effect_918_low_damage_next_boost(BattleContext* ctx, const EffectAr
                           [owner, times, pct](BattleContext* c, int final_damage) {
         c->plugin_storage[k918AuditBase + owner] = final_damage;
         // 授 times+1：本次施放的消费点在授予之前（DETECT 晚于消费点）→ +1 补偿。
-        c->grant_attack_boost(owner, 918, /*count=*/times + 1, /*pct=*/pct);
+        c->grant_attack_boost(owner, 918, /*count=*/times + 1, /*pct=*/pct, BattleContext::BoostConsumption::OnDeclaration);
         c->plugin_storage[k918GrantBase + owner] = times + 1;
     });
     return EffectResult::kOk;
@@ -164,7 +165,7 @@ EffectResult effect_1016_low_damage_next_boost(BattleContext* ctx, const EffectA
     j309_arm_below_detect(ctx, owner, target, k1016GuardBase, threshold,
                           [owner, times, pct](BattleContext* c, int final_damage) {
         c->plugin_storage[k1016AuditBase + owner] = final_damage;
-        c->grant_attack_boost(owner, 1016, /*count=*/times + 1, /*pct=*/pct);
+        c->grant_attack_boost(owner, 1016, /*count=*/times + 1, /*pct=*/pct, BattleContext::BoostConsumption::OnDeclaration);
         c->plugin_storage[k1016GrantBase + owner] = times + 1;
     });
     return EffectResult::kOk;

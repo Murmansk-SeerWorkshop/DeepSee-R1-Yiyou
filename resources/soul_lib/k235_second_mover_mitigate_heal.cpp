@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K235 · 后出手减伤+回血族 —— effect 705（1 宏 1 行）
 //                                                            （2026-10-08，夜跑 k-prod-6，worktree ../agents/k235）
 //
@@ -104,7 +105,7 @@ EffectResult soulmark_705_arm(BattleContext* ctx, const EffectArgs& args) {
             if (!c->is_second_mover(bucket_owner)) {
                 return;   // 先出手 → 无减伤（伤害时点先手权已结算）
             }
-            d.final = d.final * (100 - reduce_pct) / 100;
+            d.reduce_general(reduce_pct);
         });
     return EffectResult::kOk;
 }

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 神谕古王（洪荒·列奥尼达神谕 4125）魂印 —— 旧日之晷 / 宙变之殢
 //
 // 官方判定（语料 idx=119《机制解析—洪荒·列奥尼达（神谕）》，魂印原文以引号内为据）：
@@ -5,25 +6,27 @@
 //      另一途径：150（2400）消除自身当回合使用技能的记录 → 下次使用技能后再拿 1 层。
 //      日晷到 5 层后，后续再获得不算"获得日晷"（影响 ③ 的分支判定）。
 //   ② "回合开始时，若场上存在异常状态……" —— 双方任意一方处于异常：自身获 1/3 最大体力
-//      护盾 + 附加 2 层宙变之殢；双方均不处于异常：战斗阶段结束时**双方**恢复各自当前
+//      护盾 + 附加 1 层宙变之殢（2051 明文优先于旧语料的 2 层）；双方均不处于异常：战斗阶段结束时**双方**恢复各自当前
 //      护盾值的体力。
 //   ③ "回合开始时，若本次在场没有获得日晷印记则战斗阶段结束时附加1回合衰弱，未触发就
-//      获得3层宙变之殢" —— 没拿过日晷 → 阶段末给对手挂 1 回合衰弱；拿过 → 3 层殢。
+//      获得3层宙变之殢" —— 没拿过日晷 → 阶段末给对手挂 1 回合衰弱；衰弱被免等未触发 → 3 层殢。
 //   ④ "拥有该印记时令对手pp值为1的技能和与之类型相同的技能无效……每次在场限定触发
 //      n次，n为该印记层数，至多可以触发10次" —— 实时结算（先手清 pp 也能达成拿盔）→
 //      封属票 + 动态条件（判定时读对手当前所选技能 pp）；触发预算 = 层数（至多 10）。
 //   ⑤ "回合开始时，自身pp损失≥12点则回满血和pp，每有1层每次在场可以触发1次" ——
-//      预算 = 登场时的层数（本次在场），每回合至多 1 次；阈值 12 被 2401 每消逝 -1。
+//      预算包括本次在场新获得的层数，每回合至多 1 次；阈值 12 被 2401 每消逝 -1。
 //   ⑥ "宙变之殢：绑定对手，下场不保留，最多5层。对手所处的异常回合数不会减少" ——
 //      **冻结**（内核 anomaly_rounds_frozen：tick 延伸 + 2207 短路，见 battleContext.h）；
-//      持有方（对手）切换下场即清零；每有 1 层，自身本次在场的前 N 回合造成的非真实
-//      伤害减少 50%（粉伤半边=AMP 管线乘 0.5^层，红伤半边=ROUND_START 写 damage_add_pct）。
+//      持有方（对手）切换下场即清零；N 层 = 持有方每次在场的前 N 回合造成的**非真实伤害
+//      减半（只减半一次，不按层叠 100%、也不是 0.5^N）**；减伤对象是**持有方**（层数在谁
+//      身上减谁的伤害）——红伤 REDUCE_PCT / 粉伤 AMP 都挂在持有方桶。
 //   "旧日之晷/宙变之殢中的本次在场，均为下场重置记录" —— 在场标志在登场节点重置。
 //
 // 层数真相源 = int 发布槽（kOraclePubSundial/kOraclePubZhie，跨 dylib 安全），
 // 见 resources/oracle_runtime.h。
 #include "common.h"
 #include "../oracle_runtime.h"
+#include "../moves_lib/add09_carrier.h"
 
 namespace {
 
@@ -63,6 +66,60 @@ void zhie_add(BattleContext* ctx, int holder_side, int n) {
     zhie_set(ctx, holder_side, zhie_layers(ctx, holder_side) + n);
 }
 
+// 在后备时只记对方的登场时间，不施加殢或其他战斗效果。
+EffectResult track_holder(BattleContext* ctx, const EffectArgs& args) {
+    if (!ctx) return EffectResult::kOk;
+    const int side = resolve_owner_from_args(ctx, args);
+    if (side < 0 || side > 1) return EffectResult::kOk;
+    auto& st = oracle_rt(ctx, side);
+    if (st.tracking_holder) return EffectResult::kOk;
+    st.tracking_holder = true;
+    st.holder_enter_round = ctx->roundCount;
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_ENTER_STAGE, side, ctx->roundCount, 0, false,
+        [side](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor == 1 - side) {
+                oracle_rt(c, side).holder_enter_round = c->roundCount;
+            }
+            // 词条 454、S3-2：殢绑定持有者，古王先走不解除对方的异常冻结。
+            if (ev.actor == 1 - side && zhie_layers(c, 1 - side) > 0) {
+                zhie_set(c, 1 - side, 0);
+            }
+        }, WatcherScope::TEAM);
+    return EffectResult::kOk;
+}
+
+bool zhie_halves_now(BattleContext* ctx, int holder_side) {
+    const int layers = zhie_layers(ctx, holder_side);
+    return layers > 0 && ctx->roundCount - oracle_rt(ctx, 1 - holder_side).holder_enter_round < layers;
+}
+
+std::vector<int> non_restriction_pool() {
+    std::vector<int> pool = anomaly_pool_all();
+    pool.erase(std::remove_if(pool.begin(), pool.end(),
+                              [](int id) {
+                                  return is_restriction_abnormal_status(
+                                      static_cast<AbnormalStatusId>(id));
+                              }),
+               pool.end());
+    return pool;
+}
+
+bool selected_skill_type(BattleContext* ctx, int side, int* type_out) {
+    if (!ctx || side < 0 || side > 1 || ctx->roundChoice[side][0] != 1 /*SELECT_SKILL*/) {
+        return false;
+    }
+    const int idx = ctx->roundChoice[side][1];
+    ElfPet& pet = ctx->getPet(side);
+    if (idx < 0 || idx >= static_cast<int>(pet.skills.size())) {
+        return false;
+    }
+    if (type_out) {
+        *type_out = static_cast<int>(pet.skills[static_cast<std::size_t>(idx)].type);
+    }
+    return true;
+}
+
 // 对手（非古王方）身上是否有任意活跃异常
 bool side_has_any_anomaly(BattleContext* ctx, int side) {
     if (!g_core || !g_core->has_active_anomaly) {
@@ -78,12 +135,17 @@ bool side_has_any_anomaly(BattleContext* ctx, int side) {
 
 // ── ④ pp=1 锁：封属票 + 动态条件（判定时读对手当前所选技能；实时结算）──
 void grant_pp1_lock(BattleContext* ctx, int side) {
+    // 453、列奥尼达 S3-1：每层每次在场一次，无晷时不产生可断的回合效果。
+    const auto& record = oracle_rt(ctx, side);
+    const int left = std::min(sundial_layers(ctx, side) + record.extra_lock_budget, 10)
+        - record.lock_triggers_used;
+    if (left <= 0) return;
     auto cond = [side](BattleContext* c, int user, int, bool) -> bool {
         if (!c || user != 1 - side) {
             return false;
         }
         OracleRuntime& st = oracle_rt(c, side);
-        const int budget = std::min(sundial_layers(c, side), 10);
+        const int budget = std::min(sundial_layers(c, side) + st.extra_lock_budget, 10);
         if (st.lock_triggers_used >= budget) {
             return false;
         }
@@ -113,12 +175,12 @@ void grant_pp1_lock(BattleContext* ctx, int side) {
         ++st.lock_triggers_used;
         return true;
     };
-    // 回合型（duration=1，ROUND_START 逐回合续窗）；条件票（seal_skill 不透传动态条件，
+    // 次数型，按本次在场的剩余预算刷新。条件票（seal_skill 不透传动态条件，
     // 直接走 RuleCenter）。覆盖键 (side, kLockSource, SEAL, SEAL_ALL) 刷新不追加。
     ctx->rule_center_.grant_seal(
         /*source_owner=*/side, /*source_slot=*/-1, /*source_effect_id=*/kLockSource,
-        /*target=*/1 - side, SealKind::SEAL_ALL, /*counts=*/0, /*rounds=*/1,
-        /*penetrable=*/true, EffectScope::ON_STAGE, std::move(cond),
+        /*target=*/1 - side, SealKind::SEAL_ALL, /*counts=*/left, /*rounds=*/0,
+        /*penetrable=*/false, EffectScope::ON_STAGE, std::move(cond),
         /*source_valid_id=*/0, /*consumed_when_pierced=*/false);
 }
 
@@ -133,52 +195,58 @@ EffectResult oracle_enter(BattleContext* ctx, const EffectArgs& args) {
     }
     OracleRuntime& st = oracle_rt(ctx, side);
     // "本次在场"记录全部重置（下场重置，重新登场再次触发）
-    st.first_use_consumed = false;
     st.gained_this_presence = false;
     st.pp_restore_budget = sundial_layers(ctx, side);
     st.pp_restored_this_round = false;
     st.lock_triggers_used = 0;
+    st.extra_lock_budget = 0;
     st.arm_heal_phase_end = false;
     st.arm_weaken_phase_end = false;
-    st.enter_round = ctx->roundCount;
+    st.last_skill_type = -1;
     grant_pp1_lock(ctx, side);
-
-    // ⑥ 粉伤半边（非真实伤害含固定/百分比）：AMP 阶段按当前层数乘 (1 - 50%×层)
-    ctx->register_pink_damage_effect(
-        PinkDamagePhase::AMP, side,
-        [side](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner != side || c->resolvedPink.actor != side) {
-                return;
-            }
-            const int layers = oracle_pub_get(c->plugin_storage, kOraclePubZhie + (1 - side));
-            if (layers <= 0 || c->resolvedPink.final <= 0) {
-                return;
-            }
-            // 古王作为**来源方**的桶被走两遍（攻/防各一）——只在来源=古王侧施加
-            c->resolvedPink.final -= c->resolvedPink.final * 50 * layers / 100;
-        },
-        EffectScope::TEAM);
 
     if (!st.watchers_registered) {
         st.watchers_registered = true;
-        // 对手切换下场 → 宙变之殢清零（"绑定对手，下场不保留"）
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_ENTER_STAGE, side, ctx->roundCount, 0, false,
-            [side](BattleContext* c, const BattleEvent& ev) {
-                if (ev.actor == 1 - side) {
-                    zhie_set(c, 1 - side, 0);
+        // ⑥ 粉伤/红伤半边只注册一次（进入战场节点每回合会跑，不能重复注册成多次减半）
+        const int holder = 1 - side;
+        ctx->register_pink_damage_effect(
+            PinkDamagePhase::AMP, holder,
+            [holder](BattleContext* c, int bucket_owner) {
+                if (!c || bucket_owner != holder || c->resolvedPink.actor != holder
+                    || c->resolvedPink.final <= 0) {
+                    return;
                 }
+                if (!zhie_halves_now(c, holder)) {
+                    return;
+                }
+                c->resolvedPink.final = c->resolvedPink.final * 50 / 100;
             },
-            WatcherScope::TEAM);
-        // 双方每消逝 1 只 → 计数 +1（2401 的阈值-1 / 增伤+30%）。
-        // 按 side 分键：镜像对战（双方古王）时各自计自己的份，不会双计。
+            EffectScope::TEAM);
+        ctx->register_damage_effect(
+            DamagePhase::REDUCE_PCT, holder, DamageEffectCategory::MITIGATE,
+            [holder](BattleContext* c, int bucket_owner) {
+                if (!c || bucket_owner != holder) {
+                    return;
+                }
+                DamageSnapshot& d = c->resolvedDamage;
+                if (d.attackerId != holder || !d.isRed || d.isTrueDamage || d.final <= 0) {
+                    return;
+                }
+                if (!zhie_halves_now(c, holder)) {
+                    return;
+                }
+                d.reduce_extra(50);
+            },
+            EffectScope::TEAM);
+
+        // 击败对手后时点晚于补位，先记录真正被击败的在场者的殢，不能去读替补。
         ctx->event_center_.register_watcher(
-            EventType::EVENT_VANISH, side, ctx->roundCount, 0, false,
-            [side](BattleContext* c, const BattleEvent&) {
-                oracle_pub_set(c->plugin_storage, kOraclePubVanish + side,
-                               oracle_pub_get(c->plugin_storage, kOraclePubVanish + side) + 1);
-            },
-            WatcherScope::TEAM);
+            EventType::EVENT_DEATH, side, ctx->roundCount, 0, false,
+            [side](BattleContext* c, const BattleEvent& e) {
+                if (e.actor != side || e.target != 1-side || e.slot != c->on_stage[1-side] ||
+                    c->getPet(side).soulMark.id != kOracleMarkId) return;
+                c->getPet(side).on_stage_storage[2397] = zhie_layers(c, 1-side);
+            }, WatcherScope::TEAM);
     }
     return EffectResult::kOk;
 }
@@ -197,17 +265,10 @@ EffectResult oracle_round_start(BattleContext* ctx, const EffectArgs& args) {
     if (host.soulMark.id != kOracleMarkId) {
         return EffectResult::kOk;
     }
+    host.on_stage_storage.erase(2397);
     st.pp_restored_this_round = false;
-
-    // ⑥ 宙变之殢的红伤半边：每有 1 层，本次在场的前 N 回合造成的非真实伤害 -50%
-    //    （红伤半边走加算减伤槽；粉伤半边在 enter 注册的 AMP 管线条目）。ws 每回合
-    //    reset → 每回合重写。N = 当前殢层数，"前 N 回合"按本次登场起算。
-    {
-        const int layers = zhie_layers(ctx, 1 - side);
-        if (layers > 0 && ctx->roundCount - st.enter_round < layers) {
-            ctx->ws.damage_add_pct[side] -= 50 * layers;
-        }
-    }
+    st.arm_heal_phase_end = false;
+    st.arm_weaken_phase_end = false;
 
     // ⑤ pp 损失 ≥ 阈值（12 - 消逝数）→ 回满血和 pp（每层 1 次/在场，每回合 1 次）
     int pp_loss = 0;
@@ -216,8 +277,13 @@ EffectResult oracle_round_start(BattleContext* ctx, const EffectArgs& args) {
             pp_loss += std::max(0, sk.maxPP - sk.pp);
         }
     }
-    const int threshold = std::max(0, 12 - oracle_pub_get(ctx->plugin_storage,
-                                                          kOraclePubVanish + side));
+    // 单篇 71，spirits/4125 countTotalDeaths：也算古王上场以前的阵亡。
+    int deaths = 0;
+    for (const auto& team : ctx->seerRobot)
+        for (const auto& p : team.elfPets)
+            if (p.id > 0 && p.hp <= 0) ++deaths;
+    oracle_pub_set(ctx->plugin_storage, kOraclePubVanish + side, deaths);
+    const int threshold = std::max(1, 12 - deaths);
     if (pp_loss >= threshold && st.pp_restore_budget > 0 && !st.pp_restored_this_round) {
         --st.pp_restore_budget;
         st.pp_restored_this_round = true;
@@ -227,25 +293,22 @@ EffectResult oracle_round_start(BattleContext* ctx, const EffectArgs& args) {
                 sk.pp = sk.maxPP;
             }
         }
+        ++st.extra_lock_budget;   // "可无效次数额外+1"
     }
 
-    // ② 场上有异常 → 1/3 护盾 + 2 层殢；否则阶段末双方按护盾值回血
+    // ② 场上有异常 → 1/3 护盾 + 1 层殢；否则阶段末双方按护盾值回血
     const bool field_anomaly =
         side_has_any_anomaly(ctx, 0) || side_has_any_anomaly(ctx, 1);
     if (field_anomaly) {
         const int shield = std::max(1, resolve_pet_max_hp(host) / 3);
         host.shield_bank_.add(ShieldBank::kSoulShieldPriority, shield, kShieldSource, /*duration=*/1);
-        zhie_add(ctx, 1 - side, 2);
+        zhie_add(ctx, 1 - side, 1);
     } else {
         st.arm_heal_phase_end = true;
     }
 
-    // ③ 本次在场没拿过日晷 → 阶段末给对手 1 回合衰弱；拿过 → 3 层殢
-    if (!st.gained_this_presence) {
-        st.arm_weaken_phase_end = true;
-    } else {
-        zhie_add(ctx, 1 - side, 3);
-    }
+    // 实测：轮初无晷，战阶末衰弱未触发才补三层。
+    st.arm_weaken_phase_end = !st.gained_this_presence;
 
     grant_pp1_lock(ctx, side);   // 续窗
     return EffectResult::kOk;
@@ -271,18 +334,20 @@ EffectResult oracle_round_end(BattleContext* ctx, const EffectArgs& args) {
             }
         }
     }
-    if (st.arm_weaken_phase_end) {
+    // D12-1-0、实测：战阶末检查本次在场是否已经拿晷。
+    if (st.arm_weaken_phase_end && !st.gained_this_presence && ctx->getPet(1 - side).hp > 0) {
         st.arm_weaken_phase_end = false;
         if (g_core && g_core->apply_anomaly) {
             // ⚠️ 回合末附着 +1：ROUND_END 时 roundCount 还停在当回合，"1 回合"要
             //    从下一回合起算 → duration 传 2（derive_anomaly 同款 convention）。
-            g_core->apply_anomaly(ctx, 1 - side, kWeaken, /*duration=*/1 + 1, /*actor=*/side);
+            auto result = g_core->apply_anomaly(ctx, 1 - side, kWeaken, /*duration=*/1 + 1, /*actor=*/side);
+            if (!anomaly_triggered(result)) zhie_add(ctx, 1 - side, 3);
         }
     }
     return EffectResult::kOk;
 }
 
-// ── 节点④：AFTER_ACTION（STAGE）—— 首用层 / 2400 清记录后的再拿 ──
+// ── 节点④：AFTER_ACTION（STAGE）—— 第一段完整结算 + 日晷层 ──
 EffectResult oracle_after_action(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -292,31 +357,82 @@ EffectResult oracle_after_action(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     OracleRuntime& st = oracle_rt(ctx, side);
-    if (ctx->roundChoice[side][0] != 1 /*SELECT_SKILL*/) {
+    int cur_type = -1;
+    if (!selected_skill_type(ctx, side, &cur_type)) {
         return EffectResult::kOk;
     }
-    // 2400 清记录请求 → 本次行动不拿层，重置标志（"下次使用技能后可以获得日晷"）
-    if (oracle_pub_get(ctx->plugin_storage, kOraclePubClearFirstUse + side) == 1) {
-        oracle_pub_set(ctx->plugin_storage, kOraclePubClearFirstUse + side, 0);
-        st.first_use_consumed = false;
+    // 实测：清记录只影响下次比较，本招照常结算同异类收益。
+    const bool clear = oracle_pub_get(ctx->plugin_storage, kOraclePubClearFirstUse + side) != 0;
+    oracle_pub_set(ctx->plugin_storage, kOraclePubClearFirstUse + side, 0);
+    const int last_type = st.last_skill_type;
+    const int opp = 1 - side;
+    ElfPet& me = ctx->getPet(side);
+    if (last_type < 0) {
+        // 没有"上述效果"的技能：获得 1 层旧日之晷（5 层封顶；封顶后不算"获得日晷"）
+        const int layers = sundial_layers(ctx, side);
+        if (layers < 5) {
+            oracle_pub_set(ctx->plugin_storage, kOraclePubSundial + side, layers + 1);
+            st.gained_this_presence = true;
+            grant_pp1_lock(ctx, side);
+            ++st.pp_restore_budget; // 453 当次在场获得的晷自下一轮即可恢复
+        }
+    } else {
+        // 不同类型技能使用后：恢复最大体力 1/3，并附加等量（实际恢复量）百分比伤害
+        if (cur_type != last_type) {
+            const int max_hp = resolve_pet_max_hp(me);
+            if (max_hp > 0 && g_core && g_core->heal_amount) {
+                (void)g_core->heal_amount(ctx, side, std::max(1, max_hp / 3));
+                const int healed = ctx->ws.last_heal_amount[side];
+                if (healed > 0 && g_core->deal_pink_damage) {
+                    (void)g_core->deal_pink_damage(ctx, opp, healed,
+                                                   DamageKind::PERCENT_VALUE, side);
+                }
+            }
+        }
+        // 拥有上述效果的技能后：随机附加 1 种非限制类异常；未触发 → 吸取对手最大体力 1/3
+        int landed = 0;
+        if (g_core && g_core->attach_random_anomalies) {
+            const RandomAnomalyResult res = g_core->attach_random_anomalies(
+                ctx, opp, non_restriction_pool(), /*count=*/1, /*probability_pct=*/100,
+                side, ChanceSource::SoulMark);
+            landed = res.landed;
+        }
+        if (landed == 0 && g_core && g_core->drain_hp) {
+            (void)g_core->drain_hp(ctx, side, opp, 3);
+        }
+    }
+    st.last_skill_type = clear && ctx->getPet(opp).hp > 0 ? -1 : cur_type;
+    return EffectResult::kOk;
+}
+
+// ── 节点⑤：MOVE_RIGHT（early）—— 同类型技能先制+1 且增伤50% ──
+EffectResult oracle_move_right(BattleContext* ctx, const EffectArgs& args) {
+    if (!ctx) {
         return EffectResult::kOk;
     }
-    if (st.first_use_consumed) {
+    const int side = resolve_owner_from_args(ctx, args);
+    if (side < 0 || side > 1) {
         return EffectResult::kOk;
     }
-    st.first_use_consumed = true;
-    const int layers = sundial_layers(ctx, side);
-    if (layers < 5) {
-        oracle_pub_set(ctx->plugin_storage, kOraclePubSundial + side, layers + 1);
-        st.gained_this_presence = true;   // 满 5 层后的获得"不算获得日晷"
+    int cur_type = -1;
+    if (!selected_skill_type(ctx, side, &cur_type)) {
+        return EffectResult::kOk;
     }
+    const int last_type = oracle_rt(ctx, side).last_skill_type;
+    if (last_type < 0 || cur_type != last_type) {
+        return EffectResult::kOk;
+    }
+    ctx->ws.preemptive_level[side] += 1;
+    ctx->ws.damage_add_pct[side] += 50;
     return EffectResult::kOk;
 }
 
 }  // namespace
 
 SOUL_PROGRAM(kOracleMarkId,
-             {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &oracle_enter,
+             {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &track_holder,
+                              /*once=*/false, /*early=*/true, SoulScope::ROSTER),
+              SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &oracle_enter,
                               /*once=*/false, /*early=*/true, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_ROUND_START, &oracle_round_start,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
@@ -325,4 +441,6 @@ SOUL_PROGRAM(kOracleMarkId,
               SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION, &oracle_after_action,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_SECOND_AFTER_ACTION, &oracle_after_action,
+                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
+              SoulMarkNodeRef(State::BATTLE_FIRST_MOVE_RIGHT, &oracle_move_right,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE)});

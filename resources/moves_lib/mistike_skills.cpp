@@ -1,4 +1,7 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+#include "foe_bound.h"
 #include <utils/sbs_rand.h>
+#include "add09_carrier.h"
 #include <cstdio>
 // 神觉·米斯蒂克 4676 技能组（官方参数 moves.side_effect / effect_info，2026-09-20 查库）：
 //   溃梦灵言 37509：1471 消强成功→疲惫，未触发→回1/3 ｜ 2212 受击疲惫控+挡伤 ｜ 776 攻伤翻倍(已实现)
@@ -14,7 +17,7 @@
 //                   1827 击败→对手下1次属性技能无效
 //
 // 2212 拆分口径（用户 2026-09-20 拍板）：
-//   ★ **受击疲惫控不会被断回合打断**——窗口记在 plugin_storage（不可断），只在 3 回合自然到期；
+//   ★ **受击疲惫控不会被断回合打断**——窗口记在 on_stage_storage（不可断），只在 3 回合自然到期；
 //   ★ **挡伤**（未触发疲惫→抵挡当次攻击伤害，技能效果照常）：随窗口的**挡伤哨兵**走
 //     （回合类 ContinuousEffect，可被断回合清掉）；且**对面有魂免/次免把疲惫挡下时不算
 //     "未触发"**——不挡伤；
@@ -23,6 +26,8 @@
 //   ★ 疲惫在对手技能效果和伤害结算之前（EVENT_HIT/EVENT_SKILL_INVALID 在 ON_SKILL_HIT
 //     桶后 drain——天然早于其 SKILL_EFFECT 桶，也早于"消回合补偿次免"的解析口径）。
 #include "common.h"
+#include "../absorb.h"
+#include "limited_skill.h"
 #include "../mistike_runtime.h"
 
 namespace {
@@ -53,12 +58,14 @@ void set_lock_count(BattleContext* ctx, int opp, int n) {
             if (mark.name == mistike_lock_name()) {
                 mark.count = n;
                 mistike_publish_locks(ctx->plugin_storage, opp, n);
+                mistike_sync_hit_level(ctx, opp);
                 return;
             }
         }
         pet.marks.emplace_back(0, mistike_lock_name(), n);   // Mark(id, name, count)
     }
     mistike_publish_locks(ctx->plugin_storage, opp, std::max(0, n));
+    mistike_sync_hit_level(ctx, opp);
 }
 
 bool side_has_stat_drop(BattleContext* ctx, int side) {
@@ -115,61 +122,69 @@ EffectResult effect_1684_lock_drops(BattleContext* ctx, const EffectArgs& args) 
     if (!ctx || !args.int_args || args.int_count < 3) {
         return EffectResult::kOk;
     }
+    const int owner = args.int_args[0];
     const int opp = args.int_args[1];
     const int rounds = args.int_args[2];
-    if (opp < 0 || opp > 1 || rounds <= 0) {
+    if (owner < 0 || owner > 1 || opp != 1-owner || rounds <= 0) {
         return EffectResult::kOk;
     }
+    // 绑对手：对手换下即清，施放者下场或被断都不解除。
+    const int epoch = ctx->round_effect_valid_id[opp];
+    ctx->rule_center_.grant_carrier(opp, 1684, rounds, ctx->round_effect_start_round(owner, rounds),
+                                    EffectScope::ON_STAGE, epoch);
     ctx->grant_immunity(opp, ImmunityType::STAT_DROP_LOCK, coverage_all(), /*anomaly_mask=*/0,
                         /*duration_rounds=*/rounds, /*source_id=*/1684,
                         /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/1684);
+                        /*counts=*/0, /*source_effect_id=*/1684, ImmunityTier::Modern,
+                        [opp, epoch](const BattleContext* b, int) {
+                            return b->round_effect_valid_id[opp] == epoch;
+                        });
     return EffectResult::kOk;
 }
 
 // ── 1428 —— {0}%使对手全属性-1，{1}回合内每回合对手攻击/特攻/速度-1 ──
-// Args=[owner, target, chance, rounds]（库中后续 6 参为 (档,量) 对；图鉴/B站解析口径=
-// 攻击-1、特攻-1、速度-1，写死）。"每回合"半边 = 回合类（可被断回合），走
-// register_round_effect 的 InRounds 折算窗口（先出手=当回合起算——本回合 ROUND_START 桶
-// 已跑过，自然从下回合开始落）。
-constexpr int k1428RoundlyDropSlots[3] = {0, 1, 4};   // 攻击 / 特攻 / 速度
-
+// effect_info 1428 / effect_des 313：概率只修饰即时全降，六项按官方顺序给出。
+// ROUND_START 已经过，若施放轮在窗口内，立即补本轮的变化。
 EffectResult effect_1428_roundly_drop(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2 || !g_core || !g_core->stat_drop) {
+    if (!ctx || !args.int_args || args.int_count < 10 || !g_core) {
         return EffectResult::kOk;
     }
     const int owner = args.int_args[0];
     const int opp = args.int_args[1];
-    if (owner < 0 || owner > 1 || opp < 0 || opp > 1) {
-        return EffectResult::kOk;
-    }
-    for (const int stat : k1428RoundlyDropSlots) {
-        g_core->stat_drop(ctx, opp, stat, 1, owner);
+    constexpr int slots[] = {0, 2, 1, 3, 4, 5};  // 攻、防、特攻、特防、速、命中
+    for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
+        const int delta = args.int_args[4 + i];
+        if (delta < 0 && g_core->stat_drop) {
+            g_core->stat_drop(ctx, opp, slots[i], -delta, owner);
+        } else if (delta > 0 && g_core->stat_change) {
+            g_core->stat_change(ctx, opp, slots[i], delta);
+        }
     }
     return EffectResult::kOk;
 }
 
 EffectResult effect_1428_all_down_then_roundly(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4 || !g_core || !g_core->stat_drop) {
+    if (!ctx || !args.int_args || args.int_count < 10 || !g_core || !g_core->stat_drop) {
         return EffectResult::kOk;
     }
     const int owner = args.int_args[0];
     const int opp = args.int_args[1];
-    const int chance = args.int_args[2];
     const int rounds = args.int_args[3];
     if (owner < 0 || owner > 1 || opp < 0 || opp > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    if (!roll_skill_percent(*ctx, 1428, 0, owner, opp, chance)) {
-        return EffectResult::kOk;
+    if (roll_skill_percent(*ctx, 1428, 0, owner, opp, args.int_args[2])) {
+        for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
+            g_core->stat_drop(ctx, opp, i, 1, owner);
+        }
     }
-    // 即时半边：全属性-1（含命中，kAbilityLevelSlotCount 口径；逐项查免弱、钳 -6）。
-    for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
-        g_core->stat_drop(ctx, opp, i, 1, owner);
-    }
-    // 每回合半边：回合类，注册到 ROUND_START 桶。
+    const int start = ctx->round_effect_start_round(owner, rounds);
+    // 实测的 476 跟施放者，换对手仍生效。
     register_round_effect(ctx, State::BATTLE_ROUND_START, owner, 1428, rounds,
-                          {owner, opp}, &effect_1428_roundly_drop);
+        std::vector<int>(args.int_args, args.int_args + 10), &effect_1428_roundly_drop);
+    if (start == ctx->roundCount) {
+        effect_1428_roundly_drop(ctx, args);
+    }
     return EffectResult::kOk;
 }
 
@@ -197,7 +212,7 @@ EffectResult effect_1338_all_up_maybe_double(BattleContext* ctx, const EffectArg
 // "使用技能吸取" = 窗口内她**每次**技能（攻击/属性都算）：挂她自己的 FIRST/SECOND
 // SKILL_EFFECT 桶（桶只跑 mover 侧 → 天然只在她出手时结算；窗口到期由桶清理）。
 EffectResult effect_2076_drain_tick_fixed(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 6 || !g_core || !g_core->fixed_damage) {
+    if (!ctx || !args.int_args || args.int_count < 6 || !g_core || !g_core->deal_pink_damage) {
         return EffectResult::kOk;
     }
     const int self = args.int_args[0];
@@ -205,27 +220,19 @@ EffectResult effect_2076_drain_tick_fixed(BattleContext* ctx, const EffectArgs& 
     const int denom = args.int_args[3];
     const int low_denom = args.int_args[4];
     const int team_heal = args.int_args[5];
-    if (self < 0 || self > 1 || victim < 0 || victim > 1 || denom <= 0) {
+    if (self < 0 || self > 1 || victim < 0 || victim > 1 || denom <= 0 || low_denom <= 0) {
         return EffectResult::kOk;
     }
     ElfPet& victim_pet = ctx->seerRobot[victim].elfPets[ctx->on_stage[victim]];
-    if (victim_pet.hp <= 0) {
-        return EffectResult::kOk;
-    }
+    const bool alive = victim_pet.hp > 0;
     int amount = max_hp_of(ctx, victim) / denom;
     if (amount <= 0) {
         return EffectResult::kOk;
     }
-    if (ctx->getPet(self).hp < max_hp_of(ctx, self) / low_denom) {
+    if (ctx->getPet(self).hp * low_denom < max_hp_of(ctx, self)) {
         amount *= 2;   // 自身体力低于 1/{2} → 效果翻倍
     }
-    const int before = victim_pet.hp;
-    g_core->fixed_damage(ctx, victim, amount);
-    const int dealt = before - victim_pet.hp;
-    if (dealt > 0) {
-        if (g_core->heal_amount) {
-            g_core->heal_amount(ctx, self, dealt);   // 吸取 = 回自身（吃封回血/恢复修正）
-        }
+    if (absorb_hp::take(ctx, self, victim, amount, DamageKind::PERCENT_VALUE).lost > 0 || !alive) {
         return EffectResult::kOk;
     }
     // 对手体力未减少（被护罩全吃等）→ 己方所有**场下**存活精灵恢复 {3} 点
@@ -272,8 +279,7 @@ EffectResult effect_2076_drain_window(BattleContext* ctx, const EffectArgs& args
 }
 
 // ── 1471 —— 消除对手能力提升状态，消除成功则{0}%令对手{1}，未触发则恢复自身最大体力的1/{2} ──
-// Args=[owner, target, chance, anomaly, denom]。"未触发"含消强未成功（936 同口径：补偿看
-// 的是"异常最终没落地"）。
+// 实测：消除成功才判异常和补偿。
 EffectResult effect_1471_clear_then_fatigue(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 5 || !g_core || !g_core->apply_anomaly) {
         return EffectResult::kOk;
@@ -288,14 +294,12 @@ EffectResult effect_1471_clear_then_fatigue(BattleContext* ctx, const EffectArgs
         return EffectResult::kOk;
     }
     bool landed = false;
-    if (g_core->clear_stat_boosts && g_core->clear_stat_boosts(ctx, opp) > 0
-        && roll_skill_percent(*ctx, 1471, 0, owner, opp, chance)) {
+    if (!g_core->clear_stat_boosts_as || g_core->clear_stat_boosts_as(ctx, opp, owner) <= 0)
+        return EffectResult::kOk;
+    if (roll_skill_percent(*ctx, 1471, 0, owner, opp, chance)) {
         const ApplyAnomalyResult r =
             g_core->apply_anomaly(ctx, opp, anomaly, random_anomaly_duration(), owner);
-        landed = (r == ApplyAnomalyResult::SUCCESS
-                  || r == ApplyAnomalyResult::REPLACED_EXISTING
-                  || r == ApplyAnomalyResult::DURATION_EXTENDED
-                  || r == ApplyAnomalyResult::CONVERTED);
+        landed = (anomaly_triggered(r));
     }
     if (!landed && denom > 0) {
         heal_max_hp_fraction(ctx, owner, denom);
@@ -345,7 +349,7 @@ EffectResult effect_2211_add_locks(BattleContext* ctx, const EffectArgs& args) {
     if (overflow > 0 && rounds > 0 && prio_down != 0) {
         // 超上限 → 对手下{1}回合先制-{2}（回合类，走 NextRounds：下回合起算）。
         register_next_rounds_effect(
-            ctx, State::BATTLE_FIRST_MOVE_RIGHT, owner, 2211, rounds,
+            ctx, State::BATTLE_FIRST_MOVE_RIGHT, opp, 2211, rounds,
             {owner, opp, -prio_down},
             [](BattleContext* c, const EffectArgs& a) -> EffectResult {
                 if (!c || !a.int_args || a.int_count < 3) {
@@ -371,15 +375,10 @@ EffectResult effect_2211_add_locks(BattleContext* ctx, const EffectArgs& args) {
 //   （伤害结算之后）。结算时传承照常挂起（自爆效果不打折扣）；**死亡检测同时看对手**：
 //   对手已死 → 本次不登记死亡、不发 EVENT_DEATH 广播，直接强制留 1 点体力；
 //   对手还活着才走 defeat_pet(HP_CONSUME) 死亡漏斗。
-// 传承 = plugin_storage 挂起值，己方下一次 EVENT_ENTER_STAGE 落盾+罩（ShieldBank 直写，
-// source_id=2213、破盾前持续）。
-constexpr int k2213PendingKey = 2213900;   // +owner：挂起的传承值（int）
-constexpr int k2213WatcherKey = 2213901;   // +owner：监听器已挂标记
-constexpr int k2213SealRounds = 3;         // 属性技能无效回合数（官方文本 3 回合，用户 2026-09-20 确认）
 
 // 降体力结算体（挂在施放方的 AFTER_ACTION 桶——桶只跑 mover 侧，once 一次性）。
 EffectResult effect_2213_resolve(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3 || !g_core || !g_core->defeat_pet) {
+    if (!ctx || !args.int_args || args.int_count < 4 || !g_core || !g_core->defeat_pet) {
         return EffectResult::kOk;
     }
     const int owner = args.int_args[0];
@@ -394,8 +393,18 @@ EffectResult effect_2213_resolve(BattleContext* ctx, const EffectArgs& args) {
     if (self.hp <= 0) {
         return EffectResult::kOk;   // 结算前已死（反弹/反伤等）——自爆无从谈起，不动
     }
-    // ① 传承照常挂起（自爆效果不打折扣，防同归只救命）。
-    ctx->plugin_storage[k2213PendingKey + owner] = consumed * pct / 100;
+    // 即使防同归留 1 也保留传承。只有己方登场能领取，不用两侧相邻的共享键。
+    const int value = consumed * pct / 100;
+    limited_skill::watch(ctx, owner, 2213, EventType::EVENT_ENTER_STAGE, WatcherScope::TEAM, 0,
+        [owner, value](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != owner) return false;
+            if (value > 0) {
+                auto& pet = c->getPet(owner);
+                pet.shield_bank_.add(0, value, 2213, 0);
+                pet.hood_bank_.add(0, value, 2213, 0);
+            }
+            return true;
+        });
 
     // ② 死亡检测同时看对手（用户终版口径）：对手已死（被本次攻击打死）→ 本次**不登记
     //    死亡、不发 EVENT_DEATH 广播**，直接强制留 1 点体力；对手还活着才走死亡漏斗
@@ -407,29 +416,6 @@ EffectResult effect_2213_resolve(BattleContext* ctx, const EffectArgs& args) {
     self.hp = 0;
     g_core->defeat_pet(ctx, owner, slot, /*actor=*/opp, DefeatCause::HP_CONSUME);
 
-    // 己方下一次上场（换宠）落盾+罩（监听器只挂一次）。
-    if (!ctx->plugin_storage.count(k2213WatcherKey + owner)) {
-        ctx->plugin_storage.emplace(k2213WatcherKey + owner, 1);
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount,
-            /*duration_rounds=*/0, /*once=*/false,
-            [owner](BattleContext* c, const BattleEvent& ev) {
-                auto pend = c->plugin_storage.find(k2213PendingKey + owner);
-                if (pend == c->plugin_storage.end()) {
-                    return;
-                }
-                const int value = any_int_or(pend->second);
-                c->plugin_storage.erase(pend);
-                if (value <= 0 || ev.actor != owner) {
-                    return;
-                }
-                ElfPet& pet = c->seerRobot[owner].elfPets[c->on_stage[owner]];
-                constexpr int kSource = 2213;
-                pet.shield_bank_.add(/*priority=*/0, value, kSource, /*duration=*/0);
-                pet.hood_bank_.add(/*priority=*/0, value, kSource, /*duration=*/0);
-            },
-            WatcherScope::TEAM);
-    }
     return EffectResult::kOk;
 }
 
@@ -447,12 +433,6 @@ EffectResult effect_2213_self_destruct(BattleContext* ctx, const EffectArgs& arg
     if (self.hp <= 0) {
         return EffectResult::kOk;
     }
-    // 随技能附赠的封属：一旦使用出来就生效（TEAM 域——自爆死亡后封属仍在，随回合 tick 递减）。
-    g_core->seal_skill(ctx, /*source=*/owner, /*target=*/args.int_args[1],
-                       /*effect_id=*/2213, /*attribute=*/true, /*attack=*/false,
-                       /*count=*/0, /*duration_rounds=*/k2213SealRounds, /*penetrable=*/true,
-                       /*source_slot=*/-1, EffectScope::TEAM, /*hit_invalid=*/false,
-                       /*chance_pct=*/100, /*consumed_when_pierced=*/false);
     // 消耗值在技能结算时点捕获（AFTER_ACTION 结算时用）；降体力本体推迟到
     // 本方 AFTER_ACTION（伤害结算之后）——见 effect_2213_resolve 的防同归于尽口径。
     const int consumed = self.hp;
@@ -482,16 +462,16 @@ EffectResult effect_2213_self_destruct(BattleContext* ctx, const EffectArgs& arg
 //     技能效果照常（效果已在 SKILL_EFFECT 桶注册过）。
 //   · 触发门：EVENT_HIT/EVENT_SKILL_INVALID（覆盖"使用技能"全情况——命中/miss/打盔），
 //     在 ON_SKILL_HIT 桶后 drain → 早于对手 SKILL_EFFECT 桶与伤害结算。
-constexpr int k2212WindowStartKey = 2212900;   // +owner：窗口起始回合
-constexpr int k2212WindowRoundsKey = 2212901;  // +owner：窗口回合数
-constexpr int k2212BlockSeqKey = 2212902;      // +owner：待挡的那一击（skill_use_seq）
-constexpr int k2212ArmedKey = 2212903;         // +owner：常驻条目已装标记
-constexpr int k2212EpochKey = 2212904;         // +owner：注册时的回合类 epoch（断回合检测）
+constexpr int k2212WindowStartKey = 2212900;   // 窗口起始回合
+constexpr int k2212WindowRoundsKey = 2212901;  // 窗口回合数
+constexpr int k2212BlockSeqKey = 2212902;      // 待挡的那一击（skill_use_seq）
+constexpr int k2212ArmedKey = 2212903;         // 常驻条目已装标记
+constexpr int k2212EpochKey = 2212904;         // 注册时的回合类 epoch（断回合检测）
 
 bool mistike_2212_window_active(BattleContext* ctx, int owner) {
-    auto st = ctx->plugin_storage.find(k2212WindowStartKey + owner);
-    auto rd = ctx->plugin_storage.find(k2212WindowRoundsKey + owner);
-    if (st == ctx->plugin_storage.end() || rd == ctx->plugin_storage.end()) {
+    auto st = ctx->getPet(owner).on_stage_storage.find(k2212WindowStartKey);
+    auto rd = ctx->getPet(owner).on_stage_storage.find(k2212WindowRoundsKey);
+    if (st == ctx->getPet(owner).on_stage_storage.end() || rd == ctx->getPet(owner).on_stage_storage.end()) {
         return false;
     }
     const int start = any_int_or(st->second);
@@ -513,16 +493,16 @@ EffectResult effect_2212_guard_window(BattleContext* ctx, const EffectArgs& args
         return EffectResult::kOk;
     }
     // 窗口（不可断）+ 挡伤哨兵（可断）+ BLOCK 常驻条目，全部只在首次使用时装。
-    ctx->plugin_storage[k2212WindowStartKey + owner] =
+    ctx->getPet(owner).on_stage_storage[k2212WindowStartKey] =
         ctx->round_effect_start_round(owner, rounds, EffectWindowKind::InRounds);
-    ctx->plugin_storage[k2212WindowRoundsKey + owner] = rounds;
+    ctx->getPet(owner).on_stage_storage[k2212WindowRoundsKey] = rounds;
     register_round_effect(ctx, State::BATTLE_ROUND_START, owner, 2212, rounds, {owner},
                           [](BattleContext*, const EffectArgs&) -> EffectResult {
                               return EffectResult::kOk;   // no-op：挡伤半边的存在性凭证
                           });
-    ctx->plugin_storage[k2212EpochKey + owner] = ctx->round_effect_valid_id[owner];
-    if (!ctx->plugin_storage.count(k2212ArmedKey + owner)) {
-        ctx->plugin_storage.emplace(k2212ArmedKey + owner, 1);
+    ctx->getPet(owner).on_stage_storage[k2212EpochKey] = ctx->round_effect_valid_id[owner];
+    if (!ctx->getPet(owner).on_stage_storage.count(k2212ArmedKey)) {
+        ctx->getPet(owner).on_stage_storage.emplace(k2212ArmedKey, 1);
         // 触发门：对手（owner 的对手）每次使用攻击技能（威力 ≤ 阈值，面板威力）。
         for (const EventType type : {EventType::EVENT_HIT, EventType::EVENT_SKILL_INVALID}) {
             ctx->event_center_.register_watcher(
@@ -546,39 +526,22 @@ EffectResult effect_2212_guard_window(BattleContext* ctx, const EffectArgs& args
                     if (c->getPet(opp).skills[static_cast<std::size_t>(idx)].power > threshold) {
                         return;
                     }
-                    // 施加疲惫（现代通道）。成功口径（用户拍板）：落对手身上 或 弹控弹回
-                    // 自己身上落了，都算成功；对手魂免/次免挡下 → 不算"未触发"（不挡伤）；
-                    // 只有"最终没人被疲惫"（弹回也失败等）才算失败 → 挡伤。
-                    const ApplyAnomalyResult r = g_core->apply_anomaly(
+                    // 2212 与词条319。目标未实际受到指定异常时抵挡当次攻击。
+                    const auto r = g_core->apply_anomaly(
                         c, opp, anomaly, random_anomaly_duration(), owner);
-                    bool need_block = false;
-                    if (r == ApplyAnomalyResult::REFLECTED) {
-                        // 弹回了：看疲惫有没有落到自己身上。
-                        need_block = !g_core->has_active_anomaly(c, owner, anomaly);
-                    } else if (r == ApplyAnomalyResult::TARGET_IMMUNE
-                               || r == ApplyAnomalyResult::RESISTED_BY_RESISTANCE) {
-                        need_block = false;   // 被免/抗性挡下 → 挡伤不继续生效
-                    } else if (r != ApplyAnomalyResult::SUCCESS
-                               && r != ApplyAnomalyResult::REPLACED_EXISTING
-                               && r != ApplyAnomalyResult::DURATION_EXTENDED
-                               && r != ApplyAnomalyResult::CONVERTED) {
-                        need_block = false;   // 目标已死等：无从谈起
-                    }
-                    if (!need_block) {
-                        return;
-                    }
+                    if (anomaly_triggered(r)) return;
                     // 挡伤半边随哨兵走：哨兵（回合类）被断回合清掉后不再挡。
                     // （hasEffect 模板只有 0/1 显式实例化、插件用不了 → 比对注册时 epoch：
                     //   断回合 ++round_effect_valid_id，不等 = 哨兵已被作废。）
-                    auto ep = c->plugin_storage.find(k2212EpochKey + owner);
-                    if (ep == c->plugin_storage.end()
+                    auto ep = c->getPet(owner).on_stage_storage.find(k2212EpochKey);
+                    if (ep == c->getPet(owner).on_stage_storage.end()
                         || any_int_or(ep->second) != c->round_effect_valid_id[owner]) {
                         return;
                     }
-                    c->plugin_storage[k2212BlockSeqKey + owner] =
+                    c->getPet(owner).on_stage_storage[k2212BlockSeqKey] =
                         c->skill_use_seq[opp];   // 对准被挡的那一击
                 },
-                WatcherScope::TEAM);
+                WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], 2212);
         }
         // BLOCK 阶段常驻条目：零化"待挡那一击"的红伤（技能效果照常——效果在 SKILL_EFFECT
         // 桶已注册，BLOCK 在伤害管线内，晚于效果注册）。
@@ -588,8 +551,8 @@ EffectResult effect_2212_guard_window(BattleContext* ctx, const EffectArgs& args
                 if (!c || bucket_owner != owner) {
                     return;
                 }
-                auto seq = c->plugin_storage.find(k2212BlockSeqKey + owner);
-                if (seq == c->plugin_storage.end()) {
+                auto seq = c->getPet(owner).on_stage_storage.find(k2212BlockSeqKey);
+                if (seq == c->getPet(owner).on_stage_storage.end()) {
                     return;
                 }
                 DamageSnapshot& d = c->resolvedDamage;
@@ -600,7 +563,7 @@ EffectResult effect_2212_guard_window(BattleContext* ctx, const EffectArgs& args
                     || any_int_or(seq->second) != c->skill_use_seq[d.attackerId]) {
                     return;   // 不是待挡那一击（含 miss 后 seq 已推进的陈旧挂起）
                 }
-                c->plugin_storage.erase(seq);
+                c->getPet(owner).on_stage_storage.erase(seq);
                 d.base = 0;
                 d.afterAdd = 0;
                 d.afterMul = 0;
@@ -621,7 +584,7 @@ EffectResult effect_2214_locks_zero_pp(BattleContext* ctx, const EffectArgs& arg
     const int owner = args.int_args[0];
     const int opp = args.int_args[1];
     const int boost_pct = args.int_args[2];
-    if (owner < 0 || owner > 1 || opp < 0 || opp > 1) {
+    if (owner < 0 || owner > 1 || opp < 0 || opp > 1 || !g_core) {
         return EffectResult::kOk;
     }
     const int locks = opp_lock_count(ctx, owner);
@@ -632,14 +595,15 @@ EffectResult effect_2214_locks_zero_pp(BattleContext* ctx, const EffectArgs& arg
     std::vector<ChanceOption> candidates;
     ElfPet& opp_pet = ctx->getPet(opp);
     for (int i = 0; i < static_cast<int>(opp_pet.skills.size()); ++i) {
-        if (opp_pet.skills[static_cast<std::size_t>(i)].pp > 0) {
+        const auto& skill = opp_pet.skills[static_cast<std::size_t>(i)];
+        if (skill.type != SkillType::Attribute && skill.pp > 0) {
             candidates.push_back({i, 1});
         }
     }
     int zeroed = 0;
     while (zeroed < locks && !candidates.empty()) {
         const int slot = choose_skill_slot(*ctx, 2214, 0, owner, opp, candidates);
-        opp_pet.skills[static_cast<std::size_t>(slot)].pp = 0;
+        (void)g_core->pp_zero_slot(ctx, opp, slot, owner);   // 尊重 PP 保护，发 EVENT_PP_REDUCED
         candidates.erase(std::find_if(candidates.begin(), candidates.end(),
                                       [slot](const ChanceOption& option) { return option.id == slot; }));
         ++zeroed;
@@ -675,7 +639,10 @@ EffectResult effect_1114_break_then_zero_pp(BattleContext* ctx, const EffectArgs
     }
     for (int k = 0; k < count && !candidates.empty(); ++k) {
         const int slot = choose_skill_slot(*ctx, 1114, 0, owner, opp, candidates);
-        opp_pet.skills[static_cast<std::size_t>(slot)].pp = 0;
+        if (g_core->pp_zero_slot) {
+            // 真原语：发 EVENT_PP_REDUCED、尊重 PP 保留票（不再直写 pp）。
+            g_core->pp_zero_slot(ctx, opp, slot, owner);
+        }
         candidates.erase(std::find_if(candidates.begin(), candidates.end(),
                                       [slot](const ChanceOption& option) { return option.id == slot; }));
     }
@@ -707,7 +674,7 @@ EffectResult effect_907_reverse_then_zero_pp(BattleContext* ctx, const EffectArg
     }
     for (int k = 0; k < count && !candidates.empty(); ++k) {
         const int slot = choose_skill_slot(*ctx, 907, 0, owner, opp, candidates);
-        opp_pet.skills[static_cast<std::size_t>(slot)].pp = 0;
+        (void)g_core->pp_zero_slot(ctx, opp, slot, owner);   // 尊重 PP 保护，发 EVENT_PP_REDUCED
         candidates.erase(std::find_if(candidates.begin(), candidates.end(),
                                       [slot](const ChanceOption& option) { return option.id == slot; }));
     }
@@ -717,8 +684,6 @@ EffectResult effect_907_reverse_then_zero_pp(BattleContext* ctx, const EffectArg
 // ── 1827 —— 击败对手则令对手下{0}次使用的属性技能无效 ──
 // Args=[owner, target, count]。监听 EVENT_DEATH（actor=击败方）匹配自己击败了对手 →
 // 挂次数型封属（SEAL_ATTRIBUTE）；按条件匹配 + 自删监听器（once=true 会被无关死亡白耗）。
-constexpr int k1827WatcherKey = 1827900;   // +owner：监听器已挂标记
-
 EffectResult effect_1827_defeat_seal(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3 || !g_core || !g_core->seal_skill) {
         return EffectResult::kOk;
@@ -728,29 +693,17 @@ EffectResult effect_1827_defeat_seal(BattleContext* ctx, const EffectArgs& args)
     if (owner < 0 || owner > 1 || count <= 0) {
         return EffectResult::kOk;
     }
-    if (ctx->plugin_storage.count(k1827WatcherKey + owner)) {
-        return EffectResult::kOk;
-    }
-    ctx->plugin_storage.emplace(k1827WatcherKey + owner, 1);
-    auto watcher = std::make_shared<int>(-1);
-    *watcher = ctx->event_center_.register_watcher(
-        EventType::EVENT_DEATH, owner, ctx->roundCount,
-        /*duration_rounds=*/0, /*once=*/false,
-        [owner, count, watcher](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.actor != owner || ev.target < 0 || ev.target > 1
-                || ev.target == owner) {
-                return;   // 只认"owner 击败了对手方"的死亡
-            }
-            c->event_center_.remove_watcher(*watcher);
-            c->plugin_storage.erase(k1827WatcherKey + owner);
+    limited_skill::watch(ctx, owner, 1827, EventType::EVENT_DEATH, WatcherScope::ON_STAGE, 1,
+        [owner, count](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != owner || ev.target != 1 - owner) return false;
             g_core->seal_skill(c, /*source=*/owner, /*target=*/ev.target,
                                /*effect_id=*/1827, /*attribute=*/true, /*attack=*/false,
                                /*count=*/count, /*duration_rounds=*/0, /*penetrable=*/true,
                                /*source_slot=*/-1, EffectScope::ON_STAGE,
                                /*hit_invalid=*/false, /*chance_pct=*/100,
                                /*consumed_when_pierced=*/false);
-        },
-        WatcherScope::TEAM);
+            return true;
+        });
     return EffectResult::kOk;
 }
 

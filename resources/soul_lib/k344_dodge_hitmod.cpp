@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K344 闪避+受伤增幅族 —— effect 352（1 宏 / 1 行）
 //（噬神狂天 2728 args[500,1,200]；号段 5000-5009，worktree ../agents/k344，
 //  2026-10-21）
@@ -13,7 +14,7 @@
 //   每回合重写）→ ws.hit_rate_mod_attack[对手] = 1 - db[0]/1000（对手每刀 50% 落空
 //   = 逐刀 50% 闪避——"每回合都有50%概率闪避"落地为常驻乘区，口径记档）。
 //   ② 受伤增幅半边（2026-10-21 白班落地，修正夜跑"引擎无正向通道"误诊）：
-//   Calculation::applyDamageReduction 的加算槽算术**本就对称钳 ±100**（负值=增幅，
+//   DamageSnapshot::reduce_general 的加算槽算术**本就对称钳 ±100**（负值=增幅，
 //   calculation.h:71-76，add_sum=-20 → ×1.2、=-100 → ×2）——同节点写
 //   ws.damage_reduce_add[owner][首个空槽] = -db[2]/10（200‰ → -20）即可，零内核改动；
 //   ws 每回合 reset → 每回合重写（退场残留至多当回合，K283 damage_add_pct 同款口径）。
@@ -54,7 +55,7 @@ EffectResult k344_352_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
     // 对手命中乘区 = 1 - 闪避率（K164 266 命中压制通道反转位）。
     ctx->ws.hit_rate_mod_attack[opp] = 1.0f - static_cast<float>(permille) / 1000.0f;
     // 受伤增幅半边：加算减伤槽写负值 = 增幅乘区（首个空槽，diwang/crawford 同款惯例；
-    // applyDamageReduction 对 add_sum 对称钳 ±100）。
+    // reduce_general 对 add_sum 对称钳 ±100）。
     if (amp_permille > 0) {
         int(&reduce)[4] = ctx->ws.damage_reduce_add[owner];
         for (int i = 0; i < 4; ++i) {

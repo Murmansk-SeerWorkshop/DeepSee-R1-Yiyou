@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 圣光格劳瑞（神谕 4004）技能组（精灵王线，2026-09-24）
 //
 //   760  两代第五共有：攻击时造成的伤害不会出现微弱（ws.no_weakness 现成通道）
@@ -15,6 +16,7 @@
 //   2552 王·圣鸣净界：未击败对手时，自身下次属性技能消耗对手的1层荣光之裁以使当次技能
 //        附加自身速度值{0}%的电·圣灵系伤害（"下次属性技"以旗存储，MOVE_RIGHT 消费）
 #include "common.h"
+#include "../absorb.h"
 #include "../gelaorui_runtime.h"
 
 #include <any>
@@ -161,9 +163,8 @@ EffectResult effect_968_chance_anomaly(BattleContext* ctx, const EffectArgs& arg
     const int pct = args.int_args[2];
     const int anomaly = args.int_args[3];
     int chance = ctx->is_second_mover(owner) ? pct : pct * 2;
-    if (roll_skill_percent(*ctx, 968, 0, owner, target, chance)) {
-        g_core->apply_anomaly(ctx, target, anomaly, 1, owner);
-    }
+    g_core->apply_anomaly_checked(ctx,target,anomaly,random_anomaly_duration(),
+                                  owner,std::min(100,chance),ChanceSource::Skill);
     return EffectResult::kOk;
 }
 
@@ -176,6 +177,14 @@ EffectResult effect_2548_dual_dispel(BattleContext* ctx, const EffectArgs& args)
     const int target = args.int_args[1];
     const int true_pct = args.int_args[2];
     const int drain_pct = args.int_args[3];
+    // 对手无异常与解除自己异常可同时成立。先记录解除前的状态。
+    bool drain = true;
+    for (int status = 0; status < kOfficialAbnormalStatusSlotCount; ++status) {
+        if (g_core->has_active_anomaly(ctx, target, status)) {
+            drain = false;
+            break;
+        }
+    }
     int dispelled = 0;
     if (g_core->dispel_active_anomalies) {
         dispelled += g_core->dispel_active_anomalies(ctx, owner);
@@ -186,60 +195,38 @@ EffectResult effect_2548_dual_dispel(BattleContext* ctx, const EffectArgs& args)
                       + opp.numericalBase[NumericalPropertyIndex::SPECIAL_DEFENSE];
     if (dispelled > 0 && true_pct > 0 && g_core->deal_true_damage) {
         g_core->deal_true_damage(ctx, target, def_sum * true_pct / 100, owner);
-    } else if (dispelled == 0 && drain_pct > 0) {
-        // 吸取 = 固伤 + 按实际回（2264 同款）
-        if (g_core->fixed_damage) {
-            ElfPet& tgt = ctx->getPet(target);
-            const int before = tgt.hp;
-            g_core->fixed_damage(ctx, target, def_sum * drain_pct / 100);
-            const int dealt = before - tgt.hp;
-            if (dealt > 0 && g_core->heal_amount) {
-                g_core->heal_amount(ctx, owner, dealt);
-            }
-        }
+    }
+    if (drain && drain_pct > 0) {
+        // effect_des 323：按对手能力值的比例吸取走百分比伤害。
+        (void)absorb_hp::take(ctx, owner, target, def_sum * drain_pct / 100,
+                              DamageKind::PERCENT_VALUE);
     }
     return EffectResult::kOk;
 }
 
-// ── 2551 —— 击败对手 → +1 霆（镜像 +1 裁）──
-EffectResult effect_2551_kill_ting(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 1) {
-        return EffectResult::kOk;
+// 击败对手时／未击败对手时才决定走 2551 还是 2552，两条互斥。
+EffectResult gla_finish_fifth(BattleContext* c,const EffectArgs& a) {
+    int s=a.int_args[0],t=1-s;
+    auto& p=c->getPet(s);
+    if(p.hp<=0)return EffectResult::kOk;
+    if(c->getPet(t).hp<=0){
+        int n=gla_pub_get(c->plugin_storage,kGlaPubTing+s);
+        n=std::min(6,n+1+any_int_or(p.soulmark_storage[2532041]));
+        gla_pub_set(c->plugin_storage,kGlaPubTing+s,n);
+        p.on_stage_storage[2532042]=-1;   // 等对方下一只登场，见魂印 2532
+    }else if(auto it=p.on_stage_storage.find(2532043);it!=p.on_stage_storage.end()){
+        p.on_stage_storage[2552000]=any_int_or(it->second);
     }
-    const int owner = args.int_args[0];
-    if (ctx->getPet(1 - owner).hp > 0) {
-        return EffectResult::kOk;   // 未击败
-    }
-    // 复用魂印侧发放（发布槽直接写，镜像逻辑一致）
-    int ting = gla_pub_get(ctx->plugin_storage, kGlaPubTing + owner) + 1;
-    if (ting > 6) {
-        ting = 6;
-    }
-    gla_pub_set(ctx->plugin_storage, kGlaPubTing + owner, ting);
-    const int opp = 1 - owner;
-    int cai = gla_cai_get(g_core, ctx, opp) + 1;
-    if (cai > 6) {
-        cai = 6;
-    }
-    gla_cai_set(g_core, ctx, opp, cai);
-    // 后半句：直到霆减少，对方下只精灵属性技命中失效——武装旗 + 快照霆层
-    //（魂印 ROUND_START 见旗重授命中失效票；霆跌破快照 → 清旗解除）。
-    gla_pub_set(ctx->plugin_storage, kGlaPubBlind + opp, 1);
-    gla_pub_set(ctx->plugin_storage, kGlaPubBlindTing + owner, ting);
+    p.on_stage_storage.erase(2532043);
     return EffectResult::kOk;
 }
-
-// ── 2552 —— 未击败 → 记旗；下次属性技消费 1 层裁附加速度值{0}%电·圣灵系伤害 ──
-EffectResult effect_2552_arm_next_attribute(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    const int pct = args.int_args[2];
-    if (ctx->getPet(1 - owner).hp > 0) {
-        auto& store = ctx->getPet(owner).soulmark_storage;
-        store[2552000 + owner] = pct;   // 记旗（下次属性技消费）
-    }
+EffectResult effect_2551_kill_ting(BattleContext* c,const EffectArgs& a){
+    int s=a.int_args[0];
+    register_round_effect(c,State::BATTLE_OPPONENT_DEFEAT_STATUS,s,2551,1,{s,1-s},gla_finish_fifth);
+    return EffectResult::kOk;
+}
+EffectResult effect_2552_arm_next_attribute(BattleContext* c,const EffectArgs& a){
+    c->getPet(a.int_args[0]).on_stage_storage[2532043]=a.int_args[2];
     return EffectResult::kOk;
 }
 

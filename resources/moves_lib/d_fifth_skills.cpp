@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D 组 · 第五技批产（2026-09-28，工单：docs_local/docs/05-任务清单/D组启动看板.md D 组表）
 //
 // 本文件实现 D 组精灵第五技（hide_moves/sp_hide_moves 族）的缺失效果。
@@ -19,7 +20,7 @@
 //   使用扣费（battleFsm consume_selected_skill_pp）同款——"使用技能消耗 PP"是
 //   成本不是效果，走 pp 原语会发事件误触"PP 被效果降低/清零"类反应（莫妮卡
 //   琼华之庇族监听的是被清除语义）。SKILL_EFFECT 时点 PP 尚未扣（引擎在
-//   AFTER_ACTION 才扣当次 1 点；本效果先清零后，AFTER_ACTION 的扣费 min(0,·)=0）。
+//   ACTION_END 才扣当次 1 点；本效果先清零后，ACTION_END 的扣费 min(0,·)=0）。
 // ★ 魔王咒怨复用共享层 include/effects/curse_stack.h（咤 2378 魂印同款：层数存
 //   pet.soulmark_storage、ensure_curse_wiring 幂等接线增减伤/FLOOR/免控检测器）。
 //   "获得等量"的等量 = 消耗的 PP 点数（语料 idx=225"按当前剩余pp值获得等量"同源）。
@@ -28,7 +29,7 @@
 //   在管线回调里归零是死亡漏斗重入（mortarion 091 教训）；对手已被保底伤害打死则
 //   不再补刀（存活门）。"秒杀"走 force_hp_to_zero 统一原语（免秒杀票/短路转化/
 //   EVENT_HP_TO_ZERO 全链生效，归因写 last_damage_actor——698 的击败探测靠它）。
-// ★ 伤害保底 = FLOOR 管线条目（咒怨魂印 3%/层保底同阶段：减伤后、锁伤前），本回合
+// ★ 伤害保底 = 管线条目（与咒怨魂印 3%/层保底同阶段：减伤前），本回合
 //   一次性（roundCount 闭环守卫），把 final 抬到 ≥ 对方精灵体力上限之和——即使
 //   秒杀被免票短路，伤害本身也足以致死。
 //
@@ -129,10 +130,10 @@ EffectResult effect_2295_abolish_heal_pp_curse(BattleContext* ctx, const EffectA
     if (stacks <= 5) {
         return EffectResult::kOk;
     }
-    // ④a 伤害保底：FLOOR 阶段一次性条目（本回合闭环；对方未消逝 6 槽上限合计）。
+    // ④a 伤害保底：减伤之前的一次性条目（咤克斯篇 M1-2：吃减伤/锁伤/挡伤/护盾）（本回合闭环；对方未消逝 6 槽上限合计）。
     const int arm_round = ctx->roundCount;
     ctx->register_damage_effect(
-        DamagePhase::FLOOR, owner, DamageEffectCategory::AMP,
+        DamagePhase::REDUCE_FLAT, owner, DamageEffectCategory::AMP,
         [owner, target, arm_round](BattleContext* c, int bucket_owner) {
             if (!c || bucket_owner != owner || c->roundCount != arm_round) {
                 return;
@@ -169,17 +170,14 @@ EffectResult effect_2295_abolish_heal_pp_curse(BattleContext* ctx, const EffectA
 // 698 —— 当回合击败对手时，对方下只精灵出战时{0}%{1}
 //（绝灭·万物哀鸣 37914 携带 [100, 23] = 100% 诅咒）
 //
-// 三段式（本库 2017「击败对手则对方下只出战精灵首回合先制效果失效」同款）：
-//   ① 击败检测：BATTLE_OPPONENT_DEFEAT_STATUS 一次性节点（官方"击败对手时"时点，
-//      execute(-1) 双侧都跑；归因=对手在场宠倒地 + last_damage_actor 为本方——
-//      force_hp_to_zero 也写 last_damage_actor，2295 的秒杀补刀同样被覆盖）→ 置 pending。
-//   ② 登场监听：EVENT_ENTER_STAGE（perform_switch 统一漏斗，主动中切与死亡换宠都
-//      发；drain 时新精灵已完全就位，on_stage 已是登场宠）→ pending 在手即施加
-//      {1} 异常（{0}% 概率申报版）并消费 pending、自删监听器。
-//   为什么不像 2017 那样等 ROUND_START 消费：2017 写的 ws.priority_nullified 会被
-//   回合 reset 冲掉，必须回合开始时再写；本效果落的是异常状态（pet 绑定、不随
-//   ws reset），"出战时"直给的时点反而更贴官方字面。
-constexpr int k698PendingBase = 69800001;   // plugin_storage +self：击败置位
+// 击败归因成立后才登记下一只出战的一次性效果。不要等到登场魂印生效后的事件派发。
+EffectResult effect_698_on_switch(BattleContext* ctx, const EffectArgs& args) {
+    const auto* p = args.int_args;
+    if (p && args.int_count >= 4 && g_core && g_core->apply_anomaly_checked)
+        g_core->apply_anomaly_checked(ctx, p[1], p[3], random_anomaly_duration(), p[0], p[2],
+                                      ChanceSource::Skill);
+    return EffectResult::kOk;
+}
 
 EffectResult effect_698_defeat_probe(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 2) {
@@ -195,7 +193,13 @@ EffectResult effect_698_defeat_probe(BattleContext* ctx, const EffectArgs& args)
         || ctx->last_damage_actor[foe][foe_slot] != self) {
         return EffectResult::kOk;   // 本回合没有"本方击败对手"
     }
-    ctx->plugin_storage[k698PendingBase + self] = true;
+    constexpr auto phase = State::OPERATION_ENTER_EXIT_STAGE;
+    Effect e(698, 0, foe, -1, args, &effect_698_on_switch);
+    auto ce = std::make_unique<ContinuousEffect>(e, phase, foe, -1, ctx->roundCount);
+    ce->source_id_ = 698;
+    ce->scope_ = EffectScope::TEAM;
+    ce->once_ = true;
+    ctx->passive_effects.register_effect(phase, foe, std::move(ce), ctx->round_effect_valid_id[foe]);
     return EffectResult::kOk;
 }
 
@@ -212,34 +216,13 @@ EffectResult effect_698_defeat_next_curse(BattleContext* ctx, const EffectArgs& 
     }
     // ① 击败检测：当回合一次性（击败时点在 SKILL_EFFECT 之后同回合到达）。
     {
-        Effect e(698, 0, self, 1, EffectArgs(std::vector<int>{self, args.int_args[1]}),
+        Effect e(698, 0, self, 1, EffectArgs(std::vector<int>{self, 1 - self, chance, anomaly}),
                  &effect_698_defeat_probe);
         auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_OPPONENT_DEFEAT_STATUS,
                                                      self, 1, ctx->roundCount);
         ce->source_id_ = 698;
         ctx->register_skill_effect(State::BATTLE_OPPONENT_DEFEAT_STATUS, self, std::move(ce));
     }
-    // ② 登场监听：对方任一精灵登场且 pending 在手 → 施加 {1}、消费、自删。
-    auto watcher_id = std::make_shared<int>(-1);
-    *watcher_id = ctx->event_center_.register_watcher(
-        EventType::EVENT_ENTER_STAGE, self, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
-        [self, chance, anomaly, watcher_id](BattleContext* c, const BattleEvent& ev) {
-            if (!c || !g_core || !g_core->apply_anomaly_checked || ev.actor != 1 - self) {
-                return;
-            }
-            auto it = c->plugin_storage.find(k698PendingBase + self);
-            if (it == c->plugin_storage.end()
-            || !(std::any_cast<bool>(&it->second) && *std::any_cast<bool>(&it->second))) {
-                return;   // 没有 pending：不是"击败后的下只"
-            }
-            it->second = false;               // 消费（"下只"一次；落地与否都不重试）
-            c->event_center_.remove_watcher(*watcher_id);
-            (void)g_core->apply_anomaly_checked(c, ev.actor, anomaly,
-                                                random_anomaly_duration(), self, chance,
-                                                ChanceSource::Skill);
-        },
-        WatcherScope::TEAM);
     return EffectResult::kOk;
 }
 

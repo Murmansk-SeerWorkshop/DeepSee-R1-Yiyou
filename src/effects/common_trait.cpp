@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+#include <effects/hardness_bypass.h>
 #include <effects/common_trait_effects.h>
 
 #include <numerical-calculation/calculation.h>   // checked_pct_mul（乘区溢出响亮报错）
@@ -60,7 +62,7 @@ bool instant_kill_gate(const BattleContext* ctx, int attacker_id) {
 // （旧"0 星红伤拉高"口径已废——游戏更新后 0-5 星统一为秒杀效果；TRAIT_REPLACE 阶段
 //   已从管线移除，kOrder 常量恢复 11 阶段。）
 
-//---- 坚硬：靠前的乘法减伤（REDUCE_TRAIT 阶段）----
+//---- 坚硬：靠前的乘法减伤（REDUCE_TRAIT 阶段，排在衰弱增伤之后）----
 void install_hardness(BattleContext* ctx, int owner) {
     ctx->register_default_damage_effect(
         DamagePhase::REDUCE_TRAIT,
@@ -76,7 +78,7 @@ void install_hardness(BattleContext* ctx, int owner) {
             }
             const std::optional<EffectiveTrait> trait =
                 c->effective_common_trait(bucket_owner, TraitKind::Hardness);
-            if (!trait) {
+            if (!trait || hardness_bypass::active(c, damage.attackerId)) {
                 return;
             }
             const int pct = trait_hardness_pct(trait->star_level);
@@ -87,10 +89,10 @@ void install_hardness(BattleContext* ctx, int owner) {
         }, BattleCallbackCopy::Audited);
 }
 
-//---- 精神：特殊攻击伤害 +n%（AMP_EXTRA 阶段，非通用增伤·乘法）----
+//---- 精神/强袭：+n%（AMP_TRAIT 阶段：通用增伤之前独立乘、舍算，《时点一览》5.1 第9项）----
 void install_spirit(BattleContext* ctx, int owner) {
     ctx->register_default_damage_effect(
-        DamagePhase::AMP_EXTRA,
+        DamagePhase::AMP_TRAIT,
         owner,
         DamageEffectCategory::AMP,
         [](BattleContext* c, int bucket_owner) {
@@ -125,14 +127,11 @@ void install_spirit(BattleContext* ctx, int owner) {
         }, BattleCallbackCopy::Audited);
 }
 
-//---- 单属性增伤 15 个（叶绿/流水/…/威严）：AMP_EXTRA 阶段 · 非通用增伤·乘法 ----
-// 必修6："某单属性技能造成的伤害额外提升 n%"、"对指定单属性有效，**双属性无效**"。
-// 参数：args[0]=官方属性 id（同 skill_types.id 与 Skills::element），args[1]=增伤百分点。
-// ⚠️ 未建模的官方怪癖：该增伤"时点过于靠前"，**会被变威力效果覆盖重写**（必修6 ①）——
-//    变威力二次结算会丢弃它，待有真实需求时再按"重算不施加"补。
+// 《术语一览·六①》:13、25、161–167。单属性特性在坚硬前，初伤被变威力覆盖时一同消失。
+// 606/609 等乘算翻倍仍吃这项增伤，且在它之后乘二。
 void install_single_element_amp(BattleContext* ctx, int owner) {
     ctx->register_default_damage_effect(
-        DamagePhase::AMP_EXTRA,
+        DamagePhase::REDUCE_TRAIT,
         owner,
         DamageEffectCategory::AMP,
         [](BattleContext* c, int bucket_owner) {
@@ -140,6 +139,9 @@ void install_single_element_amp(BattleContext* ctx, int owner) {
             if (damage.attackerId != bucket_owner) {
                 return;   // 增伤从"攻击方"的桶读
             }
+            const auto& ws = c->ws;
+            if (ws.skill_power_view[bucket_owner].rewritten || ws.combo_view[bucket_owner].rewritten
+                || ws.combo_view[bucket_owner].value > 1) return;
             if (damage.final <= 0) {
                 return;
             }
@@ -218,6 +220,11 @@ void install_absorb(BattleContext* ctx, int owner) {
 
 }  // namespace
 
+static void trait_attempt(BattleContext& ctx,int actor,int rate) {
+    if (rate>0 && ctx.event_center_.has_watchers(EventType::EVENT_TRAIT_ATTEMPT))
+        ctx.event_center_.emit({EventType::EVENT_TRAIT_ATTEMPT,actor,1-actor,rate});
+}
+
 bool trait_proc_roll(const EffectiveTrait& t, BattleContext& ctx, int actor, int target) {
     // 虚无不吃必发（必修6 ③），但仍保留概率覆写（开工文档 §三.11）。必发先于亮节降零。
     if (t.proc_forced && t.kind != TraitKind::VoidDodge) {
@@ -230,6 +237,7 @@ bool trait_proc_roll(const EffectiveTrait& t, BattleContext& ctx, int actor, int
     if (permille <= 0 || permille >= 1000) {
         return permille >= 1000;   // 两个端点均不消耗随机数
     }
+    trait_attempt(ctx,actor,permille);
     return ctx.roll_legacy_gate(permille, 1000,
                                 trait_chance(t.kind, TraitChanceSubsite::Proc, actor, target),
                                 ChanceSingleton::SkipDraw);
@@ -384,6 +392,7 @@ void trait_instant_kill_zero_hook(BattleContext* ctx, int attacker_id) {
         const int base = trait_proc_permille(*trait);
         const bool zeroed =
             trait->proc_zeroed_le50 && base > 0 && base <= 500;
+        if (!zeroed && !trait->proc_forced) trait_attempt(*ctx,attacker_id,base);
         permille += zeroed ? 0 : base;
         forced = trait->proc_forced;   // 天女式必发（瞬杀不是虚无，无豁免）
     }
@@ -517,6 +526,7 @@ void trait_contact_poison_hook(BattleContext* ctx, int attacker_id) {
         const int declared_pct = t.proc_forced ? 100 : trait_proc_permille(t) / 10;
         const int gated_pct = ctx->rewrite_anomaly_chance(defender_id, attacker_id, declared_pct,
                                                           ChanceSource::Trait);
+        trait_attempt(*ctx,attacker_id,gated_pct*10);
         if (!ctx->roll_legacy_gate(
                 gated_pct, 100,
                 trait_chance(t.kind, TraitChanceSubsite::CopiedPoisonProc, attacker_id, defender_id),
@@ -545,6 +555,7 @@ void trait_contact_poison_hook(BattleContext* ctx, int attacker_id) {
         const int declared_pct = atk_own.proc_forced ? 100 : trait_proc_permille(atk_own) / 10;
         const int gated_pct = ctx->rewrite_anomaly_chance(defender_id, attacker_id, declared_pct,
                                                           ChanceSource::Trait);
+        trait_attempt(*ctx,attacker_id,gated_pct*10);
         if (ctx->roll_legacy_gate(
                 gated_pct, 100,
                 trait_chance(atk_own.kind, TraitChanceSubsite::Proc, attacker_id, defender_id),
@@ -574,6 +585,7 @@ void trait_contact_poison_hook(BattleContext* ctx, int attacker_id) {
                                                          : trait_proc_permille(def_own) / 10;
             const int gated_pct = ctx->rewrite_anomaly_chance(attacker_id, defender_id,
                                                               declared_pct, ChanceSource::Trait);
+        trait_attempt(*ctx,defender_id,gated_pct*10);
             if (ctx->roll_legacy_gate(
                     gated_pct, 100,
                     trait_chance(def_own.kind, TraitChanceSubsite::Proc, defender_id, attacker_id),

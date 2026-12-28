@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K384 低血回血+承伤减半窗+重生兜底族 —— effect 1725（1 宏 / 2 行）
 //（愈灵·克丽娅 row1362 args[3,2,50,50,3,50,300,1] 本体 + row1787 args[2,2,50,50,3,50,5000,1]
 //  伙伴行；号段 7350-7359，worktree ../agents/k384，2026-10-24）
@@ -154,7 +155,7 @@ EffectResult k384_1725_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (pct <= 0) {
                 return;
             }
-            d.final = d.final * (100 - pct) / 100;
+            d.reduce_general(pct);
         });
 
     // 死亡 watcher（K11 304 同款：致死门 + 一次性计数 + 掷点分叉）

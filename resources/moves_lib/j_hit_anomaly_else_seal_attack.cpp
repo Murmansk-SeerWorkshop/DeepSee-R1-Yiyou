@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J225 · 命中异常未触发封攻族 —— 1 宏/9 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -9,7 +10,7 @@
 //   - 掷骰 = apply_anomaly_checked 申报制（{0}%，ChanceSource::Skill）；
 //     "未触发" = 非 SUCCESS/REPLACED_EXISTING/DURATION_EXTENDED 三档（掷歪/免疫都算）。
 //   - 未触发 → seal_skill(attack=true, attribute=false, count=0, duration={2})——
-//     burn_trio 1032 同参数形态（可穿透、非命中失效）。
+//     burn_trio 1032 同参数形态（术语三 L140，攻击无效不可穿）。
 //   - 存活门（2295 口径）：本次已打死对手则整条跳过。
 //   - 属性技能也算命中（skills.cpp：属性技能无伤害面但 emit EVENT_HIT/返回 HIT），
 //     本族载体全为 cat4，无伤害面，不影响判定。
@@ -27,18 +28,13 @@
 //
 // 场景回归：test/scenario/scenario_5560_hit_anomaly_else_seal_attack.cpp（号段 5560-5569）。
 
+#include "foe_bound.h"
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
-
-// 申报制"落地"三档（1000/j85_landed 同口径；匿名空间不跨 TU，就地重写）。
-bool j225_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 // 本 AFTER_ACTION 桶属哪一方（1000/j129 同判据，就地重写）。
 int j225_bucket_acting_side(const BattleContext* ctx) {
@@ -60,7 +56,7 @@ int j225_bucket_acting_side(const BattleContext* ctx) {
 
 // 1058 探针：payload = [self, opp, pct, anomaly, rounds]。
 EffectResult j225_1058_probe(BattleContext* c, const EffectArgs& a) {
-    if (!c || !g_core || !g_core->apply_anomaly_checked || !g_core->seal_skill
+    if (!c || !g_core || !g_core->apply_anomaly_checked
         || !a.int_args || a.int_count < 5) {
         return EffectResult::kOk;
     }
@@ -84,17 +80,14 @@ EffectResult j225_1058_probe(BattleContext* c, const EffectArgs& a) {
     // pct 在位即消费：apply_anomaly_checked 的概率门内处理 0/100 档。
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         c, opp, anomaly, random_anomaly_duration(), self, pct, ChanceSource::Skill);
-    if (j225_landed(r)) {
+    if (anomaly_triggered(r)) {
         return EffectResult::kOk;
     }
-    // 未触发 → {2} 回合内攻击技能无效（1032 同参：duration 型窗口、可穿透、非命中失效）。
+    // 未触发 → {2} 回合内攻击技能无效（回合型、不可穿、绑对手）。
+    // 1058 为后手施放时，对手本轮已经用技。一轮封攻也从下一轮起算。
     if (rounds > 0) {
-        (void)g_core->seal_skill(c, /*source=*/self, /*target=*/opp, /*effect_id=*/1058,
-                                 /*attribute=*/false, /*attack=*/true, /*count=*/0,
-                                 /*duration_rounds=*/rounds, /*penetrable=*/true,
-                                 /*source_slot=*/-1, EffectScope::ON_STAGE,
-                                 /*hit_invalid=*/false, /*chance_pct=*/100,
-                                 /*consumed_when_pierced=*/false);
+        foe_bound::seal(c, self, 1058, SealKind::SEAL_ATTACK, rounds, /*penetrable=*/false,
+                        c->roundCount + int(c->is_second_mover(self)));
     }
     return EffectResult::kOk;
 }

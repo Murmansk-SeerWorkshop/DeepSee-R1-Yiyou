@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef MEIHEWEITE_BAO_RUNTIME_H
 #define MEIHEWEITE_BAO_RUNTIME_H
 
@@ -10,7 +11,7 @@
 //
 // ══ 曝的官方口径（2026-11-06 现查语料 reference/scrape/out/all_posts_final.jsonl
 //    《机制解析—梅赫维特》行 130/136 + 曝机制专题散句）════════════════════════
-//   「曝：持有印记的精灵，不高于50%的异常抗性减少10%（包含5%全免）
+//   「曝：持有印记的精灵，不高于50%的异常抗性减少20%（包含5%全免）
 //     同时被击败效果失效和被击败时消逝」
 //   「曝印记，绑定对手，下场保留，与异常抗性减法计算（包含5%全免），
 //     如果对手本身没有开抗性就不受影响」
@@ -28,7 +29,7 @@
 //     "正常死亡 + 印记注销"口径：语料 bug 记录明写曝载体仍走死亡切换
 //     （「下场时和下场后都有个死亡切换」），硬消逝该记录即不成立；如官方实测翻案，
 //     改 defeat_pet 路径一处即可（记档待官方数值/实测锚点）。
-//   生命周期：绑定对手（施加时记到对方精灵），**下场保留**（换入换出不注销），
+//   生命周期：绑定对手这次在场，换下即清（Fight Lab《梅赫维特》S1，语料"下场保留"让位），
 //   载体死亡/被消逝注销。producer = 永沐（对方执行实际概率 ≤50% 的异常附加时，
 //   EVENT_ANOMALY_ATTACH_LOW_CHANCE 事件面）。
 //
@@ -51,11 +52,11 @@ namespace meiheweite_bao {
 constexpr int kMeiheweitePetId = 4853;
 
 // 曝印记锚点：+ side*6 + slot（槽位 = 精灵身份，elfPets 数组整场静态）。
-// 值 = 1（挂曝）。绑定对手、下场保留、死亡/消逝注销（管理端 k421）。
+// 值 = 1（挂曝）。绑定对手这次在场，换下、死亡、消逝都注销（管理端 k421）。
 constexpr int kBaoMarkBase = 4697200;
 
 // 低段抗性惩罚点数（曝固定 10；独立常量便于将来同类印记参数化）。
-constexpr int kBaoResistLowPenalty = 10;
+constexpr int kBaoResistLowPenalty = 20;
 
 inline int bao_key(int side, int slot) { return kBaoMarkBase + side * 6 + slot; }
 

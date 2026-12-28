@@ -1,10 +1,11 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J284 · 被消强反伤窗族 —— 1 宏/8 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威）：
 //   1474 [2] "{0}回合内若自身能力提升状态被消除，每消除1项则附加{1}点固定伤害"
 //
 // 实现口径：
-//   - 窗 = EVENT_STAT_REMOVED watcher（TEAM，duration={0}）：
+//   - 窗 = EVENT_STAT_REMOVED watcher（随下场和消回合失效）：
 //     `ev.target == self`（被消强的是自己）、`ev.actor` 是动手方（0/1，且≠self）。
 //   - 载荷 amount = 本次被消除/搬走的**正等级项数**——原语 `clear_stat_boosts_as` /
 //     `transfer_stat_boosts_as` 只处理正等级，因此"能力提升被消除"的字面口径由原语
@@ -28,6 +29,7 @@
 // 场景回归：test/scenario/scenario_6170_stat_removed_pink.cpp（号段 6170-6179）。
 
 #include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -52,8 +54,7 @@ EffectResult effect_1474_stat_removed_pink(BattleContext* ctx, const EffectArgs&
     ctx->plugin_storage[kTriggerAuditBase + self] = 0;
     ctx->plugin_storage[kDamageAuditBase + self] = 0;
 
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_STAT_REMOVED, self, ctx->roundCount, rounds, /*once=*/false,
+    limited_skill::during(ctx, self, 1474, EventType::EVENT_STAT_REMOVED, rounds,
         [self, fixed](BattleContext* c, const BattleEvent& ev) {
             if (!c || ev.target != self) {
                 return;   // 只认"自身"的能力提升被消除
@@ -75,8 +76,7 @@ EffectResult effect_1474_stat_removed_pink(BattleContext* ctx, const EffectArgs&
             if (add > 0 && g_core && g_core->fixed_damage) {
                 (void)g_core->fixed_damage(c, ev.actor, add);
             }
-        },
-        WatcherScope::TEAM);
+        });
     return EffectResult::kOk;
 }
 

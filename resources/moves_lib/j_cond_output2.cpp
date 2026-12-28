@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J124 · 条件输出族二 —— 890×12 / 488×13 / 987×12（2026-10-03，worktree ../agents/j124）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对），三条都是"条件 → 输出放大/附加"：
@@ -55,7 +56,7 @@ EffectResult effect_890_boost_damage_double(BattleContext* ctx, const EffectArgs
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && args.int_args[1] >= 0 && args.int_args[1] <= 1,
                      890, args, "owner/target 越界");
     if (j124_has_any_positive_boost(ctx, self)) {
-        ctx->ws.damage_add_pct[self] += 100.0f;   // "翻倍"= 通用增伤 +100%（776 同通道）
+        amp_extra(ctx, self, 100);
     }
     return EffectResult::kOk;
 }

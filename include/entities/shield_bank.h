@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef SHIELD_BANK_H
 #define SHIELD_BANK_H
 
@@ -109,6 +110,13 @@ public:
         }
     }
 
+    // 撤销本次在场的指定盾源；不消耗其他来源，也不制造破盾事件。
+    void erase_source(int source_id) {
+        for (int i = count_ - 1; i >= 0; --i) {
+            if (slots_[i].source_id == source_id) remove_at(i);
+        }
+    }
+
     void clear() {
         count_ = 0;
     }
@@ -136,6 +144,9 @@ public:
 
     bool empty() const { return count_ == 0; }
     int count() const { return count_; }
+    const Shield* at_index(int i) const noexcept {
+        return i >= 0 && i < count_ ? &slots_[i] : nullptr;
+    }
 
 private:
     int find_highest_priority_index() const {

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // E6 · PP 族批量效果 598（引用 49 次，2026-09-29，分支 feat/e-E6）
 //
 // 598 "{0}%恢复自己所有技能PP值{1}点"（args_num=2，切片如 明语释心 28449 → [100, 5]）：
@@ -32,7 +33,14 @@ EffectResult effect_598_prob_restore_pp(BattleContext* ctx, const EffectArgs& ar
     if (!roll_skill_percent(*ctx, 598, 0, owner, owner, prob)) {
         return EffectResult::kOk;   // 概率未命中：不恢复
     }
-    (void)g_core->pp_restore(ctx, owner, points, /*only_empty=*/false);
+    // 早于行动结束时的自然扣费，补完后本招仍扣 1 点。
+    const State st = ctx->is_second_mover(owner) ? State::BATTLE_SECOND_AFTER_ACTION
+                                                 : State::BATTLE_FIRST_AFTER_ACTION;
+    register_round_effect(ctx, st, owner, 598, 1, {owner, points},
+        [](BattleContext* c, const EffectArgs& a) {
+            g_core->pp_restore(c, a.int_args[0], a.int_args[1], false);
+            return EffectResult::kOk;
+        });
     return EffectResult::kOk;
 }
 

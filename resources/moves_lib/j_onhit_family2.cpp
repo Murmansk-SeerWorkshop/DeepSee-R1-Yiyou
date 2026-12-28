@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J9 · 受击响应族二 —— 1322×23 / 1200×20 / 1594×11 / 1599×3（2026-10-01，worktree ../agents/j9）
 //
 // 家族语义（effect_info 官方模板，四条同构）："{0}回合内受到攻击则{1}%X，未触发则Y"——
@@ -16,11 +17,7 @@
 //     复用 break_round_effects，J3 2068 兜底同款原语、吃免断+EVENT_BREAK）。
 //   - 实例：磁暴领域 25556 [4,100,0]、迷离身姿 25713 [4,70,22]（全库 20 载体）。
 // 1594（arg_count=5）"{0}回合内受到攻击则{1}%使自身全属性+{2}，未触发则{3}%使对手全属性-{4}"：
-//   - 主干 roll_skill_percent（{1}，沿用 850 掷点口径）→ all_stats_up（common.h，stat_change 六槽
-//     真原语——自身增益不吃免弱）；未掷中 → 再掷 {3}% → stat_drop 对手全属性-{4}。
-//   - 取态记档：主干"触发"以掷点为准（不放大利好/利空方向的二级状态，
-//     850 同口径）；STAT_BOOST 被封时 roll 已消耗、不算"未触发"（全属性提升是六槽
-//     独立槽位，部分槽 AT_CAP 仍算触发）。
+//   - 词条 319：未受击或六项均未提升时走补偿。受击已响应则轮末不重复结算。
 //   - 实例：混沌血源 27229 [3,50,1,100,1]、玄铁核心 27258 [4,50,1,100,1]（全库 11 载体，
 //     {1} 全为 50——场景统计断言）。
 // 1599（arg_count=5）"{0}回合内受到攻击则{1}%令对手{2}，未触发则{3}%令对手{4}"：
@@ -45,27 +42,10 @@
 // 场景回归：test/scenario/scenario_930_onhit_family2.cpp（930-934 号段）。
 
 #include "common.h"
+#include "add09_carrier.h"
+#include "limited_skill.h"
 
 namespace {
-
-// 受击判据（817 同款）：打在我身上的红伤、量>0、来源是合法对手。
-bool j9_attacked_by(const BattleEvent& ev, int self, int& actor) {
-    if (ev.target != self) {
-        return false;
-    }
-    if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL) || ev.amount <= 0) {
-        return false;   // 粉伤 tick/真伤/属性直伤不构成"受到攻击"（E12 口径）
-    }
-    actor = ev.actor;
-    return actor >= 0 && actor <= 1 && actor != self;   // 自伤不算"受到攻击"
-}
-
-// "未触发"判定（916/J3 申报制口径）：未落地（含被免/被挡各档）即未触发。
-bool j9_anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 // 概率异常申报（对手侧；chance={1}）。无效异常码按未申报处理（false=未触发）。
 bool j9_try_anomaly(BattleContext* ctx, int owner, int target, int chance, int anomaly) {
@@ -75,7 +55,7 @@ bool j9_try_anomaly(BattleContext* ctx, int owner, int target, int chance, int a
     }
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, target, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
-    return j9_anomaly_landed(r);
+    return anomaly_triggered(r);
 }
 
 // 全属性-{n}（六槽 stat_drop 弱化原语，查免弱；1009/J4 同款；actor=属主如实声明）。
@@ -99,19 +79,23 @@ EffectResult effect_1322_onhit_anomaly_else_drop(BattleContext* ctx, const Effec
     const int anomaly = args.int_args[4];
     const int drop = args.int_args[5];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && rounds > 0, 1322, args, "需要 rounds>0");
-    // 受击 watcher：{0} 回合窗口（InRounds 含当回合，817 同款注册法），TEAM 作用域。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
+    limited_skill::otherwise(ctx, self, 1322, rounds, {drop},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            // 实测对手用药或未出招，均不降级。
+            // 艾夏拉篇 实测：攻击被闪避仍补降。命中走下方受击回调。
+            if (executed_skill_this_round(c, foe) && executed_skill_is_attack(c, foe))
+                j9_all_stats_down(c, owner, foe, p[0]);
+        });
+    limited_skill::during(ctx, self, 1322, limited_skill::kAttackedEvents, rounds,
         [self, chance, anomaly, drop](BattleContext* c, const BattleEvent& ev) {
-            int actor = -1;
-            if (!c || !j9_attacked_by(ev, self, actor)) {
+            if (!limited_skill::attacked(c, ev, self, 1322)) {
                 return;
             }
-            if (!j9_try_anomaly(c, self, actor, chance, anomaly)) {
-                j9_all_stats_down(c, self, actor, drop);   // 未触发 → 对手全属性-{3}
+            limited_skill::responded(c, self, 1322);
+            if (!j9_try_anomaly(c, self, ev.actor, chance, anomaly)) {
+                j9_all_stats_down(c, self, ev.actor, drop);   // 未触发 → 对手全属性-{3}
             }
-        },
-        WatcherScope::TEAM);
+        });
     return EffectResult::kOk;
 }
 
@@ -125,19 +109,18 @@ EffectResult effect_1200_onhit_anomaly_else_break(BattleContext* ctx, const Effe
     const int chance = args.int_args[3];
     const int anomaly = args.int_args[4];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && rounds > 0, 1200, args, "需要 rounds>0");
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
+    // 实际受击响应与可断的回合窗共用起点，施放者下场或被断后停止。
+    limited_skill::otherwise(ctx, self, 1200, rounds, {},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            g_core->break_round_effects(c, foe);
+        });
+    limited_skill::during(ctx, self, 1200, limited_skill::kAttackedEvents, rounds,
         [self, chance, anomaly](BattleContext* c, const BattleEvent& ev) {
-            int actor = -1;
-            if (!c || !j9_attacked_by(ev, self, actor)) {
-                return;
-            }
-            if (!j9_try_anomaly(c, self, actor, chance, anomaly) && g_core
-                && g_core->break_round_effects) {
-                (void)g_core->break_round_effects(c, actor);   // 未触发 → 消除对手回合类效果
-            }
-        },
-        WatcherScope::TEAM);
+            if (!limited_skill::attacked(c, ev, self, 1200)) return;
+            limited_skill::responded(c, self, 1200);
+            if (!j9_try_anomaly(c, self, ev.actor, chance, anomaly) && g_core && g_core->break_round_effects)
+                g_core->break_round_effects(c, ev.actor);
+        });
     return EffectResult::kOk;
 }
 
@@ -155,20 +138,26 @@ EffectResult effect_1594_onhit_boost_else_drop(BattleContext* ctx, const EffectA
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && rounds > 0, 1594, args, "需要 rounds>0");
     constexpr int kSelfBoost = 0;
     constexpr int kAttackerDrop = 1;
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
+    limited_skill::otherwise(ctx, self, 1594, rounds, {chance2, drop},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            if (roll_skill_percent(*c, 1594, kAttackerDrop, owner, foe, p[0]))
+                j9_all_stats_down(c, owner, foe, p[1]);
+        });
+    limited_skill::during(ctx, self, 1594, limited_skill::kAttackedEvents, rounds,
         [self, chance, up, chance2, drop](BattleContext* c, const BattleEvent& ev) {
-            int actor = -1;
-            if (!c || !j9_attacked_by(ev, self, actor)) {
+            if (!limited_skill::attacked(c, ev, self, 1594)) {
                 return;
             }
+            limited_skill::responded(c, self, 1594);
+            bool raised = false;
             if (roll_skill_percent(*c, 1594, kSelfBoost, self, self, chance)) {
-                all_stats_up(c, self, up);   // 自身增益走 stat_change 真原语（不吃免弱）
-            } else if (roll_skill_percent(*c, 1594, kAttackerDrop, self, actor, chance2)) {
-                j9_all_stats_down(c, self, actor, drop);   // 兜底二次掷点 → 对手全属性-{4}
+                for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i)
+                    raised |= g_core->stat_change(c, self, i, up) == StatChangeResult::SUCCESS;
             }
-        },
-        WatcherScope::TEAM);
+            if (!raised && roll_skill_percent(*c, 1594, kAttackerDrop, self, ev.actor, chance2)) {
+                j9_all_stats_down(c, self, ev.actor, drop);   // 兜底二次掷点 → 对手全属性-{4}
+            }
+        });
     return EffectResult::kOk;
 }
 
@@ -184,18 +173,20 @@ EffectResult effect_1599_onhit_dual_anomaly(BattleContext* ctx, const EffectArgs
     const int chance2 = args.int_args[5];
     const int anomaly2 = args.int_args[6];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && rounds > 0, 1599, args, "需要 rounds>0");
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
+    limited_skill::otherwise(ctx, self, 1599, rounds, {chance2, anomaly2},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            j9_try_anomaly(c, owner, foe, p[0], p[1]);
+        });
+    limited_skill::during(ctx, self, 1599, limited_skill::kAttackedEvents, rounds,
         [self, chance, anomaly, chance2, anomaly2](BattleContext* c, const BattleEvent& ev) {
-            int actor = -1;
-            if (!c || !j9_attacked_by(ev, self, actor)) {
+            if (!limited_skill::attacked(c, ev, self, 1599)) {
                 return;
             }
-            if (!j9_try_anomaly(c, self, actor, chance, anomaly)) {
-                (void)j9_try_anomaly(c, self, actor, chance2, anomaly2);   // 兜底二次申报
+            limited_skill::responded(c, self, 1599);
+            if (!j9_try_anomaly(c, self, ev.actor, chance, anomaly)) {
+                (void)j9_try_anomaly(c, self, ev.actor, chance2, anomaly2);   // 兜底二次申报
             }
-        },
-        WatcherScope::TEAM);
+        });
     return EffectResult::kOk;
 }
 

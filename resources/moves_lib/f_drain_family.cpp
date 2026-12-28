@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // F 组批产 · F3 —— 吸取成功族二批：985×36 / 1062×33 / 1214×34（2026-09-29，worktree ../agents/f3）
 //
 // 家族门槛（1123 直系同款，batch_a_skills.cpp）：**吸取成功 = transfer_stat_boosts(ctx, opp,
@@ -32,7 +33,7 @@
 //     消回合无关—— abnormal 在身即触发。
 //   - 吸取落点：deal_pink_damage(FIXED) 打对手 + heal_amount 等量回自身（840 先例同款
 //     双原语形态；drain_hp_amount 固定量版未暴露进 CoreApi，暴露后可换装）。恢复为
-//     字面口径：粉伤被护罩全吃也照回（内核 drain 系同样无条件 heal_impl）。
+//     词条323，护罩吸收部分不计入恢复。
 //
 // 前置三查（2026-09-29）：①内核无 985/1062/1214 硬编码（grep src/ include/ 无命中）
 // ②custom_effect_overrides 无 window 声明（默认 InRounds 家族，"下{N}回合"字面按
@@ -138,9 +139,7 @@ EffectResult effect_1214_anomaly_gate_drain(BattleContext* ctx, const EffectArgs
     if (!foe_abnormal) {
         return EffectResult::kOk;   // 门槛：对手不处于任何异常 → 不吸
     }
-    // 吸 {0} 点：粉伤·固定档打对手 + 等量回自身（840 先例同款；字面口径记档）。
-    g_core->deal_pink_damage(ctx, opp, amount, DamageKind::FIXED, owner);
-    (void)g_core->heal_amount(ctx, owner, amount);
+    (void)g_core->drain_hp_amount(ctx, owner, opp, amount);
     return EffectResult::kOk;
 }
 

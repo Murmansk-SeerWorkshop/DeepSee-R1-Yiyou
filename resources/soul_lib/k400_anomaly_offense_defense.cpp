@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K400 异常攻防复合族 —— effect 1474/1151/1237（3 宏 / 6 行，双行档位差）
 //（看板 K400「异常攻防复合族 2026-11-02 编排挖掘」，a01-knight4，worktree ../agents/k400；
 //  号段 7540-7549；通道=K193 827 条件焚烬直系 + J2 538 clear_stat_boosts 消强先例 + K662 审计槽 +
@@ -102,6 +103,7 @@
 //   / scenario_7546_anomaly_1237.cpp（号段 7540-7549）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -284,11 +286,11 @@ EffectResult k400_1474_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                     c, 1 - owner, kIncinerate, random_anomaly_duration(), owner,
                     inc_pct, ChanceSource::SoulMark);
-                if (anomaly_landed(r)) {
+                if (anomaly_triggered(r)) {
                     write_int(c, k1474IncStat + owner,
                               read_int(c, k1474IncStat + owner) + 1);   // 统计带侧证
                 }
-                if (r == ApplyAnomalyResult::ROLL_FAILED) {
+                if (!anomaly_triggered(r)) {
                     // 未触发 → 下回合必暴 pending（K239 直系；同回合多次掷歪同值覆盖）。
                     write_int(c, k1474CritPend + owner, c->roundCount + 1);
                 }
@@ -318,7 +320,7 @@ EffectResult k400_1474_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                     c, ev.actor, kBurn, random_anomaly_duration(), owner,
                     burn_pct, ChanceSource::SoulMark);
-                if (!anomaly_landed(r)) {
+                if (!anomaly_triggered(r)) {
                     // 未落地（100% 档只可能免烧/抗性）→ 战阶末补偿计数++（记档④）。
                     write_int(c, k1474FixCount + owner, read_int(c, k1474FixCount + owner) + 1);
                 }
@@ -663,10 +665,10 @@ EffectResult k400_1237_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                 c, 1 - owner, code, random_anomaly_duration(), owner, pct,
                 ChanceSource::SoulMark);
-            if (r == ApplyAnomalyResult::ROLL_FAILED) {
+            if (!anomaly_triggered(r)) {
                 write_int(c, k1237Ramp + owner,
                           step > 0 ? std::min(pct + step, cap) : pct);   // 未触发爬坡封顶
-            } else if (anomaly_landed(r)) {
+            } else if (anomaly_triggered(r)) {
                 write_int(c, k1237Ramp + owner, base);   // 落地回落基础档（K395 1126 M2）
                 write_int(c, k1237Land + owner, read_int(c, k1237Land + owner) + 1);
             }

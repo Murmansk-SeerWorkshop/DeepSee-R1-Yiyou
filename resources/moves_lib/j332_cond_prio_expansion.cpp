@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J332 · 选择期路由扩行二批 —— 2436（上回合先制级数换先制，K420 指名续单）+
 // 2345/2346/2347（英雄之耀 3 层门：额外先制+1 / 使用时解除自身异常 /
 // 使用时消除自身回合类效果）（4 宏落地）
@@ -199,6 +200,11 @@ void j332_arm_snapshot_chain(BattleContext* ctx, int side) {
     ctx->register_skill_effect(State::BATTLE_ROUND_END, side, std::move(ce));
 }
 
+// 先用其他技能、下一轮才首次选择神诗终幕，也要有上一轮的记录。
+void arm_2436(BattleContext* c, int side, int, int) {
+    j332_arm_snapshot_chain(c,side);
+}
+CARRY_EFFECT(2436,arm_2436)
 }  // namespace
 
 // ── 2436 —— 自身上回合每有1级先制，先制+1，最高+3（零参；选择期路由体）──

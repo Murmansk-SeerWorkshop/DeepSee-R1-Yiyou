@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K6 攻击技命中率压制+条件结算族 —— effect 1314/1576/1843（3 宏 / 3 行）
 //
 // 行清单（tools/soul_effects_dump.py 1314 1576 1843，2026-10-04）：
@@ -25,7 +26,7 @@
 //     pct=min(db1+db2×hits, db3) → ROUND_START 重写乘区；A 段：ROUND_START 高体门 →
 //     preemptive_level[opp]-=1（⚠️ 引擎先制无类型维度，"属性技能先制-1"取全局 -1
 //     近似记档）+ 门旗；对手 AFTER_ACTION 记属性技使用；OLD_ROUND_END → seal_skill
-//     封属 duration=2（绝对窗自回合末起算覆盖下回合）。
+//     下回合封属一轮。
 //
 // ⚠️ 实现形态（本单踩坑记档，K 系新单必读）：魂印的每回合节点必须**声明进
 //    SOUL_PROGRAM**（SoulMarkManager 更新器每回合 ROUND_COMPLETION 重注册声明节点进
@@ -43,6 +44,7 @@
 // 场景回归：test/scenario/scenario_2830_hit_suppress_cond.cpp（号段 2830-2839）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 #include <entities/skills.h>
@@ -285,9 +287,7 @@ EffectResult k6_1576_round_end(BattleContext* ctx, const EffectArgs& args) {
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             ctx, opp, static_cast<int>(AbnormalStatusId::Fear),
             random_anomaly_duration(), owner, fear_pct, ChanceSource::SoulMark);
-        landed = r == ApplyAnomalyResult::SUCCESS
-              || r == ApplyAnomalyResult::REPLACED_EXISTING
-              || r == ApplyAnomalyResult::DURATION_EXTENDED;
+        landed = anomaly_triggered(r);
     }
     if (landed) {
         return EffectResult::kOk;
@@ -296,7 +296,7 @@ EffectResult k6_1576_round_end(BattleContext* ctx, const EffectArgs& args) {
     const int slot = choose_soul_range(*ctx, 1576, 0, owner, opp, 0, 4);
     Skills& sk = ctx->seerRobot[opp].elfPets[ctx->on_stage[opp]].skills[slot];
     if (sk.pp >= 0) {
-        sk.pp = 0;
+        (void)g_core->pp_zero_slot(ctx, opp, slot, owner);
     }
     ctx->plugin_storage[static_cast<unsigned long long>(k1576Pending + opp)] = 1;
     return EffectResult::kOk;
@@ -365,7 +365,7 @@ EffectResult k6_1843_arm_event(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// OLD_ROUND_END_1 节点：对手用了属性技 → 封属 duration=2（覆盖下回合，绝对窗记档）。
+// OLD_ROUND_END_1 节点：对手用了属性技 → 下回合封属一轮。
 EffectResult k6_1843_round_end(BattleContext* ctx, const EffectArgs& args) {
     if (!g_core || !g_core->seal_skill) {
         return EffectResult::kOk;
@@ -378,11 +378,8 @@ EffectResult k6_1843_round_end(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     const int opp = 1 - owner;
-    (void)g_core->seal_skill(ctx, owner, opp, /*effect_id=*/1843, /*attribute=*/true,
-                             /*attack=*/false, /*count=*/0, /*duration_rounds=*/2,
-                             /*penetrable=*/false, /*source_slot=*/-1,
-                             EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                             /*chance_pct=*/100, /*consumed_when_pierced=*/false);
+    ctx->grant_skill_invalid(owner, opp, -1, 1843, SealKind::SEAL_ATTRIBUTE, 0, 1, false,
+                             EffectScope::ON_STAGE, EffectWindowKind::NextRounds);
     return EffectResult::kOk;
 }
 
@@ -396,7 +393,6 @@ EffectResult k6_1843_arm(BattleContext* ctx, const EffectArgs& args) {
         EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
         /*once=*/false,
         [owner](BattleContext* wctx, const BattleEvent& ev) {
-            fprintf(stderr, "[DBG] w1843 ev t=%d kind=%d\n", ev.target, ev.damage_kind);
             if (!wctx || ev.target != owner
                 || ev.damage_kind != static_cast<int>(DamageKind::NORMAL)
                 || !onstage_has_soul_mark(wctx, owner, 1843)) {

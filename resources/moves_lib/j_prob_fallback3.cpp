@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J14 · 概率未触发族三 —— 5 宏/113 载体（2026-10-02，worktree ../agents/j14）
 //
 // 家族语义（effect_info 模板即权威，主干全部"概率施加异常"+ 条件/兜底变体）：
@@ -41,6 +42,7 @@
 // 场景回归：test/scenario/scenario_990_prob_fallback3.cpp（号段 990-999）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -50,13 +52,6 @@ namespace {
 constexpr int kJ14Node1024Fallback = 990102401;
 constexpr int kAudit1274Base = 990127410;   // +owner
 
-// 现代施加的"落地"判定（batch_a/J3 同口径）。
-bool j14_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
-
 // ── 主干共体：{0}%令对手{1}（申报制，916/J3 同口径）；返回是否落地 ──
 bool j14_try_main(BattleContext* ctx, int owner, int target, int chance, int anomaly) {
     if (!g_core || !g_core->apply_anomaly_checked || chance <= 0
@@ -65,7 +60,7 @@ bool j14_try_main(BattleContext* ctx, int owner, int target, int chance, int ano
     }
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, target, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
-    return j14_landed(r);
+    return anomaly_triggered(r);
 }
 
 // 对手处于能力下降状态（任一负槽；六槽含命中，J13 同判据）。

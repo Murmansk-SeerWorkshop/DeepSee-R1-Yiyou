@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K468 · 掷点异常PP归零 + 受伤升级窗两族 —— 1457×6 + 123×6（2026-11-13，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k468，分支 feat/k468，基点 31fe17d7 含
 // K455-K463 全部先例；场景 test/scenario/scenario_8550_k468.cpp，号段 8550-8559）
@@ -151,6 +152,8 @@
 //   守卫（变异≠底本 / 还原==底本）双保险当场拦截，M3 首轮被拦实证有效。
 
 #include "common.h"
+#include "limited_skill.h"
+#include "add09_carrier.h"
 
 #include <map>
 #include <utility>
@@ -179,14 +182,6 @@ void set_storage_int_local(BattleContext* ctx, int key, int value) {
 // ── 官方属性项码 → 引擎能力等级槽（{1} 语义映射，见文件头"载体切片"节）──
 // 官方码序 0攻/1防/2特攻/3特防/4速/5命中；引擎槽序 0攻/1特攻/2防/3特防/4速/5命中。
 constexpr int kOfficialCodeToSlot[6] = {0, 2, 1, 3, 4, 5};
-
-// "落地"判据（K457 k457_anomaly_landed 直系四档）。
-bool k468_anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::CONVERTED;
-}
 
 // ══════════ 1457 {0}回合内攻击技能{1}%令对手{2}，未触发则使对手随机{3}项技能PP值归零 ══════════
 
@@ -240,7 +235,7 @@ void k468_1457_fire(BattleContext* ctx, int self, int opp, int chance, int anoma
             ctx, opp, anomaly, random_anomaly_duration(), self, chance,
             ChanceSource::Skill);
         result_code = static_cast<int>(r);
-        landed = k468_anomaly_landed(r);
+        landed = anomaly_triggered(r);
     } else {
         set_storage_int_local(ctx, audit_key_of(k1457AuditBase, self, 9), 2);
         return;

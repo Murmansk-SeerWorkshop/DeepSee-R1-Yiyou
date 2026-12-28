@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J134 · 用技吸窗族三 —— 3 宏/38 载体（2026-10-04，worktree ../agents/j134）
 //
 // 家族语义（effect_info 模板即权威；切片脚本核算 2026-10-04）：
@@ -8,7 +9,7 @@
 //     （count_boost_kinds(self)==0 → 2×{1}，"附加时"即 tick 时点动态判）。
 //   1927 [rounds,点数,分母] "{0}回合内每回合使用技能则吸取对手{1}点体力，吸取体力时
 //     若自身体力低于最大体力的1/{2}则吸取效果翻倍" —— 点数吸血（J6 2274 口径：
-//     fixed_damage 走固伤通道、按**实际扣减**回血、回血吃封回血）；低体门
+//     fixed_damage 走固伤通道、按应吸的量回血、回血吃封回血）；低体门
 //     hp < max_hp/{2} → 2×{1}。
 //   1396 [rounds,分母1,分母2,分母3] "{0}回合内每回合吸取对手最大体力的1/{1}，
 //     自身体力低于最大体力的1/{2}时转变为吸取对手最大体力的1/{3}" —— ⚠️ 模板
@@ -42,6 +43,7 @@
 //   三纯链载体精确断言）。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -56,18 +58,8 @@ int j134_boost_kinds(const BattleContext* ctx, int owner) {
     return n;
 }
 
-// 点数吸血（J6 2274 口径：固伤通道 + 按实际扣减回血）。
 int j134_drain_points(BattleContext* ctx, int owner, int opp, int points) {
-    if (!g_core || !g_core->fixed_damage || !g_core->heal_amount) {
-        return 0;
-    }
-    const int before = ctx->getPet(opp).hp;
-    (void)g_core->fixed_damage(ctx, opp, points);
-    const int dealt = before - ctx->getPet(opp).hp;
-    if (dealt > 0) {
-        (void)g_core->heal_amount(ctx, owner, dealt);
-    }
-    return dealt;
+    return absorb_hp::take(ctx, owner, opp, points, DamageKind::FIXED).lost;
 }
 
 // ── 1462 tick —— 成功用技 → {1} 固伤（无提升翻倍，附加时动态判）──

@@ -1,4 +1,6 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
+#include "add09_carrier.h"
 // 3414 混沌魔君索伦森的专属技能组（配套魂印 1011，见 soul_lib/chaos_sorensen.cpp）。
 //
 // （2026-09-18 新建。新文件而不塞进既有家族，是因为这一批 9 个 effect 全部只被 3414 一系用到，
@@ -49,20 +51,10 @@ void all_stats_down(BattleContext* ctx, int target, int delta, int actor) {
     }
 }
 
-// 异常是否**真的落地**（apply_anomaly 的四种"成功"变体）。
-// 用于"未触发则…"分支：免疫/被挡/反弹/抗性抵抗都算未触发（同 936 的口径，但把
-// 286 的"同种异常延长/覆盖"也算落地——那两种官方确实是中了）。
-bool anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::CONVERTED;
-}
-
 // ── Effect 1021 —— 对手**不处于能力提升状态**时造成的伤害提高{0}%（烈火净世击/万虚魔劫破）──
 // Args: [self, target, pct]。
 // 落 `ws.damage_add_pct`（**通用增伤·加算**通道，AMP 阶段读）：官方 L352 的判据是措辞里的
-// "**额外**"——本模板没有"额外"，故走加算通道（与 776「下N回合伤害翻倍」= 加算 +100 同族）。
+// "**额外**"——本模板没有"额外"，故走加算通道（776「下N回合伤害翻倍」是翻倍，另走独立 ×2）。
 // 条件在 SKILL_EFFECT 时点求值：等级在 SKILL_EFFECT→ATTACK_DAMAGE 之间不会再变
 //（伤害本身不改等级；暴击破防只清防御正等级，而那正发生在本技能自己的结算尾），
 // 故与"伤害结算时判定"等价。
@@ -109,12 +101,23 @@ EffectResult effect_1216_reverse_boosts_full_restore(BattleContext* ctx, const E
     }
     // 恢复**所有**体力：heal_amount 内部钳满（吃封回血与恢复效果修正）。
     g_core->heal_amount(ctx, self, max_hp_of(ctx, self));
-    // 恢复**所有** PP：pp == -1 = 无限 PP 的技能跳过（同 effect 87 口径）。
-    for (Skills& sk : pet.skills) {
-        if (sk.pp >= 0) {
-            sk.pp = sk.maxPP;
-        }
-    }
+    // effect_info 1216：恢复全部 PP，早于行动结束时的自然扣费。绑定反转者的槽，避免回给接替者。
+    const State timing = ctx->is_second_mover(self) ? State::BATTLE_SECOND_AFTER_ACTION
+                                                  : State::BATTLE_FIRST_AFTER_ACTION;
+    Effect restore(1216, 0, self, 1, EffectArgs(std::vector<int>{self, ctx->on_stage[self]}),
+        [](BattleContext* c, const EffectArgs& a) {
+            if (!c || !a.int_args || a.int_count < 2 || !g_core || !g_core->pp_restore_slot)
+                return EffectResult::kOk;
+            const int side = a.int_args[0], slot = a.int_args[1];
+            if (c->on_stage[side] == slot) {
+                for (int j = 0; j < 5; ++j)
+                    g_core->pp_restore_slot(c, side, slot, j);
+            }
+            return EffectResult::kOk;
+        });
+    auto once = std::make_unique<ContinuousEffect>(restore, timing, self, 1, ctx->roundCount);
+    once->source_id_ = 1216;
+    ctx->register_skill_effect(timing, self, std::move(once));
     return EffectResult::kOk;
 }
 
@@ -147,8 +150,7 @@ EffectResult effect_1131_random_fixed_boosted(BattleContext* ctx, const EffectAr
 
 // ── Effect 1129 —— {0}%概率伤害为{1}倍，自身处于能力提升状态时概率翻倍（诸雄之主/魔灵千星）──
 // Args: [self, target, chance, mult]。
-// "伤害为{1}倍" 落在**通用增伤·加算**通道（`ws.damage_add_pct`）：与 776「伤害翻倍」同一族
-// （官方 L352 判据是"额外"二字，本模板没有）。
+// "伤害为{1}倍" 是**额外增伤·乘算**：和 693、1021 同开时相乘（Fight Lab 混沌魔君索伦森 M3-2）。
 // ⚠️ "概率翻倍"= **概率值**翻倍（20%→40%），不是伤害倍数翻倍（用户 2026-09-13 同族口径）。
 EffectResult effect_1129_chance_damage_multiplier(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 4) {
@@ -170,9 +172,9 @@ EffectResult effect_1129_chance_damage_multiplier(BattleContext* ctx, const Effe
     if (!roll_skill_percent(*ctx, 1129, 0, self, args.int_args[1], chance)) {
         return EffectResult::kOk;
     }
-    // mult 倍 = 加算 (mult-1)*100 个百分点（×3 → +200）。
-    ctx->ws.damage_add_pct[self] += static_cast<float>((mult - 1) * 100);
-    return EffectResult::kOk;
+    // ×mult = 额外 +(mult-1)*100%。
+    return effect_set_damage_amp_extra(
+        ctx, EffectArgs(std::vector<int>{self, args.int_args[1], (mult - 1) * 100}));
 }
 
 // ── Effect 926 —— 反转自身能力下降状态，反转成功则下{0}回合先制+{1}（万虚魔劫破）──
@@ -223,7 +225,7 @@ EffectResult effect_928_break_then_anomaly_immunity(BattleContext* ctx, const Ef
     }
     ctx->grant_immunity(self, ImmunityType::ANOMALY, coverage_all(), /*anomaly_mask=*/0,
                         /*duration_rounds=*/0, /*source_id=*/928,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
+                        /*soul_immunity=*/false, EffectScope::TEAM,
                         /*counts=*/counts, /*source_effect_id=*/928);
     return EffectResult::kOk;
 }
@@ -248,7 +250,7 @@ EffectResult effect_1047_anomaly_or_drain(BattleContext* ctx, const EffectArgs& 
     if (roll_skill_percent(*ctx, 1047, 0, self, target, chance)) {
         const ApplyAnomalyResult r =
             g_core->apply_anomaly(ctx, target, anomaly, random_anomaly_duration(), self);
-        if (anomaly_landed(r)) {
+        if (anomaly_triggered(r)) {
             return EffectResult::kOk;   // 中了 → 不吸取
         }
     }

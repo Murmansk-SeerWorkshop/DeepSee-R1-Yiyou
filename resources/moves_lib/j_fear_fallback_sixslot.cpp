@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 板 J262 · 害怕兜底六槽弱化族 —— 504×8（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 504，args_num=7）：
@@ -32,6 +33,7 @@
 // 场景回归：test/scenario/scenario_5930_fear_fallback_sixslot.cpp（号段 5930-5939）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -41,11 +43,6 @@ constexpr int k504LandedAuditBase = 996504100;   // +owner：1=主句落地 / 0=
 // 官方语义序（攻,防,特攻,特防,速,命中）→ 引擎等级槽（0攻 1特攻 2防 3特防 4速 5命中）。
 constexpr int kSemanticToSlot[6] = {0, 2, 1, 3, 4, 5};
 
-bool j262_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 // ── 504 —— {0}%令对手害怕，若没有触发害怕效果，则对手{1}（六槽）──
 // int_args = [owner, target, 概率, 攻, 防, 特攻, 特防, 速, 命中]（args_num=7）。
@@ -67,7 +64,7 @@ EffectResult effect_504_fear_or_six_slot_drop(BattleContext* ctx, const EffectAr
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, target, static_cast<int>(AbnormalStatusId::Fear), random_anomaly_duration(),
         owner, chance, ChanceSource::Skill);
-    const bool landed = j262_landed(r);
+    const bool landed = anomaly_triggered(r);
     ctx->plugin_storage[k504LandedAuditBase + owner] = landed ? 1 : 0;
     if (landed) {
         return EffectResult::kOk;

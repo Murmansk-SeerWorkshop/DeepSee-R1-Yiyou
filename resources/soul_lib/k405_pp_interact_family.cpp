@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K405 PP 交互族二刀 —— effect 2475/2477/2510（3 宏 / 6 行，双行档位差，2026-11-02
 // 编排挖掘；看板 K405，a01-knight9 2026-11-03，worktree ../agents/k405；
 // 号段 7630-7639。通道=PP 总和查询=roster/skills 遍历（K398 848 pp_reduce 对手全技
@@ -10,13 +11,7 @@
 //     row2052 本体 args[0,1,1]：「自身的PP值总和每有对手的1倍，自身受到的固定伤害、
 //       百分比伤害减半1次，每次伤害最多减半8次|每回合前8次受到固定伤害、百分比伤害时，
 //       …（长子句，板行未列）…额外对其相邻精灵造成等量真实伤害|（boss无效）」
-//     row2101 伙伴行（黄金圣徒伙伴效果）args[1,1,1]：同文但「最多减半10次」「前10次」。
-//     → db[0]=档位判别位（0=本体档 8 次 / 1=伙伴档 10 次，双行唯一差异位互锚）；
-//       db[1]/db[2]=1 旗不消费（子句无数值锚，K1 纪律）。
-//     ⚠️ 第二子句（每回合前8/10次受固伤粉伤→恢复对手已损PP/自最高PP技等量失去/归0禁回/
-//       PP最低技吸1点PP+吸240体力/未减少对相邻精灵补真伤）——板行未列 → 记档跳过不产码
-//       （K403 1680/1856「板行未列子句记档」先例）；其中「相邻精灵」在 1v1 模型无对象，
-//       子句本体亦不可完整落地。
+//     row2101 伙伴档单次仍最多减半8次，前10次触发交换，详见 add18_esp.h。
 //   2477 康迪亚克 4870 两行（kind 同 [1,9]，纯 args 档位差，无需行判别）：
 //     row2057 本体 args[30,400,80,3,1]：「对手pp值总和每比自身高1倍，自身造成的攻击伤害
 //       提升30%|回合开始时，若自身存在pp值相等的技能则当回合自身技能命中后恢复所有技能
@@ -38,7 +33,7 @@
 //       T2=30，双行唯一差异位互锚）。阈值 25/20/30、×10 系数、增伤 25% 均不在 args
 //       （K381 2518/K355 2381「args 无锚数值」同款）→ tips 字面 fallback 常量锚。
 //     ⚠️ 第二子句（自身技能命中→已损PP≥5 令对手神游/<5 令对手当回合选择技损等量PP）
-//       板行未列 → 记档跳过不产码。
+//       在 EVENT_HIT 按命中时剩余值处理。
 //
 // ⚠️ 口径记档（majority reading，逐条按先例）：
 //   【双行判别】逐宏定案（看板行「双行判别方式逐宏定案记档」）：2475 以 db[0] 位判
@@ -72,7 +67,7 @@
 //   【2477② 恢复+吸取】pp_restore(自身,1,only_empty=false) 返回实际变化槽数=恢复点数
 //     （钳 maxPP、无限槽跳过、不 emit——core_api 恢复族口径）；吸取量 = db[1] -
 //     db[2]×恢复点数（≤0 不吸）；吸取=deal_pink_damage(FIXED)+heal_amount 等量
-//     （K302 拆原语），min(吸取量, 对手存量)（吸取不越存量，K302/K338 口径）。
+//     （K302 拆原语），吸取量（恢复按应吸的量，K302/K338 口径）。
 //   【2477② else 必暴】"当回合必定打出致命一击"= ROUND_START 写 ws.must_crit[own]
 //     （ws 每回合 reset；K305 实证 ROUND_START 写位有效——暴击掷点在 query_usage，
 //     事件面写不生效的 K194 坑规避）。整回合每刀必暴（majority："必定打出"无次数限）。
@@ -223,11 +218,11 @@ int pp_lost_sum(const ElfPet& pet) {
 // "存在pp值相等的技能"：有限槽两两同值（记档【2477② 相等判定】）。
 bool has_equal_pp_skills(const ElfPet& pet) {
     for (int i = 0; i < kSkillSlotCount; ++i) {
-        if (pet.skills[i].pp < 0) {
+        if (pet.skills[i].id <= 0 || pet.skills[i].pp < 0) {
             continue;
         }
         for (int j = i + 1; j < kSkillSlotCount; ++j) {
-            if (pet.skills[j].pp >= 0 && pet.skills[j].pp == pet.skills[i].pp) {
+            if (pet.skills[j].id > 0 && pet.skills[j].pp >= 0 && pet.skills[j].pp == pet.skills[i].pp) {
                 return true;
             }
         }
@@ -259,6 +254,7 @@ void set_pp_slot(BattleContext* ctx, int side, int slot, int value) {
 // ════════════════ 2475 埃斯宾诺：PP 总和倍数 → 受固伤/粉伤减半票 ════════════════
 
 // enter(early)：接线粉伤 REDUCE_EXTRA 票（一场一次；team 条目不随切换失效）。
+#include "add18_esp.h"
 EffectResult k2475_arm(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1) {
         return EffectResult::kOk;
@@ -268,6 +264,7 @@ EffectResult k2475_arm(BattleContext* ctx, const SoulNodeArgs& a) {
         return EffectResult::kOk;   // early 双触发防重（K391/K399 同款）
     }
     ctx->plugin_storage.emplace(kWire2475 + owner, 1);
+    add18_exchange(ctx, owner);
     ctx->register_default_pink_effect(
         PinkDamagePhase::REDUCE_EXTRA, owner,
         [owner](BattleContext* c, int bucket_owner) {
@@ -288,15 +285,7 @@ EffectResult k2475_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (tickets <= 0) {
                 return;   // 0 倍 → 无票（含对手 PP 打光保守档）
             }
-            // 档位：db[0]==1 → 伙伴档 10 次，否则本体档 8 次（记档【双行判别】）。
-            const int slot = c->find_pet_with_soulmark(owner, 2475);
-            int cap = k2475CapBody;
-            if (slot >= 0 && slot <= 5) {
-                const std::vector<int>& db =
-                    c->seerRobot[owner].elfPets[slot].soulMark.args.owned_int_args;
-                cap = (!db.empty() && db[0] == 1) ? k2475CapPartner : k2475CapBody;
-            }
-            const int halvings = (tickets < cap) ? tickets : cap;
+            const int halvings = std::min(tickets, k2475CapBody);
             for (int i = 0; i < halvings; ++i) {
                 p.final /= 2;   // "减半 N 次"逐步取整（记档【2475 相位】）
             }
@@ -381,23 +370,14 @@ EffectResult k2477_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (drain <= 0) {
                 return;   // 恢复点数吃满递减 → 不吸（majority：负量无效）
             }
-            const int opp = 1 - owner;
-            const int foe_hp = c->getPet(opp).hp;
-            if (foe_hp <= 0) {
-                return;
-            }
-            if (drain > foe_hp) {
-                drain = foe_hp;   // 吸取不越存量（K302/K338 口径）
-            }
-            (void)g_core->deal_pink_damage(c, opp, drain, DamageKind::FIXED, owner);
-            (void)g_core->heal_amount(c, owner, drain);
+            (void)g_core->drain_hp_amount(c, owner, 1 - owner, drain);
         });
     return EffectResult::kOk;
 }
 
 // ════════════════ 2510 莱布缇 ════════════════════════════════════════════════
 
-// ROUND_END：逐槽随机重置 [m,n] → 总和分档：护罩+增伤窗 / 护盾+免异常窗。
+// OLD_ROUND_END_2：逐槽随机重置 [m,n] → 总和分档：护罩+增伤窗 / 护盾+免异常窗。
 EffectResult k2510_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || !g_core || a.owner < 0 || a.owner > 1) {
         return EffectResult::kOk;
@@ -427,15 +407,21 @@ EffectResult k2510_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
     }
     int lo = (m < n) ? m : n;   // 无序区间（中盘倒挂 majority，记档）
     int hi = (m < n) ? n : m;
-    // 逐槽随机重置（分别随机；组合写值，记档【2510 逐槽写值】）。
+    // 实测。2510 对每格分别抽值，招式和上限未公开时仅估本轮合计。
+    // 不写空格，不据此猜招式或已损 PP。整队的实缺格及无限 PP 仍跳过。
+    const bool partial = self.soulmark_storage.count(992510040) != 0;
+    int sum = 0;
     for (int slot = 0; slot < kSkillSlotCount; ++slot) {
-        if (self.skills[slot].pp < 0) {
-            continue;   // 无限 PP 槽不动
-        }
+        const auto& skill = self.skills[slot];
+        if (skill.pp < 0 || (skill.id <= 0 && !partial)) continue;
         const int value = choose_soul_range(*ctx, 2510, 0, owner, owner, lo, hi);
-        set_pp_slot(ctx, owner, slot, value);
+        if (skill.id <= 0) {
+            sum += value;
+        } else {
+            set_pp_slot(ctx, owner, slot, value);
+            sum += skill.pp;
+        }
     }
-    const int sum = pp_sum(self);
     write_int(ctx, k2510AuditSum + owner, sum);   // 审计槽（F9 782）
     // 档位阈值（db[1] 判别，记档【双行判别】）。
     const HostRow row = host_row(ctx, a, 2510);
@@ -512,6 +498,22 @@ EffectResult k2510_arm(BattleContext* ctx, const SoulNodeArgs& a) {
         return EffectResult::kOk;
     }
     ctx->plugin_storage.emplace(kWire2510 + owner, 1);
+    // effect_icon 2105，命中时取所用槽实际已损 PP。监听随队，换人后核印。
+    ctx->event_center_.register_watcher(EventType::EVENT_HIT, owner, ctx->roundCount, 0, false,
+        [owner](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != owner || c->is_boss_challenge || !onstage_has_soul_mark(c,owner,2510)) return;
+            const int i=c->roundChoice[owner][1], foe=1-owner;
+            if (i<0 || i>=5) return;
+            const auto& sk=c->getPet(owner).skills[i];
+            if (sk.pp<0) return;
+            const int lost=sk.maxPP-sk.pp;
+            if (lost>=5) {
+                g_core->apply_anomaly_checked(c,foe,39,random_anomaly_duration(),owner,100,ChanceSource::SoulMark);
+            } else if (lost>0 && c->roundChoice[foe][0]==1) {
+                const int j=c->roundChoice[foe][1];
+                if (j>=0 && j<5) set_pp_slot(c,foe,j,std::max(0,c->getPet(foe).skills[j].pp-lost));
+            }
+        },WatcherScope::TEAM,ctx->watcher_valid_id[owner],2510);
     ctx->register_default_pink_effect(
         PinkDamagePhase::AMP, owner,
         [owner](BattleContext* c, int bucket_owner) {
@@ -555,6 +557,6 @@ SOUL_PROGRAM(2510, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k2510_arm,
                     SOUL_NODE(State::BATTLE_ROUND_START, &k2510_round_start,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE,
                               /*boss_invalid=*/true),
-                    SOUL_NODE(State::BATTLE_ROUND_END, &k2510_round_end,
+                    SOUL_NODE(State::BATTLE_OLD_ROUND_END_2, &k2510_round_end,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE,
                               /*boss_invalid=*/true)});

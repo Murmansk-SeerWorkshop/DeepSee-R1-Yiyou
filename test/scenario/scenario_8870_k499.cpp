@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 场景 8870 —— K499 自身强化翻倍姊妹双族（537×5 + 653×5，
 // moves_lib/k499_boost_doubling_family.cpp）
 //（2026-11-23，worktree ~/.agent-workspaces/workspaces/sbs-local/k499；号段 8870-8879）
@@ -218,9 +219,7 @@ int main() {
         std::cout << "  [T8870.e] 537 全槽载体翻倍 通过\n";
     }
 
-    // ══ T8870.f 537 AT_CAP 拒写：自身预置全槽 +5，对手提升门开 → 翻倍 +2 →
-    //    5+2=7 越界 → 内核 AT_CAP **整次拒写**（非钳写）→ 全槽钉 5。基量假说
-    //    （翻倍被摘）下 +1→6 合法写入 → 红——本腿同时是翻倍判别面。══
+    // T8870.f 术语八 L19、28：末日宣战 22768 行参 [1,1,0,1,1,0]，翻倍后四项到 +6，特攻与命中没有加成。
     {
         ScenarioBattle b(make_party(carrier_pet(1, "宣f", kEndWar, 300, 100)),
                          make_party(plain_pet(2, "对f", 100, 1)));
@@ -231,8 +230,8 @@ int main() {
         }
         inject_level(ctx, 1, kAtk, 2);
         run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::NONE, 0);
-        check_levels(ctx, 0, {5, 5, 5, 5, 5, 5}, "T8870.f 537 AT_CAP 拒写钉 5");
-        std::cout << "  [T8870.f] 537 AT_CAP 拒写（翻倍判别面） 通过\n";
+        check_levels(ctx, 0, {6, 5, 6, 6, 6, 5}, "T8870.f 537 四项到顶，两项不变");
+        std::cout << "  [T8870.f] 537 四项到顶，两项不变 通过\n";
     }
 
     // ══ T8870.g 537 STAT_BOOST 封锁：自身"无法处于能力提升状态"（索伦森 1011

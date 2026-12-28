@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // H 组 H4 · 高低伤/残留族 —— 506×26 / 508×26 / 135×22 / 545×21（2026-09-30，worktree ../agents/h4）
 //
 // 家族语义（effect_info 模板即权威；4399 双源逐字验证）：
@@ -148,12 +149,11 @@ EffectResult effect_545_high_damage_anomaly_window(BattleContext* ctx, const Eff
     if (!g_core || !g_core->apply_anomaly_checked) {
         return EffectResult::kOk;
     }
-    // duration={0}：register 起算 current-register>=duration 撤 → 恰 [R, R+{0}-1]
-    // 含当回合（InRounds 口径与 766/850 一致）。
+    const int start = ctx->round_effect_start_round(self, rounds, EffectWindowKind::InRounds);
     ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
-        [self, opp, threshold, anomaly](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != self || ev.amount <= threshold) {
+        EventType::EVENT_TAKE_DAMAGE, self, start, rounds, /*once=*/false,
+        [self, opp, threshold, anomaly, start, epoch = ctx->round_effect_valid_id[self]](BattleContext* c, const BattleEvent& ev) {
+            if (!c || c->roundCount < start || c->round_effect_valid_id[self] != epoch || ev.target != self || ev.amount <= threshold) {
                 return;   // 只认自己挨的打且高于阈值（每次受伤各判一次）
             }
             if (!g_core || !g_core->apply_anomaly_checked) {
@@ -162,7 +162,7 @@ EffectResult effect_545_high_damage_anomaly_window(BattleContext* ctx, const Eff
             (void)g_core->apply_anomaly_checked(c, opp, anomaly, random_anomaly_duration(),
                                                 self, /*chance_pct=*/100, ChanceSource::Skill);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[self], 545);
     return EffectResult::kOk;
 }
 

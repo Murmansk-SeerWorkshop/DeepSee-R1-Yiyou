@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J75 · 消双方回合族 —— 1414×17 / 1139×17（2026-10-03，worktree ../agents/j75）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -65,8 +66,18 @@ EffectResult effect_1414_break_both_then_anomaly(BattleContext* ctx, const Effec
                      1414, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1414, args,
                      "需要 异常码 ∈ [0,43]");
+    const int prior_epoch = ctx->round_effect_valid_id[owner];
     if (!j75_break_both_rounds(ctx, owner, opp)) {
         return EffectResult::kOk;   // "消除成功"门槛（双方都无回合类效果/免断 → 不触发）
+    }
+    // 1414 消除旧窗口。本轮同一动作还未执行的子句应继续执行。
+    // 当前桶按键顺序遍历，只同步版本，不复制节点，不重放已执行的子句。
+    if (prior_epoch != ctx->round_effect_valid_id[owner]) {
+        for (const auto& [key, node] : ctx->skills_effects.at(ctx->currentState, owner)) {
+            if (node->valid_id_ == prior_epoch && node->isActionOneShot() &&
+                node->getRegisteredRound() == ctx->roundCount)
+                node->valid_id_ = ctx->round_effect_valid_id[owner];
+        }
     }
     const int duration = random_anomaly_duration();
     j75_apply_one(ctx, owner, opp, anomaly, duration);
@@ -94,19 +105,27 @@ EffectResult effect_1139_break_both_dual_anomaly(BattleContext* ctx, const Effec
     // 双侧附加：对手 {1} / 自身 {2}，各 {0} 回合指定时长（547 同款，非 random_duration）。
     j75_apply_one(ctx, owner, opp, a_opp, rounds);
     j75_apply_one(ctx, owner, owner, a_self, rounds);
-    // 自身 {2} 解除（自然到期）→ 回满（2038 星盘族口径；once、长窗 9 回合）。
-    const int r0 = ctx->roundCount;
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_ANOMALY_EXPIRED, owner, r0, /*duration_rounds=*/9,
-        /*once=*/true,
-        [owner, a_self](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != owner || ev.amount != a_self || !g_core
-                || !g_core->heal_amount) {
-                return;
+    // 1139 在自身异常解除的那轮结算，下轮选招前已恢复。换下不传给接替者。
+    if (!g_core->has_active_anomaly(ctx,owner,a_self)) return EffectResult::kOk;
+    auto& mem = ctx->getPet(owner).on_stage_storage;
+    mem[11393886] = a_self;
+    if (mem.contains(11393887)) return EffectResult::kOk;
+    mem[11393887] = 1;
+    auto st = State::BATTLE_ROUND_COMPLETION;
+    Effect check(1139,0,owner,-1,EffectArgs(std::vector<int>{owner}),
+        [](BattleContext* c,const EffectArgs& a) {
+            int s = a.int_args[0];
+            auto& m = c->getPet(s).on_stage_storage;
+            if (!m.contains(11393886)) return EffectResult::kOk;
+            int status = any_int_or(m.at(11393886));
+            if (g_core->get_abnormal_status_end_round(c,s,status) <= c->roundCount+1) {
+                m.erase(11393886);
+                heal_max_hp_fraction(c,s,1);
             }
-            (void)heal_max_hp_fraction(c, owner, 1);   // 恢复全部（内部钳满）
-        },
-        WatcherScope::TEAM);
+            return EffectResult::kOk;
+        });
+    auto ce = std::make_unique<ContinuousEffect>(check,st,owner,-1,ctx->roundCount);
+    ctx->passive_effects.register_effect(st,owner,std::move(ce),ctx->round_effect_valid_id[owner]);
     return EffectResult::kOk;
 }
 

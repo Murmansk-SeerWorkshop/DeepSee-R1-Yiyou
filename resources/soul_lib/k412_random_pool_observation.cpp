@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K412 随机触发池/事象观测族 —— effect 2514/2520（2 宏 / 4 行，双行档位差，
 // 看板 K412 复杂族 2026-11-04，a01-k412，worktree ../agents/k412；号段 7720-7729。
 // 通道=2514 随机池选取（roll+池索引+审计槽申报 K662）+触发项数递增账本+各效果原语
@@ -33,10 +34,7 @@
 //       的1/4（row2108:1/3 且下回合技能先制+1）」。
 //
 // ⚠️ 划界/口径记档（majority reading，按 K409/K406/K405 板行-段位对齐先例）：
-//   1.【2520 段③跳过】板行 2520 通道只列「致死拦截+复活 / 退出时消强消回合 /
-//     「记录当回合」账本」三件，段③（特攻速度+1/附加特攻值%百分比伤害/回血 1|1/3/
-//     先制+1）板行未引 → 记档跳过不产码（K409 1398 燃血段/K406 1463 seg3 直系先例）；
-//     其行参位 db[0..4] 解码备档不消费。
+//   1. 2520 段③按行参区分原版、伙伴版，战斗阶段结束结算，下回合兑现。
 //   2.【2514 窗语义】「2回合内」自触发（自身用技=必然"先出手"分支）→ InRounds 口径
 //     生效 [R, R+N-1]=[R, R+1]（continuousEffect.h 回合数窗口家族引擎级通用规则）：
 //     until=roundCount+1，ROUND_START 重写条件 until>0 && until>=roundCount（0 键=
@@ -64,7 +62,7 @@
 //     内写血自然否决死亡漏斗）；秒杀通道（EVENT_HP_TO_ZERO）与体力修正通道**不在本
 //     信号面**（event_center.h 既定口径，记档）。复活血量：官方未给 → 「重生=满状态」
 //     通例回满（K11 304/K384 1725 记档直系）；观测退出后死亡登记复位由 revive_pet
-//     原语承担。事象观测=战斗开始时进入（enter 且 roundCount==0，字面「战斗开始时」
+//     原语承担。事象观测=战斗开始时进入（仅开场在场，字面「战斗开始时」
 //     ——再登场不重入，记档）；退出即永久（obs_consumed 一次性，无「每场一次」字样
 //     但观测已退出，字面自洽）。
 //   8.【2520 记录账本】「当回合」=逐回合记录：自身首个异常=EVENT_ANOMALY_APPLIED
@@ -97,6 +95,7 @@
 // 场景回归：test/scenario/scenario_7720_random_pool_observation.cpp（7720-7729）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -124,6 +123,9 @@ constexpr int k2520Obs = 1;          // 事象观测中（1=观测中）
 constexpr int k2520ObsUsed = 2;      // 观测已退出（一次性，永久）
 constexpr int k2520RecAnom = 3;      // 当回合记录的异常 id +1（0=未记录；+1 避 0=麻痹歧义）
 constexpr int k2520RecRound = 4;     // 记录发生回合
+// DES 529：观测中缺少记录时，用对方所中异常、自身用技类型补足。本次在场有效。
+constexpr int kObsAnomaly = k2520Base + 5;
+constexpr int kObsType = k2520Base + 6;
 
 // 免疫票 source_id（RuleCenter 句柄复用键；9902514xx 段全库 grep 无撞）
 constexpr int k2514SidHealBase = 990251410;
@@ -418,14 +420,14 @@ int used_skill_type(BattleContext* ctx, int side) {
 }
 
 // enter（early）：双 watcher 接线（一场一次）+ 战斗开始时进入事象观测（记档7：
-// 字面「战斗开始时」→ 仅 battle 起始回合的入场置位，再登场不重入）。
+// 字面「战斗开始时」→ 仅开场在场时置位，再登场不重入）。
 EffectResult k412_2520_enter(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1) {
         return EffectResult::kOk;
     }
     const int owner = a.owner;
     const int base = k2520Base + owner * kOwnerStride;
-    if (ctx->roundCount == 0 && read_int(ctx, base + k2520ObsUsed) == 0) {
+    if (ctx->currentState == State::OPERATION_ENTER_EXIT_STAGE && read_int(ctx, base + k2520ObsUsed) == 0) {
         write_int(ctx, base + k2520Obs, 1);   // 战斗开始时进入事象观测
     }
     if (read_int(ctx, base + k2520Wired) == 1) {
@@ -466,6 +468,14 @@ EffectResult k412_2520_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             }
         },
         WatcherScope::TEAM);
+    // 529 后半句缺动词，按「使用后记录」处理，实际使用才补录。
+    ctx->event_center_.register_watcher(EventType::EVENT_SKILL_USED, owner, ctx->roundCount, 0, false,
+        [owner, base](BattleContext* c, const BattleEvent& e) {
+            if (e.actor != owner || !onstage_has_soul_mark(c, owner, kMark2520)
+                || read_int(c, base + k2520Obs) != 1 || foe_executed_this_round(c, 1-owner)) return;
+            auto& data = c->getPet(owner).on_stage_storage;
+            data.try_emplace(kObsType, int(c->ws.skill_type_view[owner]) + 1);
+        }, WatcherScope::TEAM);
     // ② 记录账本 watcher：自身首个进入的异常（每回合首条；易燃转化缺载荷补丁，记档8）。
     ctx->event_center_.register_watcher(
         EventType::EVENT_ANOMALY_APPLIED, owner, ctx->roundCount,
@@ -474,16 +484,14 @@ EffectResult k412_2520_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             if (!c || !g_core || !g_core->has_active_anomaly) {
                 return;
             }
-            if (ev.target != owner) {
-                return;
-            }
-            if (!onstage_has_soul_mark(c, owner, kMark2520)) {
-                return;
-            }
+            if (!onstage_has_soul_mark(c, owner, kMark2520)) return;
             const int base = k2520Base + owner * kOwnerStride;
             if (read_int(c, base + k2520RecRound) == c->roundCount
-                && read_int(c, base + k2520RecAnom) > 0) {
-                return;   // 本回合已记录「首个」
+                && read_int(c, base + k2520RecAnom) > 0) return;
+            if (ev.target != owner) {
+                if (ev.target == 1-owner && read_int(c, base+k2520Obs) == 1)
+                    c->getPet(owner).on_stage_storage.try_emplace(kObsAnomaly, ev.amount+1);
+                return;
             }
             int anomaly = ev.amount;
             if (anomaly == 0
@@ -518,17 +526,23 @@ EffectResult k412_2520_on_skill_hit(BattleContext* ctx, const SoulNodeArgs& a) {
     const int opp = 1 - owner;
     const int rec_plus = read_int(ctx, base + k2520RecAnom);
     const int rec_round = read_int(ctx, base + k2520RecRound);
-    const bool rec_active = rec_plus > 0 && rec_round == ctx->roundCount;
+    const bool observing = read_int(ctx, base + k2520Obs) == 1;
+    auto& data = ctx->getPet(owner).on_stage_storage;
+    auto saved = [&](int key) {
+        auto it = data.find(key);
+        return observing && it != data.end() ? any_int_or(it->second) - 1 : -1;
+    };
+    const int rec_anomaly = rec_plus > 0 && rec_round == ctx->roundCount
+        ? rec_plus - 1 : saved(kObsAnomaly);
+    const int rec_type = foe_executed_this_round(ctx, opp) ? used_skill_type(ctx, opp) : saved(kObsType);
     bool matched = false;
-    if (rec_active && foe_executed_this_round(ctx, opp)) {
-        const int rec_anomaly = rec_plus - 1;
-        const int rec_type = used_skill_type(ctx, opp);
+    if (rec_anomaly >= 0) {
         const int own_type = used_skill_type(ctx, owner);
         if (rec_type >= 0 && own_type >= 0 && rec_type == own_type) {
-            matched = true;
-            (void)g_core->apply_anomaly_checked(
+            const auto result=g_core->apply_anomaly_checked(
                 ctx, opp, rec_anomaly, random_anomaly_duration(), owner,
                 /*chance_pct=*/100, ChanceSource::SoulMark);
+            matched=anomaly_triggered(result);
         }
     }
     if (!matched) {
@@ -538,6 +552,33 @@ EffectResult k412_2520_on_skill_hit(BattleContext* ctx, const SoulNodeArgs& a) {
             random_anomaly_duration(), owner, /*chance_pct=*/100,
             ChanceSource::SoulMark);
     }
+    return EffectResult::kOk;
+}
+
+// effect_icon 2100/2108。战斗阶段结束与回合结束时分别结算。
+EffectResult observation_bonus(BattleContext* c,const SoulNodeArgs& a){
+    int s=a.owner;
+    if(!onstage_has_soul_mark(c,s,2520)||c->getPet(s).hp<=0)return EffectResult::kOk;
+    const auto& row=c->getPet(s).soulMark.args.owned_int_args;
+    if(row.size()<5||row[2]<=0)return EffectResult::kOk;
+    if(c->has_any_active_abnormal_status(1-s)){
+        g_core->stat_change(c,s,1,row[4]);
+        g_core->stat_change(c,s,4,row[4]);
+        c->event_center_.register_watcher(EventType::EVENT_SKILL_USED,s,c->roundCount+1,1,false,
+            [s,pct=row[0],next=c->roundCount+1](BattleContext* b,const BattleEvent& e){
+                if(e.actor==s&&b->roundCount==next)
+                    g_core->deal_pink_damage(b,1-s,b->ws.getTempAbilityValue(s,NumericalPropertyIndex::SPECIAL_ATTACK)*pct/100,
+                                             DamageKind::PERCENT_VALUE,s);
+            },WatcherScope::ON_STAGE,c->watcher_valid_id[s],2520);
+    }else{
+        g_core->heal_amount(c,s,resolve_pet_max_hp(c->getPet(s))*row[1]/row[2]);
+        if(row[3])write_int(c,992520800+s,c->roundCount+1);
+    }
+    return EffectResult::kOk;
+}
+EffectResult observation_priority(BattleContext* c,const SoulNodeArgs& a){
+    if(c->plugin_storage.contains(992520800+a.owner)&&read_int(c,992520800+a.owner)==c->roundCount)++c->ws.preemptive_level[a.owner];
+    erase_int(c,992520800+a.owner);
     return EffectResult::kOk;
 }
 
@@ -583,7 +624,7 @@ SOUL_PROGRAM(kMark2514, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k412_2514
                               /*once=*/false, /*early=*/false, SoulScope::STAGE,
                               /*boss_invalid=*/true)});
 SOUL_PROGRAM(kMark2520, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k412_2520_enter,
-                              /*once=*/false, /*early=*/true, SoulScope::STAGE,
+                              /*once=*/false, /*early=*/true, SoulScope::ROSTER,
                               /*boss_invalid=*/true),
                          SOUL_NODE(State::BATTLE_FIRST_ON_SKILL_HIT, &k412_2520_on_skill_hit,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE,
@@ -591,6 +632,8 @@ SOUL_PROGRAM(kMark2520, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k412_2520
                          SOUL_NODE(State::BATTLE_SECOND_ON_SKILL_HIT, &k412_2520_on_skill_hit,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE,
                               /*boss_invalid=*/true),
-                         SOUL_NODE(State::BATTLE_ROUND_END, &k412_2520_round_end,
+                         SOUL_NODE(State::BATTLE_ROUND_END, &observation_bonus,false,false,SoulScope::STAGE,true),
+                         SOUL_NODE(State::BATTLE_FIRST_MOVE_RIGHT,&observation_priority,false,false,SoulScope::STAGE,true),
+                         SOUL_NODE(State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END, &k412_2520_round_end,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE,
                               /*boss_invalid=*/true)});

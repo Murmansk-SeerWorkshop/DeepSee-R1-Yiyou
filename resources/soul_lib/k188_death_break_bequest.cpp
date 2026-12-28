@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K188 死亡消回合+下只减伤族 —— effect 983（1 宏 / 2 行）
 //                                                                          （2026-10-07，worktree ../agents/k188）
 //
@@ -140,7 +141,7 @@ EffectResult soulmark_983_death(BattleContext* ctx, const EffectArgs& args) {
                 if (pct2 <= 0) {
                     return;
                 }
-                d.final -= d.final * pct2 / 100;
+                d.reduce_general(pct2);
                 stor_set(c, k983BequestCounts + owner, remain - 1);
             });
     }

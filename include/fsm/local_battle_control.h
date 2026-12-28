@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef SBS_LOCAL_BATTLE_CONTROL_H
 #define SBS_LOCAL_BATTLE_CONTROL_H
 
@@ -36,7 +37,8 @@ public:
     };
 
     OpenResult start(const std::array<SeerRobot, 2>& robots, unsigned int seed,
-                     int max_rounds = 0, bool effect_arg_fail_fast = false);
+                     int max_rounds = 0, bool effect_arg_fail_fast = false, bool pvp = false,
+                     BattleFsm::LogMode log_mode = BattleFsm::LogMode::Normal);
     OpenResult clone(Id source);
     // One read-only shadow per source. The shadow ID remains inspectable on
     // divergence until closed; it never accepts its own submissions.

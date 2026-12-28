@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J167 · 未触发兜底窗族 —— 2 宏/21 载体（2026-10-04，worktree ../agents/j167）
 //
 // 家族语义（effect_info 模板即权威；切片脚本核算 2026-10-04）：
@@ -32,17 +33,12 @@
 // 场景回归：test/scenario/scenario_2680_fallback_window2.cpp（号段 2680-2689）。
 
 #include "common.h"
+#include "limited_skill.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
-
-// 申报制"落地"三档（j14_landed 同口径）。
-bool j167_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 // ── 1353 tick —— 先手出手 → 申报异常；未触发 → 断对手回合 ──
 EffectResult j167_1353_tick(BattleContext* ctx, const EffectArgs& args) {
@@ -58,9 +54,15 @@ EffectResult j167_1353_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!executed_skill_this_round(ctx, self)) {
         return EffectResult::kOk;   // 本回合没出手
     }
+    limited_skill::responded(ctx, self, 1353);
+    // 每轮按行动顺序判断。后手也属于未触发（effect_des 319）。
+    if (ctx->is_second_mover(self)) {
+        (void)g_core->break_round_effects(ctx,opp);
+        return EffectResult::kOk;
+    }
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), self, chance, ChanceSource::Skill);
-    if (j167_landed(r)) {
+    if (anomaly_triggered(r)) {
         return EffectResult::kOk;
     }
     (void)g_core->break_round_effects(ctx, opp);   // 未触发 → 消除对手回合类
@@ -80,9 +82,10 @@ EffectResult effect_1353_first_roll_break(BattleContext* ctx, const EffectArgs& 
                      "需要 回合/概率 > 0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(args.int_args[4]), 1353, args,
                      "异常码越界（≤43）");
-    if (!acting_side_is_first(ctx)) {
-        return EffectResult::kOk;   // 先手门（先短路后掷骰，SKILL_EFFECT 域）
-    }
+    limited_skill::otherwise(ctx, self, 1353, args.int_args[2], {},
+        [](BattleContext* c, int s, int foe, const int* p) {
+            g_core->break_round_effects(c, foe);
+        });
     for (const State st :
          {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
         register_round_effect(ctx, st, self, 1353, args.int_args[2],
@@ -108,7 +111,7 @@ void j167_1427_round(BattleContext* ctx, int self, int chance, int down) {
             if (d.defenderId != self || !d.isRed || d.final <= 0) {
                 return;
             }
-            d.final -= d.final * down / 100;   // 受到的伤害 -{down}%（batch_c 同款整除）
+            d.reduce_general(down);   // 受到的伤害 -{down}%（batch_c 同款整除）
         });
 }
 

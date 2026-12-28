@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+// 实测：未消除不补，消除后异常未生效才补。
 #include <utils/sbs_rand.h>
 // 场景 090 —— 克雷弗德 4644：德莱赫默伴生构造系统 + 协议四技 + 超越式
 //
@@ -15,7 +17,7 @@
 //   J. 调和式·进化律：附加攻速总和百分比粉伤 10%→25%→40% 递增封顶
 //   K. 与混沌魔君索伦森(1011)交互：反弱成功后 0 弱化被"压回与自身相同"，龙威照发；
 //      索全属性-6 减无可减（AT_FLOOR）→ 2026-10-25 口径：反馈未成功、龙威不发
-//   L. 核威强袭多属性：混沌次元被电均值 2×=600、远古战斗被机械均值 2×=600
+//   L. 核威强袭多属性：混沌次元被电翻到 4×=1200、远古战斗被机械翻到 4×=1200
 //      （属性直伤；J322 2026-11-05 聚合口径改官方算术平均——原"相乘"4×=1200 作废，
 //       电→混沌/电→次元、机械→远古/机械→战斗 四格均 2.0，均值即 2×）
 //   M. 构造III 不消耗 PP，但 0 PP 依然不可选（免消耗不豁免选择门）
@@ -331,8 +333,8 @@ int main() {
         CHECK_EQ(x2.ability_levels[0][0], 2, "F2 半血 → 强化翻倍 +2");
         CHECK_EQ(x2.getPet(0).hp, self_before + 600, "F2 半血 → 吸取翻倍 600");
 
-        // F3：对手厚护罩把吸取全吸掉 → 体力没变 = "未受到固伤" → +240 真伤，护罩照扣
-        //     （用户 2026-09-20 实测口径："未受到"看结果体力；回血也不发生）
+        // F3：对手厚护罩把吸取全吸掉 → 不是伤害免疫，不加真伤；护罩照扣，自己照回 300
+        //     （术语一：吸取不因对手护罩变少，附加真伤看免疫判定）
         std::array<ElfPet, 6> own3 = {crawford({kProto3, kPlain, kPlain, kPlain, kPlain}),
                                       plain_pet(), plain_pet(), plain_pet(), plain_pet(),
                                       plain_pet()};
@@ -341,13 +343,14 @@ int main() {
         BattleContext& x3 = b3.ctx();
         x3.getPet(1).hood_bank_.add(0, 500, /*source_id=*/7, 0);   // 厚护罩：足够吸掉 300
         const int opp3_before = x3.getPet(1).hp;
+        x3.getPet(0).hp -= 500;   // 留出回血空间
         const int self3_before = x3.getPet(0).hp;
         b3.submit_operation(0, BattleFsm::ActionType::SELECT_SKILL, 0);
         b3.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 0);
         b3.drive();
-        CHECK_EQ(x3.getPet(1).hp, opp3_before - 240, "F3 吸取被护罩全吸 → 体力没变 → +240 真伤");
+        CHECK_EQ(x3.getPet(1).hp, opp3_before, "F3 护罩吸收不算免疫 → 不加真伤");
         CHECK_EQ(x3.getPet(1).hood_bank_.total(), 200, "F3 护罩照扣 300");
-        CHECK_EQ(x3.getPet(0).hp, self3_before, "F3 没吸到 → 自身不回血（对手行动无伤害，同 F1 口径）");
+        CHECK_EQ(x3.getPet(0).hp, self3_before + 300, "F3 自己照回应吸的 300");
         std::cout << "  [F] 协议III·维 通过\n";
     }
 
@@ -416,7 +419,7 @@ int main() {
         b2.drive();
         CHECK_EQ(x2.getPet(0).skills[0].pp, x2.getPet(0).skills[0].maxPP,
                  "H2 ≥2 构造：本技能不消耗 PP（构造III 复读）");
-        CHECK(reduce_sum(x2, 0) >= 50, "H2 构造II 复读 → -50% 写入己方防守桶");
+        CHECK(crawford_pub_opp_reduce(x2.plugin_storage, 0), "H2 构造II 复读 → 对手下次攻击 -50% 待生效");
         CHECK(x2.ws.damage_add_pct[0] > 49.0f, "H2 构造IV 复读 → +50% 增伤（含激发 30 则更大）");
         CHECK_EQ(x2.ws.view_levels[0][0], -2, "H2 AFTER_ACTION 还原自身视图");
         CHECK_EQ(x2.ws.view_levels[1][0], 2, "H2 AFTER_ACTION 还原对手视图");
@@ -527,13 +530,16 @@ int main() {
         CHECK(all_levels_eq(x, 1, -2), "K1 反弱成功：索伦森 -1 → -2");
         CHECK(all_levels_eq(x, 0, -2), "K1 索魂印发力：克雷清零后的 0 被压回与自身相同的 -2");
 
-        // 龙威（对手下1次使用的技能无效）：清掉疲惫后索出招 → 被无效（克雷零掉血）
-        core_api().dispel_active_anomalies(&x, 1);
+        // 不存在可消的提升，下一招只因反馈成功的龙威无效。
+        CHECK(!x.has_active_abnormal_status(1,kFatigue), "K1 未消到强化，索伦森没有疲惫");
+        // 37354 的 1876 只封下 1 次（克雷弗德 M1-4）。第一轮没有疲惫，
+        // 索能尝试普通技能，消耗唯一一次龙威。第二轮撞击照常，双方没有穿盔。
         const int hp_before = x.getPet(0).hp;
+        CHECK_EQ(hp_before, own[0].hp, "K1 第一轮索出招被唯一一次龙威挡住");
         b.submit_operation(0, BattleFsm::ActionType::SELECT_SKILL, 1);   // 撞击
         b.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 0);
         b.drive();
-        CHECK_EQ(x.getPet(0).hp, hp_before, "K1 反馈成功的龙威：索伦森下次技能无效（零掉血）");
+        CHECK(x.getPet(0).hp < hp_before, "K1 第二轮龙威已用尽，索的撞击生效");
 
         // K2：索全属性-6 减无可减——stat_drop 全 AT_FLOOR → 2026-10-25 口径：反馈未成功
         // → 龙威不发（索下次技能正常生效）
@@ -566,7 +572,7 @@ int main() {
     // L. 核威强袭多属性：300 点 × 最高克制倍数的属性直伤
     // ════════════════════════════════════════════════════════════════
     {
-        // L1：守方混沌次元 {chaos,dimension}：电→混沌 2.0 / 电→次元 2.0 均值 → 600（J322）
+        // L1：守方混沌次元 {chaos,dimension}：电→混沌 2.0 / 电→次元 2.0 都克制翻到 4 倍 → 1200
         std::array<ElfPet, 6> own = {crawford({kPlain, kPlain, kPlain, kPlain, kPlain}),
                                      plain_pet(), plain_pet(), plain_pet(), plain_pet(),
                                      plain_pet()};
@@ -581,10 +587,10 @@ int main() {
         b.submit_operation(0, BattleFsm::ActionType::SELECT_SKILL, 0);
         b.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 0);
         b.drive();
-        CHECK_EQ(hp_before - x.getPet(1).hp, 600,
-                 "L1 混沌次元被电 → 300×2 = 600（两格 2.0 均值，J322 口径）");
+        CHECK_EQ(hp_before - x.getPet(1).hp, 1200,
+                 "L1 混沌次元被电 → 300×4 = 1200（两格 2.0 翻到 4 倍）");
 
-        // L2：守方远古战斗 {ancient,fight}：机械→远古 2.0 / 机械→战斗 2.0 均值 → 600（J322）
+        // L2：守方远古战斗 {ancient,fight}：机械→远古 2.0 / 机械→战斗 2.0 都克制翻到 4 倍 → 1200
         std::array<ElfPet, 6> own2 = {crawford({kPlain, kPlain, kPlain, kPlain, kPlain}),
                                       plain_pet(), plain_pet(), plain_pet(), plain_pet(),
                                       plain_pet()};
@@ -599,8 +605,8 @@ int main() {
         b2.submit_operation(0, BattleFsm::ActionType::SELECT_SKILL, 0);
         b2.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 0);
         b2.drive();
-        CHECK_EQ(hp_before2 - x2.getPet(1).hp, 600,
-                 "L2 远古战斗被机械 → 300×2 = 600（两格 2.0 均值，J322 口径）");
+        CHECK_EQ(hp_before2 - x2.getPet(1).hp, 1200,
+                 "L2 远古战斗被机械 → 300×4 = 1200（两格 2.0 翻到 4 倍）");
         std::cout << "  [L] 核威强袭多属性 通过\n";
     }
 
@@ -702,11 +708,11 @@ int main() {
     }
 
     // ════════════════════════════════════════════════════════════════
-    // P. 协议II·限的 -50%：绑定自身（切换失效）+ 复读幂等（覆盖不叠加）
+    // P. 协议II·限的 -50%：绑对手（克雷换下仍在，Fight Lab 克雷弗德 M2-1）+ 复读幂等（覆盖不叠加）
     // ════════════════════════════════════════════════════════════════
     {
         // P1：限 → 对手嗑药（旗跨回合保留）→ 次回合克雷主动切换 → 对手打登场的新宠：
-        //     无 -50%（EVENT_SWAP 已撤旗清槽），克雷再上场也不恢复。
+        //     这一下吃到 -50% 并用掉。真实伤害数见 13862。
         std::array<ElfPet, 6> own = {crawford({kProto2, kPlain, kPlain, kPlain, kPlain}),
                                      plain_pet(), plain_pet(), plain_pet(), plain_pet(),
                                      plain_pet()};
@@ -720,14 +726,14 @@ int main() {
         b.submit_operation(0, BattleFsm::ActionType::CHOOSE_PET, 1);     // 克雷主动切换下场
         b.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 0);   // 对手打登场的新宠
         b.drive();
-        CHECK(!crawford_pub_opp_reduce(x.plugin_storage, 0), "P1 主动切换 → 旗撤销");
+        CHECK(!crawford_pub_opp_reduce(x.plugin_storage, 0), "P1 换下后对手这一击用掉 -50%");
         int slot_sum = 0;
         for (int i = 0; i < 4; ++i) {
             slot_sum += x.ws.damage_reduce_add[0][i];
         }
-        CHECK_EQ(slot_sum, 0, "P1 切换 → 减伤桶槽已清（新宠不吃 -50%）");
+        CHECK_EQ(slot_sum, 0, "P1 减伤只在结算那一下生效，不留在桶里");
 
-        // P2：限 → 对手嗑药 → 次回合超越式复读构造II → **幂等**：桶里仍只有一笔 50
+        // P2：限 → 对手嗑药 → 次回合超越式复读构造II → **幂等**：只有一次待生效
         //     （修正前复读会抢第二个槽，那一刀会被两笔 -50% 叠到红伤归零）。
         std::array<ElfPet, 6> own2 = {crawford({kProto2, kFifth, kPlain, kPlain, kPlain}),
                                       plain_pet(), plain_pet(), plain_pet(), plain_pet(),
@@ -746,9 +752,9 @@ int main() {
             slot_sum2 += x2.ws.damage_reduce_add[0][i];
         }
         CHECK(crawford_pub_opp_reduce(x2.plugin_storage, 0), "P2 复读后旗仍 pending");
-        // 80 = 守备(4-1构造)×10=30 + 限 -50；复读修正前会再抢一槽 → 130。
-        CHECK_EQ(slot_sum2, 80, "P2 复读幂等：限的 -50% 仍只有一笔（覆盖不叠加）");
-        std::cout << "  [P] ×限绑定自身/复读幂等 通过\n";
+        // 30 = 守备(4-1构造)×10；限的 -50% 只在对手攻击结算时加进来，不再常驻桶里。
+        CHECK_EQ(slot_sum2, 30, "P2 桶里只剩守备减伤");
+        std::cout << "  [P] ×限绑对手/复读幂等 通过\n";
     }
 
     std::cout << "scenario_090 全部通过" << std::endl;

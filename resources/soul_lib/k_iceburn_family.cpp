@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K395 冰封/焚烬条件触发族首批 —— 6 行主批 + 1676 同机制并做（7 宏）
 //（2026-10-30 夜跑 a01-kice，worktree ../agents/k395；号段 7490-7499 板行权威）
 //
@@ -80,6 +81,7 @@
 // 场景回归：test/scenario/scenario_7490_iceburn_698.cpp 等 7490-7496 七文件。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 #include <primitives/battle_primitives.h>
@@ -313,16 +315,20 @@ EffectResult k395_881_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (!wctx || !g_core || !g_core->apply_anomaly_checked) {
                 return;
             }
-            if (ev.actor != owner || wctx->is_second_mover(owner)) {
+            if (ev.actor != owner) {
                 return;   // 先出手门（M3：E13 时点先手权已结算）
             }
             if (!onstage_has_soul_mark(wctx, owner, 881)) {
                 return;
             }
+            if (wctx->is_second_mover(owner)) {
+                write_int(wctx, k881PendBase + owner, preempt);
+                return;
+            }
             const ApplyAnomalyResult r = declare_anomaly(
                 wctx, 1 - owner, kIcebound, owner, pct, k881AuditBase + owner,
                 k881StatBase + owner);
-            if (r == ApplyAnomalyResult::ROLL_FAILED) {
+            if (!anomaly_triggered(r)) {
                 write_int(wctx, k881PendBase + owner, preempt);   // 未触发补偿（M1/M4）
             }
         },
@@ -379,10 +385,10 @@ EffectResult k395_1126_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             const ApplyAnomalyResult r = declare_anomaly(
                 wctx, 1 - owner, kIcebound, owner, pct, k1126AuditBase + owner,
                 k1126StatBase + owner);
-            if (r == ApplyAnomalyResult::ROLL_FAILED) {
+            if (!anomaly_triggered(r)) {
                 write_int(wctx, k1126RampBase + owner,
                           std::min(pct + step, cap));   // 未触发爬坡（封顶）
-            } else if (anomaly_landed(r)) {
+            } else if (anomaly_triggered(r)) {
                 write_int(wctx, k1126RampBase + owner, base);   // 落地回落基础档（M2）
             }
         },
@@ -432,7 +438,7 @@ EffectResult k395_1218_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 const ApplyAnomalyResult r = declare_anomaly(
                     wctx, 1 - owner, code, owner, pct, k1218AuditBase + owner,
                     k1218StatBase + owner);
-                if (r == ApplyAnomalyResult::ROLL_FAILED) {
+                if (!anomaly_triggered(r)) {
                     (void)g_core->break_round_effects(wctx, 1 - owner);   // 未触发补偿
                 }
             },
@@ -456,7 +462,7 @@ EffectResult k395_1218_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 if (!onstage_has_soul_mark(c, owner, 1218)) {
                     return;
                 }
-                d.final = d.final * (100 - reduce) / 100;
+                d.reduce_general(reduce);
             });
     }
     return EffectResult::kOk;
@@ -659,7 +665,7 @@ EffectResult k395_1676_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 const ApplyAnomalyResult r = declare_anomaly(
                     wctx, opp, kIcebound, owner, ice_pct, k1676SelfAuditBase + owner,
                     k1676SelfStatBase + owner);
-                if (r == ApplyAnomalyResult::ROLL_FAILED) {
+                if (!anomaly_triggered(r)) {
                     write_int(wctx, k1676SelfPendBase + owner, ice_preempt);
                 }
                 return;
@@ -669,7 +675,7 @@ EffectResult k395_1676_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 const ApplyAnomalyResult r = declare_anomaly(
                     wctx, opp, kFear, owner, fear_pct, k1676OppAuditBase + owner,
                     k1676OppStatBase + owner);
-                if (r == ApplyAnomalyResult::ROLL_FAILED) {
+                if (!anomaly_triggered(r)) {
                     write_int(wctx, k1676OppPendBase + owner, fear_preempt);
                 }
             }

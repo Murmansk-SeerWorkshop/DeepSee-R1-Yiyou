@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J127 · 受击响应族三 —— 2 宏/25 载体（2026-10-04，worktree ../agents/j127）
 //
 // 家族语义（effect_info 模板即权威；切片脚本核算 2026-10-04）：
@@ -30,18 +31,12 @@
 //   实扣量判）、J14（landed 三档）、J42 989（低伤阈值形——攻方 DETECT 位，方向相反）。
 // 场景回归：test/scenario/scenario_2210_taken_response3.cpp（号段 2210-2219）。
 
-#include "common.h"
+#include "limited_skill.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
-
-// 申报制"落地"三档（j14_landed 同口径；匿名空间不跨 TU，就地重写）。
-bool j127_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 // ── 1085 —— {0}回合内受到的伤害低于{1}则附加{2}点固定伤害（反打攻击者）──
 // int_args = [owner, target, rounds, threshold, fixed]（args_num=3）。
@@ -96,31 +91,30 @@ EffectResult effect_1617_taken_roll_self_up(BattleContext* ctx, const EffectArgs
     const int up = args.int_args[5];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && opp >= 0 && opp <= 1 && self != opp, 1617,
                      args, "需要 owner/target ∈ {0,1}");
-    EFFECT_ARG_GUARD(rounds > 0 && chance > 0 && up > 0, 1617, args,
+    EFFECT_ARG_GUARD(rounds > 0 && chance >= 0 && up > 0, 1617, args,
                      "需要 回合/概率/提升 > 0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1617, args, "异常码越界（≤43）");
     if (!g_core || !g_core->apply_anomaly_checked) {
         return EffectResult::kOk;
     }
-    const int start = ctx->round_effect_start_round(self, rounds, EffectWindowKind::InRounds);
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, start, rounds, /*once=*/false,
+    limited_skill::otherwise(ctx, self, 1617, rounds, {up},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            all_stats_up(c, owner, p[0]);
+        });
+    limited_skill::during(ctx, self, 1617, limited_skill::kAttackedEvents, rounds,
         [self, opp, chance, anomaly, up](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != self || !g_core || !g_core->apply_anomaly_checked) {
+            if (!limited_skill::attacked(c, ev, self, 1617)) {
                 return;
             }
-            if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL) || ev.amount <= 0) {
-                return;   // "受到攻击" = 红伤（1195 同门）
-            }
+            limited_skill::responded(c, self, 1617);
             const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                 c, opp, anomaly, random_anomaly_duration(), self, chance,
                 ChanceSource::Skill);
-            if (j127_landed(r)) {
+            if (anomaly_triggered(r)) {
                 return;
             }
             all_stats_up(c, self, up);   // 未触发兜底：自身六槽（含命中）+{3}
-        },
-        WatcherScope::TEAM);
+        });
     return EffectResult::kOk;
 }
 

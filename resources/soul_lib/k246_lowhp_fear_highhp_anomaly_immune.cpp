@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K246 低体害怕+高体免异常窗族 —— effect 826（1 宏 / 2 行）
 //（霍德尔 3200；author k-prod-5 2026-10-13 立单，号段 3930-3939）
 //
@@ -12,10 +13,7 @@
 // 实现（BATTLE_ROUND_END 桶单节点，两分支按自身体力对自身 maxHP/2 严格对照，相等不触发）：
 //   · 低体：apply_anomaly_checked(对手, 害怕6, random_anomaly_duration, own, 100,
 //     SoulMark)（无条件施加=100% 申报）；
-//   · 高体：grant_immunity(自身, ANOMALY, coverage_all, duration=N+1)。
-//     ⚠️ rc 滞后补偿（K228/1576 同族口径）：grant_immunity 以授予时 roundCount 为
-//     register_round；ROUND_END 授予时 rc=R-1（0 基），"下N回合"须覆盖 R+1..R+N →
-//     window_expired（cur-reg>=rem）下 duration=N+1 恰好（cur>=R-1+N+1=R+N 过期）。
+//   · 高体：下 N 回合免疫，从下一轮开始。
 // boss 无效标注：tips 尾注 → 节点 boss_invalid。
 // ⚠️ 三查记录（k-prod-5 2026-10-13）：①内核无 826 硬编码；②effect_info 826 同号模板
 //    不同文（args_num=1 错位行，按行 tips 落地）；③soul_lib/registry 无 826 注册——真缺口。
@@ -24,6 +22,7 @@
 // 场景回归：test/scenario/scenario_3930_lowhp_fear_highhp_immune.cpp（号段 3930-3939）。
 
 #include "common.h"
+#include "next_round_immunity.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -76,12 +75,8 @@ EffectResult k246_826_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
         return EffectResult::kOk;
     }
     if (self.hp > half) {
-        // 高体：下 N 回合自身免疫异常（duration=N+1 补 rc 滞后，见头注）
-        const int n = k246_read_row(ctx, owner).immune_rounds;
-        ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
-                            /*anomaly_mask=*/0, /*duration_rounds=*/n + 1,
-                            /*source_id=*/0, /*soul_immunity=*/false,
-                            EffectScope::ON_STAGE, /*counts=*/0, kMarkId);
+        grant_next_anomaly_immunity(ctx, owner, k246_read_row(ctx, owner).immune_rounds,
+                                    0, kMarkId, false);
     }
     return EffectResult::kOk;   // hp == half：两分支都不触发（严格对照）
 }

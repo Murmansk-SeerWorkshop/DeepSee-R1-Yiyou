@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 古早挡伤 / 反弹族（索伦森 1001、兰斯洛特 1002、犀牛 1217）
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；代码零改动，行为由全量场景回归守护。）
@@ -51,13 +52,12 @@ EffectResult soulmark_damage_guard_lancelot_crit_reflect(BattleContext* ctx, con
 }
 
 // ── 不灭地威·萨瑞卡 1217「犀牛」──
-// 原文（effect_icon.pet_id=[3637], effect_id=1217；dump 2026-10-26 两行：
-//   row 928 args[1,1,350,350,50,1] 主行 / row 1474 args[1,1,340,340,50,1]
-//   「X之战意伙伴效果」变体——1474 是 **effect_icon 行号**而非独立 effect_id，
-//   同宏 1217 参数驱动，回合开始子句两行文本一致）：
+// 官方当前行（effect_icon.pet_id=[3637], effect_id=1217；icon_id 最大 = 当前版本）：
+//   row 1474 args = "1 1 340 340 50 1"
 //   「回合开始时令自身防御+1、特防+1、速度+1，令对手防御-1、特防-1、速度-1；
-//     自身受到的攻击伤害大于350则恢复自身所有体力，自身受到的攻击伤害小于350则反弹给对手
-//     造成伤害50%的固定伤害（boss无效）」
+//     自身受到的攻击伤害大于340则恢复自身所有体力，自身受到的攻击伤害小于340则附加伤害50%的百分比伤害
+//     （boss无效）」
+// 阈值/比例全部读魂印官方行参（args[2]/args[3]/args[4]），不在代码里写死。
 // 受击两分支（K1 落地）+「回合开始六项能力变化」（K393 补齐，见 round_start 节点）。
 //
 // ★ 判定值取 **链首快照** `ws.guard_detect_damage`（core 在 GUARD_DETECT 阶段写入）——
@@ -71,7 +71,6 @@ EffectResult soulmark_damage_guard_lancelot_crit_reflect(BattleContext* ctx, con
 // ★ 回满血走 `heal_amount` **原语**（吃封回血 `HEAL_BLOCK` + `heal_mod_pct` 恢复修正 +
 //   记 `last_heal_amount`），不再直写 hp。
 constexpr int kSarikaMarkId = 1217;
-constexpr int kSarikaThreshold = 350;   // 原文字面值（另有一条 340 的 boss 变体 effect_icon row 1474，见头注）
 
 bool onstage_has_sarika_mark(BattleContext* ctx, int owner) {
     if (!ctx || owner < 0 || owner > 1) {
@@ -123,16 +122,27 @@ EffectResult soulmark_1217_arm_sarika(BattleContext* ctx, const EffectArgs& args
                 return;
             }
             const int chain_head = wctx->ws.guard_detect_damage[owner];
-            if (chain_head > kSarikaThreshold) {
+            const ElfPet& host = wctx->seerRobot[owner].elfPets[wctx->on_stage[owner]];
+            // 萨瑞卡篇 S2-1/2：两支均要求实际受击后存活。
+            if (host.hp <= 0 || ev.damage_kind != int(DamageKind::NORMAL)) return;
+            const std::vector<int>& db = host.soulMark.args.owned_int_args;
+            const int high_threshold = db.size() > 2 ? db[2] : 0;
+            const int low_threshold = db.size() > 3 ? db[3] : 0;
+            const int pct = db.size() > 4 ? db[4] : 0;
+            if (high_threshold <= 0 || low_threshold <= 0 || pct <= 0) {
+                throw std::runtime_error("萨瑞卡魂印 1217 缺官方行参（effect_icon.args 第 3-5 位），行参个数="
+                                         + std::to_string(db.size()));
+            }
+            if (chain_head > high_threshold) {
                 // 受高伤 → 恢复自身所有体力（走 heal 原语）
                 if (g_core && g_core->heal_amount) {
                     g_core->heal_amount(wctx, owner, resolve_pet_max_hp(wctx->getPet(owner)));
                 }
-            } else if (chain_head > 0) {
-                // 受低伤 → 反弹"造成伤害 50%"的固定伤害给攻击方
+            } else if (chain_head > 0 && chain_head < low_threshold) {
+                // 萨瑞卡篇 274：基础红伤判档，按实际终伤反粉。
                 if (g_core && g_core->deal_pink_damage) {
-                    g_core->deal_pink_damage(wctx, ev.actor, chain_head / 2,
-                                             DamageKind::FIXED, owner);
+                    g_core->deal_pink_damage(wctx, ev.actor, ev.amount * pct / 100,
+                                             DamageKind::PERCENT_VALUE, owner);
                 }
             }
         },

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J88 · 随机异常/同系威力族 —— 1291×15 / 179×18（2026-10-03，worktree ../agents/j88）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -56,8 +57,8 @@ EffectResult effect_1291_threshold_rand_anomaly(BattleContext* ctx, const Effect
     const int opp = args.int_args[1];
     ctx->register_damage_effect(
         DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
-        [owner, opp, threshold, chance, count](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner != owner || !g_core
+        [owner, opp, threshold, chance, count, round = ctx->roundCount](BattleContext* c, int bucket_owner) {
+            if (!c || c->roundCount != round || bucket_owner != owner || !g_core
                 || !g_core->attach_random_anomalies) {
                 return;
             }

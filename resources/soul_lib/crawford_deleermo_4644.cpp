@@ -1,9 +1,10 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 克雷弗德 4644 魂印 —— 德莱赫默伴生构造系统
 //
 // 官方魂印（4399 图鉴 993768，2026-09-20 查）：
 //   克雷弗德在场期间德莱赫默与其一同战斗，技能中的构造效果每次在场首次生效时德莱赫默
 //   获得对应构造；德莱赫默初始守备，构造数不低于2时转变为激发状态，构造数下场重置。
-//   回合开始时若守备：每空缺一种构造受到的攻击伤害-10%，回合结束恢复所有攻击技能1PP；
+//   回合开始时若守备：每空缺一种构造受到的攻击伤害-10%，回合结束后恢复所有攻击技能1PP；
 //   若激发：每拥有1种构造造成的攻击伤害+15%，攻击技能先制+1。
 //   克雷弗德选择了技能且无法行动的回合，德莱赫默在行动阶段结束后额外行动：
 //   激发=核威强袭（电/机械/电机械中克制最高的系别 300 点伤害）；
@@ -11,7 +12,7 @@
 //
 // 关键口径（用户 2026-09-20 拍板）：
 //   ★ 守备减伤**加法**叠加（10%×空缺数，与套装减伤同桶可叠到 100% 减伤）；
-//     激发增伤同理加法（15%×构造数）。"攻击技能先制+1"= **每构造 +1**（最高+4）。
+//     激发增伤同理加法（15%×构造数）。"攻击技能先制+1"就是 +1，不随构造数叠。
 //   ★ 回合开始时**快照**守备/激发态：本回合中途点亮第2构造，本回合仍按守备结算，
 //     下回合开始才享受激发（构造数在回合开始后、自身出手前不会变化，先制用快照数）。
 //   ★ 构造点亮由技能侧 SKILL_EFFECT（HIT 分支=命中且生效）写发布槽，本侧只读；
@@ -23,13 +24,12 @@
 //   ★ 超越式(37358) 构造<2 的先制-1：MOVE_RIGHT 桶（memset 后、比较前）按**选择期**结算。
 //   ★ 超越式 构造≥2 的"无视自身下降/对手提升"：SKILL_EFFECT 钳制双方视图等级
 //     （自身负→0、对手正→0），AFTER_ACTION 还原——伤害管线（ATTACK_DAMAGE）恰好夹在中间。
-//   ★ 构造II 的"对手下次攻击-50%"：ws 加算减伤桶按**防守方**索引 → 写在**自己**桶里
-//     （对手打我时我就是 defender）；撤除挂 EVENT_TAKE_DAMAGE（target=自己、actor=对手、
-//     state=ATTACK_DAMAGE——只有攻击管线的红伤消费，属性直伤/粉伤/额外行动不消费，
-//     用户口径"不要对属性技能响应消耗"）。
+//   ★ 构造II 的"对手下次攻击-50%"绑在对手身上，克雷离场仍在、对手换下就没
+//     （Fight Lab 克雷弗德 M2-1）。登记和消费都在技能侧 payload_opp_next_attack_reduce。
 //   ★ 激鸣雷封的麻痹走 apply_anomaly 标准原语（弹控/抗性/转化全链响应）。
 #include "common.h"
 #include "../crawford_runtime.h"
+#include "fix51e_shield.h"
 
 namespace {
 
@@ -102,82 +102,7 @@ int grab_reduce_slot(BattleContext* ctx, int side, int pct) {
     return -1;
 }
 
-// 撤销"对手下次攻击-50%"：清旗 + 清记录的减伤桶槽（消费与离场撤销同一动作）。
-// 口径（用户 2026-09-20）：这刀减伤**绑定克雷自身**——主动切换/阵亡离场即失效，
-// 再上场不恢复（要重新用限/超越式获得）；已 pending 时重复获得只覆盖不叠加（moves 侧幂等）。
-void revoke_opp_reduce(BattleContext* ctx, int side) {
-    if (!crawford_pub_opp_reduce(ctx->plugin_storage, side)) {
-        return;
-    }
-    crawford_pub_opp_reduce(ctx->plugin_storage, side, false);
-    const auto slot_it = ctx->plugin_storage.find(kCrawfordPubOppReduceBase + 100 + side);
-    if (slot_it != ctx->plugin_storage.end()) {
-        const int slot = any_int_or(slot_it->second);
-        if (slot >= 0 && slot < 4) {
-            ctx->ws.damage_reduce_add[side][slot] = 0;
-        }
-    }
-}
-
-// ── 登场：只补挂持久监听 ──
-// 构造/快照状态存 ElfPet::on_stage_storage——换宠由引擎清空（battleFsm perform_switch
-// 的 old_pet.on_stage_storage.clear()），"构造数下场重置"不再需要手动复位；
-// "-50%"待响应旗在 plugin_storage：**绑定克雷自身**，离场（主动切换/阵亡）即撤销。
-EffectResult crawford_enter(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx) {
-        return EffectResult::kOk;
-    }
-    const int side = resolve_owner_from_args(ctx, args);
-    if (side < 0 || side > 1 || !host_on_stage(ctx, side)) {
-        return EffectResult::kOk;
-    }
-    // 三个持久监听只挂一次（句柄在 soulmark_storage，跨在场保留）。
-    if (crawford_take_damage_watcher(ctx->getPet(side)) == 0) {
-        crawford_set_take_damage_watcher(ctx->getPet(side), ctx->event_center_.register_watcher(
-            EventType::EVENT_TAKE_DAMAGE, side, ctx->roundCount, /*duration_rounds=*/0,
-            /*once=*/false,
-            [side](BattleContext* c, const BattleEvent& ev) {
-                if (!c || ev.target != side || ev.actor != 1 - side) {
-                    return;
-                }
-                // 只有**攻击管线**的红伤消费"下次攻击-50%"（属性直伤/粉伤/真伤/额外行动不消费——
-                // 用户口径：次数减伤不响应属性技能）。
-                const int st = ev.state;
-                if (st != static_cast<int>(State::BATTLE_FIRST_ATTACK_DAMAGE)
-                    && st != static_cast<int>(State::BATTLE_SECOND_ATTACK_DAMAGE)) {
-                    return;
-                }
-                revoke_opp_reduce(c, side);
-            },
-            WatcherScope::TEAM));
-        // 主动切换 → 减伤失效（EVENT_SWAP 只在主动中切 emit，死亡换宠不发）。
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_SWAP, side, ctx->roundCount, /*duration_rounds=*/0,
-            /*once=*/false,
-            [side](BattleContext* c, const BattleEvent& ev) {
-                if (!c || ev.actor != side) {
-                    return;
-                }
-                revoke_opp_reduce(c, side);
-            },
-            WatcherScope::TEAM);
-        // 阵亡 → 减速失效（EVENT_DEATH emit 于换宠前：on_stage 仍是自己且 hp=0；
-        // 换宠后 drain 时 hp>0 的守卫挡掉队友/后场死亡误清）。
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_DEATH, side, ctx->roundCount, /*duration_rounds=*/0,
-            /*once=*/false,
-            [side](BattleContext* c, const BattleEvent& ev) {
-                if (!c || ev.target != side || c->getPet(side).hp > 0) {
-                    return;
-                }
-                revoke_opp_reduce(c, side);
-            },
-            WatcherScope::TEAM);
-    }
-    return EffectResult::kOk;
-}
-
-// ── 回合开始：快照守备/激发 + 双向减伤/增伤 + "-50%"跨回合重申 ──
+// ── 回合开始：快照守备/激发 + 双向减伤/增伤 ──
 EffectResult crawford_round_start(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -197,15 +122,10 @@ EffectResult crawford_round_start(BattleContext* ctx, const EffectArgs& args) {
         grab_reduce_slot(ctx, side, kShieldSlotPct * (4 - rt.snapshot_count));
         rt.pp_restore_pending = true;
     }
-    // 构造II 的"-50%"跨回合重申（ws 每回合 reset，未消费就续写自己的防守桶）。
-    if (crawford_pub_opp_reduce(ctx->plugin_storage, side)) {
-        const int slot = grab_reduce_slot(ctx, side, 50);
-        ctx->plugin_storage[kCrawfordPubOppReduceBase + 100 + side] = slot;
-    }
     return EffectResult::kOk;
 }
 
-// ── MOVE_RIGHT：激发"攻击技能先制+每构造1" + 超越式构造<2 的先制-1 ──
+// ── MOVE_RIGHT：激发"攻击技能先制+1"（官方原文、Fight Lab S2-2 都是 +1，不随构造数叠） + 超越式构造<2 的先制-1 ──
 EffectResult crawford_move_right(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -216,7 +136,7 @@ EffectResult crawford_move_right(BattleContext* ctx, const EffectArgs& args) {
     }
     CrawfordRuntime& rt = crawford_rt(ctx->getPet(side));
     if (rt.excited_snapshot && selected_skill_is_attack(ctx, side)) {
-        ctx->ws.preemptive_level[side] += rt.snapshot_count;
+        ctx->ws.preemptive_level[side] += 1;
     }
     // 超越式·变革律：德莱赫默构造数低于 2 → 先制-1（选择期口径）。
     if (chose_skill_this_round(ctx, side)) {
@@ -291,6 +211,8 @@ EffectResult crawford_after_action(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
+EffectResult crawford_extra_first(BattleContext*, const EffectArgs&);
+
 // ── ACTION_START：被控回合声明德莱赫默额外行动（桶先于 should_skip 判定跑）──
 EffectResult crawford_action_start(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -304,10 +226,24 @@ EffectResult crawford_action_start(BattleContext* ctx, const EffectArgs& args) {
     if (!chose_skill_this_round(ctx, side) || ctx->getPet(side).hp <= 0) {
         return EffectResult::kOk;
     }
-    if (!blocked_by_control(ctx, side)) {
-        return EffectResult::kOk;
+    if (ctx->cannot_act_round[side]) {
+        // 锁行动时先手仍经过被动桶，后手则连被动桶都跳过。后手用紧接着的
+        // ROUND_END 第一个魂印节点，只让伙伴行动，不解除主体的锁。
+        const bool second = ctx->is_second_mover(side);
+        const State timing = second ? State::BATTLE_ROUND_END : State::BATTLE_FIRST_EXTRA_ACTION;
+        Effect effect(kMark, 0, side, -1, EffectArgs(std::vector<int>{side}), &crawford_extra_first);
+        auto ce = std::make_unique<ContinuousEffect>(effect, timing, side, -1, ctx->roundCount);
+        ce->once_ = true;
+        ce->source_id_ = kMark;
+        ce->scope_ = EffectScope::ON_STAGE;
+        if (second) {
+            ctx->register_soulmark_effect(timing, side, std::move(ce));
+        } else {
+            ctx->passive_effects.register_effect(timing, side, std::move(ce), ctx->round_effect_valid_id[side]);
+        }
+    } else if (blocked_by_control(ctx, side)) {
+        ctx->declare_extra_action(side);
     }
-    ctx->declare_extra_action(side);
     return EffectResult::kOk;
 }
 
@@ -315,7 +251,7 @@ EffectResult crawford_action_start(BattleContext* ctx, const EffectArgs& args) {
 // 激发（构造数≥2，按**实时**数——转变即时）→ 核威强袭；
 // 守备 → 激鸣雷封（100%麻痹 + 300 护盾）。
 void deleermo_act(BattleContext* ctx, int side) {
-    if (!host_on_stage(ctx, side)) {
+    if (!host_on_stage(ctx, side) || ctx->getPet(side).hp <= 0) {
         return;
     }
     const int count =
@@ -354,6 +290,8 @@ void deleermo_act(BattleContext* ctx, int side) {
     }
     ctx->getPet(side).shield_bank_.add(ShieldBank::kSoulShieldPriority, kDeleermoShield,
                                        /*source_id=*/kMark, /*duration=*/0);
+    // M1- T25，激鸣雷封的 300 盾随本人下场消失。
+    soul_shield::expire_on_leave(ctx, side, kMark);
 }
 
 EffectResult crawford_extra_first(BattleContext* ctx, const EffectArgs& args) {
@@ -409,9 +347,7 @@ EffectResult crawford_round_end(BattleContext* ctx, const EffectArgs& args) {
 }  // namespace
 
 SOUL_PROGRAM(kMark,
-             {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &crawford_enter,
-                              /*once=*/false, /*early=*/true, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_ROUND_START, &crawford_round_start,
+             {SoulMarkNodeRef(State::BATTLE_ROUND_START, &crawford_round_start,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_FIRST_MOVE_RIGHT, &crawford_move_right,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
@@ -431,5 +367,5 @@ SOUL_PROGRAM(kMark,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_SECOND_EXTRA_ACTION, &crawford_extra_second,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_ROUND_END, &crawford_round_end,
+              SoulMarkNodeRef(State::BATTLE_OLD_ROUND_END_2, &crawford_round_end,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE)});

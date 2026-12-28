@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef GAIA_WUDAO_RUNTIME_H
 #define GAIA_WUDAO_RUNTIME_H
 // 盖亚武道共享运行时 —— J11 技能侧姿态机（moves_lib/j_gaia_stance.cpp）×
@@ -80,7 +81,8 @@ constexpr int kGaiaBlockEpochKey = 990112956;  // 抵挡观察者 epoch 幂等�
 constexpr int kGaiaFieldRoundsKey = 990112977;  // 本场战斗累计在场回合 int
                                                // （soulmark；ROUND_START 且在场 +1）
 // on_stage（轨迹位置随开启子句重开——「登场时…初始为血之道」）：
-constexpr int kGaiaTrajPosKey = 990112978;      // 声明轨迹位置 int（active 序列下标）
+constexpr int kGaiaTrajPosKey = 990112978;      // 当前道在方向序列中的下标
+constexpr int kGaiaStepsKey = 990112983;        // 本次方向下已实际衍化的步数
 // ── 2026-11-10 K449 续作（2574/2575 + 联动面预留）────────────────────────
 // ⚠️ 生命周期纪律（主会话 2026-11-10 定）：武道轨迹键**留在 on_stage_storage 不迁**
 //    ——「场上存在武道」按双方**在场**实际武道/不武建模（effect_icon 2147 ②原文），
@@ -140,7 +142,11 @@ inline void gaia_pet_set(BattleContext* ctx, int side, int key, int value) {
     if (!ctx || side < 0 || side > 1) {
         return;
     }
-    ctx->getPet(side).on_stage_storage[key] = value;
+    auto& data = ctx->getPet(side).on_stage_storage;
+    // 2292/2293 只在实际改向时重计轮回。同方向重施不丢进度，离场随在场数据清空。
+    if (key == kGaiaStanceKey && gaia_pet_int(ctx, side, key) != value)
+        data[kGaiaStepsKey] = 0;
+    data[key] = value;
 }
 
 // ── soulmark_storage 存取（下场保留槽——本场战斗累计量宿主）──────────────
@@ -228,8 +234,7 @@ inline bool gaia_side_has_wudao(const BattleContext* ctx, int side) {
 // 沿同一名单反向行走（建模决策，官方未明写反向序列字面——记档）。2294 与
 // 2377 触发后衍化**共用本函数**（同一"衍化"一个动作：推进道位 + 消费 2293
 // 次数 + 走完轨迹回满 PP），不再允许 moves/soul 两机各自解释。
-// 轨迹序列（way 值）：正转 [0,1,2,0]、逆转 [0,2,1,0]——末位=血=「完成一次
-// 完成轨迹的衍化」→ 全 PP；到末位后无后继 → 衍化关闭（2293「复原」重启）。
+// 盖亚篇 S1：临时改向后回到血道可能才是第一步。沿同一方向走满三步才恢复 PP。
 // 原语经参传入（插件 TU 传 g_core->stat_change/g_core->pp_restore；场景 TU 传
 // battle_primitives 自由函数——插件 dylib 不链接 sim_core，头内不能直引符号；
 // 返回类型各异（StatChangeResult/int）→ 模板解耦签名，只要求可空指针可调用）。
@@ -240,11 +245,9 @@ inline bool gaia_wudao_evolve(BattleContext* ctx, int side,
     if (!ctx || side < 0 || side > 1) {
         return false;
     }
-    const int pos = gaia_pet_int(ctx, side, kGaiaTrajPosKey);
-    constexpr int kSeqLen = 4;                 // 血→邪→天→血（含起点与终点）
-    if (pos >= kSeqLen - 1) {
-        return false;                          // 无后继 → 衍化关闭（des 449）
-    }
+    constexpr int kSeqLen = 4;
+    // 轨迹的终点同时是下一轮的起点。
+    const int pos = gaia_pet_int(ctx, side, kGaiaTrajPosKey) % (kSeqLen - 1);
     const int seq_fwd[kSeqLen] = {0, 1, 2, 0};
     const int seq_rev[kSeqLen] = {0, 2, 1, 0};
     const bool reverse = gaia_stance(ctx, side) == 1;
@@ -262,11 +265,10 @@ inline bool gaia_wudao_evolve(BattleContext* ctx, int side,
             }
         }
     }
-    // 「每完成一次完成轨迹的衍化，自身恢复全部PP值」：抵达末位（血）=完成。
-    if (next_pos == kSeqLen - 1 && pp_restore_fn) {
-        (void)pp_restore_fn(ctx, side, /*amount=*/999, /*only_empty=*/false);
-    }
-    if (next_pos == kSeqLen - 1) {
+    const int steps = (gaia_pet_int(ctx, side, kGaiaStepsKey) + 1) % (kSeqLen - 1);
+    gaia_pet_set(ctx, side, kGaiaStepsKey, steps);
+    if (steps == 0) {
+        if (pp_restore_fn) (void)pp_restore_fn(ctx, side, /*amount=*/999, /*only_empty=*/false);
         // 审计探针：完成轨迹轮回数（kGaiaCycleKey，on_stage，enter 重置）。
         gaia_pet_set(ctx, side, kGaiaCycleKey, gaia_pet_int(ctx, side, kGaiaCycleKey) + 1);
     }

@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+// 实测：未消除不补，消除后异常未生效才补。
 #include <utils/sbs_rand.h>
 // 场景 7950 —— K417 逐宠定制池二批：德布比特 4499 回体Ⅰ/失体Ⅰ标记族
 // （1966 消强+双增伤下回合窗 / 1967 回体标记→回合类免消除窗 / 1968 失体Ⅰ附加/刷新 /
@@ -224,10 +226,10 @@ int main() {
         b.ctx().ability_levels[1][0] = 3;   // 对手攻槽 +3（白盒铺消强靶子）
         cast(b, 0);                    // R1 诸法无我 → 附加回体Ⅰ
         cast(b, 1);                    // R2 诸行无常 → 附加失体Ⅰ
-        cast(b, 2);                    // R3 归一：1138 消对手回合类（无→未触发 100% 害怕）
+        cast(b, 2);                    // R3 归一：1138 消对手回合类（无→不补害怕）
                                        //       1966 消强成功 + 双标记 → 双窗授予
-        CHECK(b.ctx().has_active_abnormal_status(1, kFearId),
-              "T7950d R3 对手害怕在身（1138 未触发支，对手无回合类效果）");
+        CHECK(!b.ctx().has_active_abnormal_status(1, kFearId),
+              "T7950d R3 对手没有害怕（1138 未触发支，对手无回合类效果）");
         CHECK_EQ(read_key(b, k1966ClearAudit), 1, "T7950d R3 消强清除 1 项（攻槽 +3）");
         CHECK_EQ(b.ctx().ability_levels[1][0], 0, "T7950d R3 对手攻槽清零");
         CHECK_EQ(read_key(b, k1966AtkAudit), 100, "T7950d R3 持回体 → 攻击增伤窗授予 100%");

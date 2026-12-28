@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+// 规则依据：官方 300、圣武篇。看持有者自己是否执行过，增加体力不受禁疗影响。
 #include <utils/sbs_rand.h>
 // 场景 082：37 砥砺 + 41 狂信（异常线收口：44 槽全部接入）
 //
@@ -20,9 +22,9 @@
 // 验证点：
 //   P 砥砺
 //     P1 受真伤 → 回该伤害值 80% 的体力（实时）
-//     P2 本回合**对方执行过附加异常效果** → 不回血（条件位）
+//     P2 本回合仅对方执行附加异常效果仍加血（条件位）
 //     P3 属性直伤（ATTRIBUTE）不是真伤 → 不触发
-//     P4 回血走 heal 通道 → 被封回血挡下（"可以被免疫效果响应"）
+//     P4 增加体力不受封回血影响
 //   Q 狂信
 //     Q1 进入狂信时，若自身没有信仰对象 → 来源（对面在场那只）成为信仰对象
 //     Q2 对手**就是**信仰对象 → 禁行动
@@ -96,8 +98,8 @@ int main() {
         std::cout << "P1 PASS 砥砺受真伤 1000 → 回 800（净 -200）\n";
     }
 
-    // P2 本回合**对方执行过附加异常效果** → 不回血
-    //    ⚠️ 注意顺序：条件位在"对方执行附加异常"时置位，之后本回合内受真伤就不回血。
+    // P2 本回合仅对方执行附加异常效果仍加血
+    //    ⚠️ 注意顺序：只有持有者自己执行过才影响真伤后的加血。
     {
         auto b = make_battle();
         b.start();
@@ -109,13 +111,13 @@ int main() {
         deal_true_damage(&ctx, 1, 1000, 0);
         CHECK_EQ(hp0 - ctx.getPet(1).hp, 200, "P2 前置：无附加异常历史时应回血");
 
-        // 现在让"对方"执行一次附加异常 → 条件位置起 → 再受真伤不回血
+        // 现在让"对方"执行一次附加异常 → 持有者未执行 → 再受真伤仍加血
         apply_anomaly(&ctx, 1, static_cast<int>(AbnormalStatusId::Burn), 2, /*actor=*/0);
         const int hp1 = ctx.getPet(1).hp;
         deal_true_damage(&ctx, 1, 1000, 0);
-        CHECK_EQ(hp1 - ctx.getPet(1).hp, 1000,
-                 "P2 本回合对方执行过附加异常效果 → 砥砺不回血（条件位生效）");
-        std::cout << "P2 PASS 本回合有对面附加异常则不回血\n";
+        CHECK_EQ(hp1 - ctx.getPet(1).hp, 200,
+                 "P2 对方执行过，持有者没执行，砥砺仍加血");
+        std::cout << "P2 PASS 对面附加异常仍加血\n";
     }
     // P2b 主动毒/被动毒**不算**"执行附加异常效果"（语料明确排除）
     {
@@ -149,7 +151,7 @@ int main() {
         std::cout << "P3 PASS 属性直伤不触发砥砺\n";
     }
 
-    // P4 回血走 heal 通道 → 被封回血挡下（"可以被免疫效果响应"）
+    // P4 增加体力不受封回血影响
     {
         auto b = make_battle();
         b.start();
@@ -160,8 +162,8 @@ int main() {
                            /*duration_rounds=*/3, /*source_id=*/9001);
         const int hp0 = ctx.getPet(1).hp;
         deal_true_damage(&ctx, 1, 1000, 0);
-        CHECK_EQ(hp0 - ctx.getPet(1).hp, 1000, "P4 封回血应挡下砥砺的回复（走 heal 通道）");
-        std::cout << "P4 PASS 砥砺回血吃封回血（可被免疫效果响应）\n";
+        CHECK_EQ(hp0 - ctx.getPet(1).hp, 200, "P4 封回血不挡砥砺加血");
+        std::cout << "P4 PASS 砥砺增加体力不受封回血影响\n";
     }
 
     //==================== Q 狂信 ====================

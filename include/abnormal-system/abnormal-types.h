@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef ABNORMAL_TYPES_H
 #define ABNORMAL_TYPES_H
 
@@ -142,7 +143,6 @@ inline const char* abnormal_status_name_cn(int status_id) {
 inline AbnormalStatusKind abnormal_status_kind(AbnormalStatusId status_id) {
     switch (status_id) {
         case AbnormalStatusId::Paralysis:
-        case AbnormalStatusId::ParasitizeOpponent:
         case AbnormalStatusId::Fear:
         case AbnormalStatusId::Fatigue:
         case AbnormalStatusId::Sleep:
@@ -155,6 +155,8 @@ inline AbnormalStatusKind abnormal_status_kind(AbnormalStatusId status_id) {
             return AbnormalStatusKind::Control;
         case AbnormalStatusId::Poison:
         case AbnormalStatusId::Burn:
+        // effect_des 12（图标 3）与 279（图标 4）均为寄生弱化，不进控制池。
+        case AbnormalStatusId::ParasitizeOpponent:
         case AbnormalStatusId::Parasite:
         case AbnormalStatusId::Frostbite:
         case AbnormalStatusId::Confusion:
@@ -245,7 +247,6 @@ inline bool is_effect_subsidiary_abnormal_status(AbnormalStatusId status_id) {
 inline bool is_control_abnormal_status(AbnormalStatusId status_id) {
     switch (status_id) {
         case AbnormalStatusId::Paralysis:
-        case AbnormalStatusId::ParasitizeOpponent:
         case AbnormalStatusId::Fatigue:
         case AbnormalStatusId::Fear:
         case AbnormalStatusId::Sleep:
@@ -361,13 +362,11 @@ inline AbnormalDamageProfile abnormal_damage_profile(AbnormalStatusId status_id)
             return {AbnormalDamageTiming::ActionStart, AbnormalDamageTier::TruePercent, 1, 8, 100, true};
         // ⚠️ 引擎口径：只有 Parasite(4) 进扣血表。ParasitizeOpponent(3) 在 effect_des 里
         //    名字同样是"寄生"，引擎把 3/4 拆成两条是历史约定 —— 不在此静默改写它的行为。
-        // ── 固定档 ──
-        case AbnormalStatusId::Bleed:       // 官方 16「每回合对手行动开始时扣除 80 点体力」
-            return {AbnormalDamageTiming::ActionStart, AbnormalDamageTier::Fixed, 80, 0, 100, false};
-        case AbnormalStatusId::Confusion:   // 官方 10「每回合对手行动开始时 5% 扣除 50 点体力」
-            // 语料 idx=472 把混乱与流血并列为"固定伤害异常"，但作者自述概率太低未实测；
-            // 官方文本只说"扣除 50 点体力"→ 取保守档（走 FIXED，吃护罩/固定抗性）。待实测。
-            return {AbnormalDamageTiming::ActionStart, AbnormalDamageTier::Fixed, 50, 0, 5, false};
+        // 《术语一览·十》流血、混乱是固定点数真伤（分母为 0 直接取点数）。
+        case AbnormalStatusId::Bleed:
+            return {AbnormalDamageTiming::ActionStart, AbnormalDamageTier::TruePercent, 80, 0, 100, false};
+        case AbnormalStatusId::Confusion:
+            return {AbnormalDamageTiming::ActionStart, AbnormalDamageTier::TruePercent, 50, 0, 5, false};
         // ── 百分比档（吃减免、走粉伤管线）──
         case AbnormalStatusId::FlameCurse:  // 官方 24「每回合结束后受到最大体力 1/8 的百分比伤害」
         case AbnormalStatusId::Silence:     // 官方 30（另：第五技能无效）
@@ -430,7 +429,7 @@ inline int hit_level_accuracy_pct(int level) {
 struct AbnormalDerivation {
     AbnormalDerivationGroup group = AbnormalDerivationGroup::None;
     int derived_id = -1;        // group == Single 时的转出异常 id
-    int derived_rounds_min = 0; // 转出异常的回合数区间；min <= 0 → 用 random_anomaly_duration()
+    int derived_rounds_min = 0; // 转出异常的回合数区间；min <= 0 → 随机 2~3 回合
     int derived_rounds_max = 0;
     // 附带的能力等级下降（最多两项，如感染 = 攻击 + 特攻）。索引见 kAbilityLevelIndex*。
     int stat_indices[2] = {-1, -1};

@@ -1,8 +1,11 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
+#include "add09_carrier.h"
 // 回血 / 固伤 / 吸血 / 伤害修正（保底 447 / 递增 906 / 低伤条件 1256 / 吸取减伤 1287）。
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；移动零改动，行为由全量场景回归守护。）
 #include "common.h"
+#include "counted_damage.h"
 
 namespace {
 
@@ -67,19 +70,7 @@ EffectResult effect_1287_drain_and_reduction(BattleContext* ctx, const EffectArg
     // 吸取成功则下 times 次受击减伤 pct%（**百分比减伤**阶段 REDUCE_PCT，count 递减）。
     // 只在 owner 作为受击方(defenderId==owner)时减伤——否则 owner 自己攻击时也触发，
     // 白耗次数。仿 effect_2006 的 defenderId 判定。
-    auto remaining = std::make_shared<int>(times);
-    ctx->register_damage_effect(
-        DamagePhase::REDUCE_PCT, owner, DamageEffectCategory::MITIGATE,
-        [remaining, pct, owner](BattleContext* c, int) {
-            if (*remaining <= 0) {
-                return;
-            }
-            if (c->resolvedDamage.defenderId != owner) {
-                return;  // 只减 owner 受击的伤害
-            }
-            c->resolvedDamage.final = c->resolvedDamage.final * (100 - pct) / 100;
-            --*remaining;
-        });
+    counted_damage::reduce<1287>(ctx, owner, times, pct);
     return EffectResult::kOk;
 }
 
@@ -119,11 +110,21 @@ EffectResult effect_1256_low_damage_boost(BattleContext* ctx, const EffectArgs& 
     }
     const int dmg = ctx->resolvedDamage.final;  // 本回合该攻击的最终伤害
     if (dmg < threshold) {
-        if (g_core && g_core->apply_anomaly) {
-            g_core->apply_anomaly(ctx, target, anomaly, /*duration=*/2, owner);
-        }
-    } else {
-        ctx->grant_attack_boost(owner, /*source_effect_id=*/1256, /*count=*/count, /*pct=*/pct);
+        // 混元天尊 M4-2：行参不含时长，参考 putStatus(..., null) 按普通异常抽取。
+        const auto r = g_core->apply_anomaly(ctx, target, anomaly, random_anomaly_duration(), owner);
+        if (anomaly_triggered(r)) return EffectResult::kOk;
+    }
+    // 伤害不低于门槛或异常没落地都算未触发（词条 319）；从下一次红伤起消耗，额外提升独立相乘。
+    if (counted_damage::arm(ctx, owner, 1256, count, pct)) {
+        ctx->register_damage_effect(DamagePhase::AMP_EXTRA, owner, DamageEffectCategory::AMP,
+            [](BattleContext* c, int side) {
+                auto& d = c->resolvedDamage;
+                if (d.attackerId != side || !d.isRed || d.isDirect) return;
+                if (auto* charge = counted_damage::pending(c, side, 1256)) {
+                    --charge->first;
+                    d.final = d.final * (100 + charge->second) / 100;
+                }
+            }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
     }
     return EffectResult::kOk;
 }
@@ -410,3 +411,9 @@ EffectResult effect_450_random_heal(BattleContext* ctx, const EffectArgs& args) 
     SKILL_EFFECT(450, effect_450_random_heal);         // 随机恢复{0}到{1}点生命值
 
 }  // namespace
+
+namespace { constexpr int kCharges1287 = counted_damage::key(1287); }
+STATE_DISPLAY_FN(kCharges1287, "吸强减伤剩余次数", counted_damage::display)
+
+namespace { constexpr int kCharges1256 = counted_damage::key(1256); }
+STATE_DISPLAY_FN(kCharges1256, "低伤补偿增伤剩余次数", counted_damage::display)

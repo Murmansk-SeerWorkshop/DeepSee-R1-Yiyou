@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // 场景 150：B 组共享效果 id 批产（moves_lib/batch_b_skills.cpp，2026-09-27）
 //
@@ -16,11 +17,11 @@
 //   T11 106 光涌之爪 16528        特殊攻击对自身必定 miss（hit_rate_mod=0）
 //   T12 128 异界之光 21174        受到的攻击伤害转化为自身体力（净增口径）
 //   T13 155 打盹 21422            回满 + 清下降 + 自身睡眠
-//   T14 165 光影冲击 24781        每回合防御/特防 +1（首手立即 1 次 + 窗口）
+//   T14 165 光影冲击 24781        每回合防御/特防 +1（次轮开始）
 //   T15 185 火云狂战破 15179      击败烧伤的对手 → 下只出场对手也烧伤
 //   T16 198 八卦断念斩 16475      随机 1 种能力 -1（等级总和断言）
 //   T17 440 螺旋爆裂拳 15591      对手 PP 消耗变 3 倍
-//   T18 599 撼地断岩拳 16384      受特殊攻击伤害 -25%（damage_reduce_mul 槽）
+//   T18 599 撼地断岩拳 16384      受特殊攻击伤害 -25%（damage_reduce_add 槽）
 //   T19 620 威慑镇压 31647        致命一击率 +7/16（crit_rate_add）
 //   T20 626 对影独酌 19569        随机 2 项能力 +1（等级总和断言）
 //   T21 660[0] 蛮横重锤 30938     消除对手能力提升成功 → 恢复 100% 体力
@@ -170,7 +171,7 @@ int main() {
             b.start();
             BattleContext& ctx = b.ctx();
             use_skill0(b);
-            CHECK_EQ(ctx.ws.damage_add_pct[0], 0, "T5 对照：无状态不加伤");
+            CHECK_EQ(ctx.ws.damage_add_extra_mul[0][0], 0, "T5 对照：无状态不加伤");
         }
         // 烧伤 → +100%
         {
@@ -180,7 +181,7 @@ int main() {
             BattleContext& ctx = b.ctx();
             REQUIRE(apply_anomaly(&ctx, 0, kBurn, 2, 1) == ApplyAnomalyResult::SUCCESS);
             use_skill0(b);
-            CHECK_EQ(ctx.ws.damage_add_pct[0], 100, "T5 烧伤中：伤害反而加倍（加算+100%）");
+            CHECK_EQ(ctx.ws.damage_add_extra_mul[0][0], 100, "T5 烧伤中：伤害反而加倍（独立相乘，glossary/09）");
         }
         std::cout << "  [T5] effect 64 通过\n";
     }
@@ -315,14 +316,15 @@ int main() {
         b.start();
         BattleContext& ctx = b.ctx();
         use_skill0(b);
-        CHECK_EQ(ctx.ability_level(0, 2), 1, "T14 R1：防御 +1（首手立即 1 次）");
-        CHECK_EQ(ctx.ability_level(0, 3), 1, "T14 R1：特防 +1");
+        // 实测施放当轮没有 165 的双防提升，参考 4995-xuanwu。
+        CHECK_EQ(ctx.ability_level(0, 2), 0, "T14 R1：防御不变");
+        CHECK_EQ(ctx.ability_level(0, 3), 0, "T14 R1：特防不变");
         // R2：窗口 tick 再 +1
         b.submit_operation(0, BattleFsm::ActionType::SELECT_SKILL, 1);
         b.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 1);
         b.drive();
-        CHECK_EQ(ctx.ability_level(0, 2), 2, "T14 R2：窗口 tick 防御再 +1");
-        CHECK_EQ(ctx.ability_level(0, 3), 2, "T14 R2：窗口 tick 特防再 +1");
+        CHECK_EQ(ctx.ability_level(0, 2), 1, "T14 R2：窗口 tick 防御再 +1");
+        CHECK_EQ(ctx.ability_level(0, 3), 1, "T14 R2：窗口 tick 特防再 +1");
         std::cout << "  [T14] effect 165 通过\n";
     }
 
@@ -332,7 +334,7 @@ int main() {
                          scenario::make_party(foe_pet()));
         b.start();
         BattleContext& ctx = b.ctx();
-        ctx.getPet(1).hp = 1;      // 残血对手（max 4000 / cur 1）
+        ctx.getPet(1).hp = 501;    // 残血对手：烧伤先扣 4000/8，剩 1 被打死。官方异常词条：异常携带者在对手行动开始时扣血，晚于它才中的当回合不扣
         REQUIRE(apply_anomaly(&ctx, 1, kBurn, 5, 0) == ApplyAnomalyResult::SUCCESS);
         use_skill0(b);
         CHECK(ctx.getPet(1).hp <= 0, "T15 前提：烧伤的对手被击败");
@@ -361,8 +363,10 @@ int main() {
         b.start();
         BattleContext& ctx = b.ctx();
         const int pp_before = ctx.getPet(1).skills[0].pp;
-        use_skill0(b, /*foe_slot=*/0);   // 守方用槽0（拍打）：AFTER_ACTION 消耗时按 3 倍扣
-        CHECK_EQ(ctx.ws.skill_pp_cost_multiplier[1], 3, "T17 消耗倍数已写入 ws");
+        const int idle_before = ctx.getPet(1).skills[1].pp;
+        use_skill0(b, /*foe_slot=*/0);   // 守方用槽 0（锋利）
+        // 15591 的 440 [3,3] 只增加所用技能的消耗，比较选中槽与闲置槽。
+        CHECK_EQ(ctx.getPet(1).skills[1].pp, idle_before, "T17 未用技能不扣 PP");
         CHECK_EQ(ctx.getPet(1).skills[0].pp, pp_before - 3, "T17 本次消耗 3 点 PP");
         std::cout << "  [T17] effect 440 通过\n";
     }
@@ -388,7 +392,7 @@ int main() {
         b.start();
         BattleContext& ctx = b.ctx();
         use_skill0(b);   // 攻方先手：立即写减伤槽 → 守方吸取（特殊）伤害 ×0.75
-        CHECK_EQ(ctx.ws.damage_reduce_mul[0][0], 25, "T18 乘算减伤槽写入 25");
+        CHECK_EQ(ctx.ws.damage_reduce_add[0][0], 25, "T18 加算减伤槽写入 25");
         const int reduced_drop = 3000 - ctx.getPet(0).hp;
         CHECK(reduced_drop > 0 && reduced_drop < plain_drop,
               "T18 行为：减伤后落血低于对照（" << reduced_drop << " < " << plain_drop << "）");

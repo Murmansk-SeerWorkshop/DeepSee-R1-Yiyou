@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K406 输出转化/战阶末附加族 —— effect 1460/1463/1464（3 宏 / 6 行，双行档位差，
 // 2026-11-02 编排挖掘；看板 K406，a01-knight10 2026-11-03，worktree ../agents/k406；
 // 号段 7640-7649。通道=解除下降=clear_stat_drops（K401 1139 同族，判返回值>0=成功门）
@@ -115,6 +116,7 @@
 // 场景回归：test/scenario/scenario_7640_output_convert_endwave.cpp（号段 7640-7649）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -281,18 +283,14 @@ EffectResult k406_1460_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                 c, opp, static_cast<int>(AbnormalStatusId::Petrify),
                 random_anomaly_duration(), owner, petrify_pct, ChanceSource::SoulMark);
-            if (r == ApplyAnomalyResult::SUCCESS
-                || r == ApplyAnomalyResult::DURATION_EXTENDED
-                || r == ApplyAnomalyResult::REPLACED_EXISTING
-                || r == ApplyAnomalyResult::CONVERTED) {
+            if (anomaly_triggered(r)) {
                 write_int(c, k1460Base + owner * kOwnerStride + k1460PetrifyLand,
                           read_int(c, k1460Base + owner * kOwnerStride
                                        + k1460PetrifyLand)
                               + 1);   // 落地计数（统计带侧证）
                 return;
             }
-            if (r == ApplyAnomalyResult::ROLL_FAILED && comp_pct > 0) {
-                // 未触发（单档回执，K172/K232/k_iceburn [M1] majority）→ 下回合增伤。
+            if (!anomaly_triggered(r) && comp_pct > 0) {
                 write_int(c, k1460Base + owner * kOwnerStride + k1460CompStamp,
                           c->roundCount + 1);
             }

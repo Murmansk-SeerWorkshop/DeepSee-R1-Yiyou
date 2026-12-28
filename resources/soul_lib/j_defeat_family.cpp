@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J324 · 击败族九条批产 —— effect_des 187/201/218/273/345/349/362/380/525
 //（看板 J324「击败族九条批产 9 宏大单」，a01-j324 2026-11-05，worktree
 //  ../agents/j324；号段 7870-7879。通道=每宏注册 EVENT_OPPONENT_DEFEATED 监听
@@ -151,6 +152,8 @@
 #include <utils/sbs_rand.h>
 
 #include "common.h"
+#include "add02_water.h"
+#include "../add20_rong.h"
 
 #include "../gaia_wudao_runtime.h"   // K449 2574 场地盾查询面（gaia_bench_target_locked）
 
@@ -424,8 +427,13 @@ void j324_support_heal_watch(BattleContext* ctx, int side, int mark_id, int audi
             // 完成报告：本门只影响 349/345 支援路径，187/201/218/380 各自独立
             // watcher 不经本函数）。来源宿主 slot/side 判别与非场下分支（上方
             // holder 三门）全部保留不动。
-            if (gaia_bench_target_locked(c, side)) {
+            if (add02_water_blocks(c, side, side) || gaia_bench_target_locked(c, side)) {
                 return;   // 在场受援者是场下效果的锁定目标 → 支援回血被场地盾阻
+            }
+            // effect_des 577：支援选中带讨的在场者后，场下施放者获得连诛。
+            if (any_int_or(c->getPet(side).on_stage_storage[rong20::verdict]) > 0) {
+                auto& support = c->seerRobot[side].elfPets[holder_slot];
+                support.soulmark_storage[rong20::chain] = rong20::get(support,rong20::chain)+1;
             }
             if (!g_core || !g_core->heal_amount) {
                 return;

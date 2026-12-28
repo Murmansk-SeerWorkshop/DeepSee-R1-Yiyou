@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J20 · 承伤/输出修正族 —— 1265×22 / 566×22 / 567×22（2026-10-02，worktree ../agents/j20）
 //
 // 家族语义（effect_info 官方模板），三条都是"伤害公式侧的修正"：
@@ -17,9 +18,7 @@
 //     886 的 pending+常驻节点是"**下**次攻击"（跨回合承诺）才需要的，本条不需要。
 //   - 实例：混元黑光斩 15469 [20]、入水突袭 15536 [50]（全库 22 载体，全部独立载体）。
 // 567（arg_count=0）"对手为自身天敌时造成的伤害翻倍"：
-//   - is_predator（common.h：对手固有属性克制自身）→ ws.damage_add_pct[自身] += 100
-//     （776"翻倍"同通道：AMP 加法通道，applyDamageReduction/AMP 侧自然封顶）；
-//     判定在 SKILL_EFFECT 时点（对手在场宠固有属性，1530/464 同判据）。
+//   - 黄月英篇 M2：先改系，再按双方当前系别检查天敌；乘算翻倍。
 //   - 零参 → bind_participants 仍带 [owner, target]（2295 同款）。
 //   - 实例：碎灭猛击 15590、陨石招来 16059（全库 22 载体）。
 //
@@ -60,7 +59,7 @@ EffectResult effect_1265_counted_reduce(BattleContext* ctx, const EffectArgs& ar
                 return;
             }
             --*counts;
-            d.final -= d.final * pct / 100;
+            d.reduce_general(pct);
         });
     return EffectResult::kOk;
 }
@@ -86,10 +85,12 @@ EffectResult effect_567_predator_double(BattleContext* ctx, const EffectArgs& ar
                      "args_num=0：bind_participants 仍应带 [owner,target]");
     const int self = args.int_args[0];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1, 567, args, "owner 越界");
-    if (!is_predator(ctx, self)) {
+    const auto& elements = ctx->ws.view_elementalAttributes;
+    if (!g_core || !g_core->restraint_multiplier ||
+        g_core->restraint_multiplier(elements[1-self], elements[self]) <= 1.0) {
         return EffectResult::kOk;
     }
-    ctx->ws.damage_add_pct[self] += 100.0f;   // "翻倍"= 通用增伤 +100%（776 同通道）
+    amp_extra(ctx, self, 100);
     return EffectResult::kOk;
 }
 

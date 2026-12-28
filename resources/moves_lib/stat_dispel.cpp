@@ -1,8 +1,10 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // 属性升降 / 消除与反转 / 全属性族。585 的参数序是第三套官方码序（见其注释）。
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；移动零改动，行为由全量场景回归守护。）
 #include "common.h"
+#include "official_levels.h"
 
 namespace {
 
@@ -26,19 +28,16 @@ EffectResult effect_143_reverse_opp_boosts(BattleContext* ctx, const EffectArgs&
 }
 
 // Effect 1960 - 击败对手则令自身{0}回合内的能力提升状态无法被消除或吸取（希拓·神煌炎舞斩 37222）。
-// Args: [owner(0), target(1), rounds(2)]。注册时点 = BATTLE_AFTER_DEFEATING_OPPONENT（见 skills.cpp）。
+// Args: [owner(0), target(1), rounds(2)]。注册时点 = AFTER_ACTION（见 skills.cpp）。
 // 授予的是**窗口型免疫**（RuleCenter IMMUNE/STAT_CLEAR，coverage_all 全时点）：
 //   - 三个查询点（消除 clear_stat_boosts / 转化 transfer_stat_boosts / 吸取 1287）都会命中它；
 //   - 免疫条目**天然不可被断回合**（只随上下场清）——与官方"免疫类"一致；
 //   - 窗口按"注册回合 + N 回合"过期（is_immune/cleanup），不 tick。
-// ⚠️ 近似：注册在"击败对手后"时点而非"本技能击败对手"，若对手被本回合其它来源击杀也会触发。
 EffectResult effect_1960_protect_stat_boosts(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2) {
-        return EffectResult::kOk;
-    }
+    if (!ctx || !args.int_args || args.int_count < 3) return EffectResult::kOk;
     const int owner = args.int_args[0];
-    const int rounds = args.int_args[2];  // 调用方已保证 int_count>=3 时才有意义
-    if (owner < 0 || owner > 1) {
+    const int rounds = args.int_args[2];
+    if (owner < 0 || owner > 1 || rounds <= 0 || ctx->getPet(1 - owner).hp > 0) {
         return EffectResult::kOk;
     }
     ctx->grant_immunity(owner, ImmunityType::STAT_CLEAR, coverage_all(), /*anomaly_mask=*/0,
@@ -101,12 +100,13 @@ EffectResult effect_5_change_opp_stat(BattleContext* ctx, const EffectArgs& args
     if (owner < 0 || owner > 1 || opp < 0 || opp > 1) {
         return EffectResult::kOk;
     }
-    const int stat = args.int_args[2];
+    const int code = args.int_args[2];
     const int chance = args.int_args[3];
     const int delta = args.int_args[4];
-    if (stat < 0 || stat >= 6) {
+    if (code < 0 || code >= 6) {
         return EffectResult::kOk;
     }
+    const int stat = official_levels::slot[code];
     // 仅 >=100 短路；<=0 的必失败档仍消耗一次 RNG。
     if (chance < 100 && !roll_skill_gate(*ctx, 5, 0, owner, opp, chance, 100,
                                         ChanceSingleton::ConsumeDraw)) {
@@ -197,14 +197,19 @@ EffectResult effect_47_stat_drop_immunity(BattleContext* ctx, const EffectArgs& 
         return EffectResult::kOk;
     }
     const int owner = args.int_args[0];
-    const int rounds = args.int_args[2] > 0 ? args.int_args[2] : 1;
-    if (owner < 0 || owner > 1) {
-        return EffectResult::kOk;
-    }
+    const int rounds = args.int_args[2];
+    if (owner < 0 || owner > 1 || rounds <= 0) return EffectResult::kOk;
+    // 词条313：技能授予的未命名回合免弱可被消除；不改变常驻魂印免弱。
+    const int epoch = ctx->round_effect_valid_id[owner];
+    register_round_effect(ctx, State::BATTLE_ROUND_START, owner, 47, rounds, {owner},
+        [](BattleContext*, const EffectArgs&) { return EffectResult::kOk; });
     ctx->grant_immunity(owner, ImmunityType::STAT_DROP, coverage_all(),
                         /*anomaly_mask=*/0, /*duration_rounds=*/rounds,
                         /*source_id=*/47, /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/47);
+                        /*counts=*/0, /*source_effect_id=*/47, ImmunityTier::Modern,
+                        [owner, epoch](const BattleContext* c, int) {
+                            return c->round_effect_valid_id[owner] == epoch;
+                        });
     return EffectResult::kOk;
 }
 

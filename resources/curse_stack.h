@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef CURSE_STACK_H
 #define CURSE_STACK_H
 
@@ -11,11 +12,11 @@
 //     伤害提升5%、自身攻击有3%的概率造成的伤害不低于对手的最大体力值**」
 //   · 减伤/增伤均为**通用**（L352 通用=加法）；
 //   · 保底伤害「无需命中，只要使用攻击技能就触发」「乱穿犀牛、会正常受到减伤/挡伤/
-//     护盾免减、不属于秒杀效果」——引擎落点 = 管线 **FLOOR** 阶段（减伤区之后、
-//     犀牛检测之后、挡伤票之前）；盔/龙威/miss 出口走通用无效结算钩子。
+//     护盾免减、不属于秒杀效果」——引擎落点 = 管线 REDUCE_FLAT 段攻击方一侧（犀牛检测和
+//     增伤之后、防守方减伤之前）；盔/龙威/miss 出口走通用无效结算钩子。
 //
 // ⚠️ **本层完全在插件侧**（2026-09-16 用户拍板去耦合）：内核零咒怨知识——
-//   层数存 pet.soulmark_storage（下场保留，pet 绑定）；增/减伤/FLOOR 是 ensure_curse_wiring
+//   层数存 pet.soulmark_storage（下场保留，pet 绑定）；增/减伤/保底是 ensure_curse_wiring
 //   注册的**管线条目**（实时读登场宠层数，零咒怨对局零开销）；免控走 RuleCenter 票
 //   （**登场检测器**：EVENT_ENTER_STAGE 时 ≥10 层就授，覆盖率比"越阈值瞬间授"好——
 //   场下越过阈值后登场也能补上）。携带咒怨的技能/魂印在 arm 时调一次 ensure_curse_wiring。
@@ -137,8 +138,8 @@ inline void add_curse_stacks(BattleContext* ctx, int side, int delta) {
  * 注册四件套：
  *   ① AMP 管线条目（攻方桶）：+5%/层 通用增伤，实时读登场宠层数（含本回合新获得的）；
  *   ② REDUCE_PCT 管线条目（守方桶）：-5%/层 通用减伤（加法式乘算，钳负；只免红伤）；
- *   ③ FLOOR 管线条目（攻方桶）：3%/层 掷点命中 → 伤害抬到至少守方最大体力
- *      （命中路径的掷点；减伤先作用于公式值、犀牛检测在链首看不到、挡伤票随后仍可归零）；
+ *   ③ 保底管线条目（攻方桶）：3%/层 掷点命中 → 伤害抬到至少守方最大体力
+ *      （命中路径的掷点；犀牛检测在链首看不到；防守方减伤、锁伤、挡伤随后照常作用）；
  *   ④ 无效技能出口钩子（打盔/龙威/miss）：层数>0 且掷点命中 → 请求 FSM 重算结算一次
  *      （管线里的 ③ 自然生效）——图鉴「无需命中……有盔或者龙威并且没有穿透凭证也可以造成」；
  *   ⑤ 登场检测器（EVENT_ENTER_STAGE）：登场宠 ≥10 层 → 授控制类免控票
@@ -167,6 +168,7 @@ inline void ensure_curse_wiring(BattleContext* ctx, const CoreApi* core) {
                 }
                 const int n = get_curse_stacks(c, bucket_owner);
                 if (n > 0) {
+                    d.addPct += n * kCurseAmpPctPerStack;
                     d.final = checked_pct_mul(d.final, n * kCurseAmpPctPerStack,
                                               "curse 诅咒层增伤");
                 }
@@ -180,14 +182,13 @@ inline void ensure_curse_wiring(BattleContext* ctx, const CoreApi* core) {
                 }
                 const int n = get_curse_stacks(c, bucket_owner);
                 if (n > 0) {
-                    d.final = d.final * (100 - n * kCurseReducePctPerStack) / 100;
-                    if (d.final < 0) {
-                        d.final = 0;
-                    }
+                    d.reduce_general(n * kCurseReducePctPerStack);
                 }
             }, BattleCallbackCopy::Audited);
         ctx->register_default_damage_effect(
-            DamagePhase::FLOOR, owner, DamageEffectCategory::AMP,
+            // 咤克斯篇 S6-5：晚于增伤、早于减伤/锁伤/挡伤/护盾。同阶段攻击方先跑，
+            // 所以挂在点数减伤这一段就排在防守方点数、百分比减伤之前。
+            DamagePhase::REDUCE_FLAT, owner, DamageEffectCategory::AMP,
             [roll_floor](BattleContext* c, int bucket_owner) {
                 DamageSnapshot& d = c->resolvedDamage;
                 if (d.attackerId != bucket_owner || !d.isRed || d.final < 0) {
@@ -199,6 +200,9 @@ inline void ensure_curse_wiring(BattleContext* ctx, const CoreApi* core) {
                 if (c->plugin_storage.count(flag_key)) {
                     forced = std::any_cast<bool>(c->plugin_storage[flag_key]);
                     c->plugin_storage[flag_key] = false;   // 消费
+                }
+                if (c->ws.skill_type_view[bucket_owner] == static_cast<int>(SkillType::Attribute)) {
+                    return;   // 只抬攻击技能的伤害（effect_des 292）
                 }
                 if (!forced) {
                     const int n = get_curse_stacks(c, bucket_owner);

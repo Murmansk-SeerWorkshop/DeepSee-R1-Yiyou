@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J29 · 强化保护/无强化先制族 —— 1683×20 / 1860×20（2026-10-02，worktree ../agents/j29）
 //
 // 家族语义（effect_info 官方模板），两条都围绕"自身能力提升状态"做防御/机动：
@@ -39,15 +40,20 @@ EffectResult effect_1683_boost_protect_window(BattleContext* ctx, const EffectAr
     const int rounds = args.int_args[2];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1, 1683, args, "owner 越界");
     EFFECT_ARG_GUARD(rounds > 0, 1683, args, "需要 rounds>0");
-    // 双票：STAT_CLEAR 挡消除、STAT_BOOST 挡吸取/搬走（窗口型 counts=0，1194 同形）。
+    // 固化力场的 1684 跟受术方走。1683 自己也要可断，不能靠同招的其他效果提供窗口。
+    ctx->rule_center_.grant_carrier(self, 1683, rounds, ctx->round_effect_start_round(self, rounds),
+                                    EffectScope::ON_STAGE, ctx->round_effect_valid_id[self]);
+    auto valid = [self, epoch = ctx->round_effect_valid_id[self]](const BattleContext* c, int) {
+        return c->round_effect_valid_id[self] == epoch;
+    };
     ctx->grant_immunity(self, ImmunityType::STAT_CLEAR, coverage_all(),
                         /*anomaly_mask=*/0, rounds, /*source_id=*/1683,
                         /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/1683);
+                        /*counts=*/0, /*source_effect_id=*/1683, ImmunityTier::Modern, valid);
     ctx->grant_immunity(self, ImmunityType::STAT_BOOST, coverage_all(),
                         /*anomaly_mask=*/0, rounds, /*source_id=*/1683,
                         /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/1683);
+                        /*counts=*/0, /*source_effect_id=*/1683, ImmunityTier::Modern, valid);
     return EffectResult::kOk;
 }
 

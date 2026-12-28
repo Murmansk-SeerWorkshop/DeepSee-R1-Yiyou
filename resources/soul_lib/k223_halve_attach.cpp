@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K223 首回合减半+短窗附伤族 —— effect 264（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 264，2026-10-07）：
@@ -71,7 +72,7 @@ EffectResult k223_264_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (k223_runtime(c, bucket_owner).entry_round != c->roundCount) {
                 return;   // 首回合门
             }
-            d.final = d.final * 50 / 100;
+            d.reduce_extra(50);
         });
     // ② 2 回合内攻击附 100 固定。
     ctx->register_damage_effect(

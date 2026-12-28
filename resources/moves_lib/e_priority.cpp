@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // E7 · 先制族批产——828「若自身处于能力提升状态则先制+1」×44 /
 //      1080「连续使用时先制+1」×43 / 523「（若当回合未击败对手）攻击结束时自身{位图}+1」×45
 //（2026-09-29，E 组按家族批产，一个文件一家族）
@@ -161,13 +162,15 @@ EffectResult effect_523_bitmap_boost_tick(BattleContext* ctx, const EffectArgs& 
     if (owner < 0 || owner > 1 || target < 0 || target > 1) {
         return EffectResult::kOk;
     }
-    if (ctx->getPet(target).hp <= 0) {
-        return EffectResult::kOk;   // 已击败对手：不提升
-    }
+    // 救赎和诀别继承的救赎：523 写“行动结束”，击败条件只属于另列的 1128。
+    // 其他载体保留既有实测口径（场景 520）。
+    // 523 的“行动结束时”不要求对手存活。
     for (int i = 0; i < 6; ++i) {   // 位图序 = [攻,防,特攻,特防,速,命中]
         const int steps = args.int_args[2 + i];
         if (steps > 0) {
-            g_core->stat_change(ctx, owner, i, steps);
+            // Official ability order differs from NumericalPropertyIndex.
+            constexpr int stat[] = {0, 2, 1, 3, 4, 5};
+            g_core->stat_change(ctx, owner, stat[i], steps);
         }
     }
     return EffectResult::kOk;

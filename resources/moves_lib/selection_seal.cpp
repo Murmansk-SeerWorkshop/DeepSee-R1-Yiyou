@@ -1,9 +1,13 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
+#include "add09_carrier.h"
+#include "add02_common.h"
 // 选择期先制/微弱奖励(610/2000/499/785/2030/2490) / 封属与技能无效(52/695/700/781/936/
 // 1217/1222/1236/1237/2006/2126/2501) / 消强补偿(999900) / PP 全恢复(87)。
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；移动零改动，行为由全量场景回归守护。）
 #include "common.h"
+#include "add02_heal.h"
 
 constexpr int kActionSelectSkill = 1;  // roundChoice[side][0] 的 SELECT_SKILL（battleFsm ActionType）
 
@@ -25,26 +29,19 @@ EffectResult effect_skill_2006(BattleContext* context, const EffectArgs& args) {
         return EffectResult::kOk;
     }
 
-    // 1) 次数盔：拦对手的**攻击技能**，1 次，可穿；带后续子句 → 被穿也消耗。
+    // 1) 次数盔：拦对手的**攻击技能**，1 次，可穿；术语三：被穿时保留次数和成功收益。
     //    返回**授予句柄** —— 下面用它精确匹配"是不是我这条盔被结算了"。
     const int grant_id = g_core->seal_skill(
         context, /*source=*/self, /*target=*/opp, /*effect_id=*/2006,
         /*attribute=*/false, /*attack=*/true, /*count=*/1,
         /*duration_rounds=*/0, /*penetrable=*/true,
         /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
-        /*chance_pct=*/100, /*consumed_when_pierced=*/true);
+        /*chance_pct=*/100, /*consumed_when_pierced=*/false);
     if (grant_id <= 0) {
         return EffectResult::kOk;
     }
 
-    // 2) 监听**自己这条盔的结算信号**（真正生效 或 被穿）：
-    //    · blocked=true  → 免疫成功 → 令对手全属性+1
-    //    · blocked=false → 被穿 → **不执行子句**（"被穿之后子句自然没有了"）
-    //    两种情况都**自删监听器** —— 这是关键：被穿的盔绝不能留下野监听器，否则
-    //    下一次同 effect_id 的盔生效时它会跟着触发，子句多执行一次。
-    //    ⚠️ 按 **grant_id** 匹配而不是 effect_id：同 effect_id 的多条盔（如连续两次技能无效）
-    //       靠句柄区分，否则旧监听器会认错盔。
-    //    ⚠️ once=false：事件对"任何盔结算"都发，once=true 会被别人的盔消耗掉。
+    // 2) 只响应本次授予的成功免疫。被穿时保留监听，换下仍由 ON_STAGE 清理。
     auto watcher_id = std::make_shared<int>(-1);
     *watcher_id = context->event_center_.register_watcher(
         EventType::EVENT_SKILL_ARMOR_RESOLVED,
@@ -53,16 +50,12 @@ EffectResult effect_skill_2006(BattleContext* context, const EffectArgs& args) {
         0,      // 永久窗口（靠结算时自删兜底）
         false,  // once
         [self, grant_id, watcher_id](BattleContext* ctx, const BattleEvent& ev) {
-            if (!ctx || ev.grant_id != grant_id) {
-                return;   // 不是自己这条盔 → 不动
-            }
-            ctx->event_center_.remove_watcher(*watcher_id);   // 无论生效还是被穿，都该走了
-            if (!ev.blocked) {
-                return;   // 被穿 → 子句不触发
-            }
+            if (!ctx || ev.grant_id != grant_id || !ev.blocked) return;
+            ctx->event_center_.remove_watcher(*watcher_id);
             // 被拦方 = 施放方的对手，回调内现算（少一个捕获值）
             all_stats_up(ctx, self == 0 ? 1 : 0, +1);   // 免疫成功 → 令对手全属性+1
-        }
+        },
+        WatcherScope::ON_STAGE, context->watcher_valid_id[self]   // 漏传时恒为 0，正式对局永不触发
     );
 
     return EffectResult::kOk;
@@ -126,10 +119,8 @@ EffectResult effect_2126_skill_invalid_compensation(BattleContext* ctx, const Ef
         return EffectResult::kOk;
     }
     const int target = 1 - owner;
-    // 消除对手回合类效果（O(1) 断回合：版本号递增 + 两桶计数器归零 + 事件）。
-    // invalidate_all_round_effects 是引擎侧 inline 入口，插件可直接调。
-    ctx->invalidate_all_round_effects(target);
-    ctx->event_center_.emit(BattleEvent{EventType::EVENT_BREAK, owner, target});
+    // 2126 的无效补偿也受免断保护（帝君之威，9261）。
+    if (g_core && g_core->break_round_effects) g_core->break_round_effects(ctx, target);
     // 消除对手能力提升效果：走真原语（查免消除强化 STAT_CLEAR + 本体/视图同步）。
     // 原先手抄"正等级清零"循环会绕过保护、且不同步 ws.view_levels。
     if (g_core && g_core->clear_stat_boosts) {
@@ -145,8 +136,7 @@ EffectResult effect_2126_skill_invalid_compensation(BattleContext* ctx, const Ef
 }
 
 // effect 781 - 秩序之助："消除对手回合类效果，消除成功则 {n} 回合内令对手使用的属性技能无效"。
-// 官方该封属的游戏内表现是**属性技能命中效果失效**——技能照常命中、效果不注册、**不触发**
-// SKILL_INVALID 无效补偿（区别于普通封属）。故挂 SEAL_ATTRIBUTE_HIT（SkillInvalidCenter hit 语义）。
+// 词条433“属性技能无效”可触发技能无效补偿。2427 明写“命中效果失效”，另走命中失效。
 EffectResult effect_781_zhixu_zhizhu(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
         return EffectResult::kOk;
@@ -164,7 +154,7 @@ EffectResult effect_781_zhixu_zhizhu(BattleContext* ctx, const EffectArgs& args)
         // 统一语义：source=owner(施放方，生命周期锚)、target=opp(被封方)。
         g_core->seal_skill(ctx, owner, opp, /*effect_id=*/781, /*attribute=*/true, /*attack=*/false,
                            /*count=*/1, /*duration_rounds=*/rounds, /*penetrable=*/true,
-                           /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/true,
+                           /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
                            /*chance_pct=*/100, /*consumed_when_pierced=*/false);
     }
     return EffectResult::kOk;
@@ -251,6 +241,7 @@ EffectResult effect_700_first_move_pp(BattleContext* ctx, const EffectArgs& args
 }
 
 // ── Effect 1217 - 消除对手能力提升状态，消除成功则对手下{0}次攻击技能无效（神灵之触）──
+// 不可穿的盔（Fight Lab 圣灵谱尼 M3-1、混沌魔君索伦森 M1-1）。
 // Args: [self, target, times]
 EffectResult effect_1217_clear_boost_then_seal_attack(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
@@ -271,7 +262,7 @@ EffectResult effect_1217_clear_boost_then_seal_attack(BattleContext* ctx, const 
     }
     g_core->seal_skill(ctx, /*source=*/self, /*target=*/opp, /*effect_id=*/1217,
                        /*attribute=*/false, /*attack=*/true, /*count=*/times,
-                       /*duration_rounds=*/0, /*penetrable=*/true,
+                       /*duration_rounds=*/0, /*penetrable=*/false,
                        /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
                        /*chance_pct=*/100, /*consumed_when_pierced=*/false);
     return EffectResult::kOk;
@@ -294,8 +285,9 @@ EffectResult effect_936_anomaly_or_seal(BattleContext* ctx, const EffectArgs& ar
     bool applied = false;
     if (roll_skill_percent(*ctx, 936, 0, self, opp, chance) && g_core && g_core->apply_anomaly) {
         // 走真原语：免疫/抗性/反弹/转化全在 core 侧按序处理，这里只看"最终有没有中"。
-        applied = g_core->apply_anomaly(ctx, opp, anomaly_id, random_anomaly_duration(), self)
-                  == ApplyAnomalyResult::SUCCESS;
+        const auto r = g_core->apply_anomaly(ctx, opp, anomaly_id, random_anomaly_duration(), self);
+        // DES319：替换、延长都实际施加了指定异常，不能再封属。
+        applied = anomaly_triggered(r);
     }
     if (applied) {
         return EffectResult::kOk;   // "未触发则…"——中了就不封属
@@ -361,8 +353,7 @@ EffectResult effect_1236_punish_attacker(BattleContext* ctx, const EffectArgs& a
 // 再消强才可能真的消掉（对面免断+免清才真清不掉，这时 clear_stat_boosts 内部查 STAT_CLEAR 会返回 0）。
 // 清理弱化**不查任何免疫**（清弱化对目标有利）。
 EffectResult effect_1237_purge_both_sides(BattleContext* ctx, const EffectArgs& args) {
-    (void)args;
-    if (!ctx) {
+    if (!ctx || !args.int_args || args.int_count < 2) {
         return EffectResult::kOk;
     }
     for (int side = 0; side <= 1; ++side) {
@@ -370,7 +361,7 @@ EffectResult effect_1237_purge_both_sides(BattleContext* ctx, const EffectArgs& 
             g_core->break_round_effects(ctx, side);
         }
         if (g_core && g_core->clear_stat_boosts) {
-            g_core->clear_stat_boosts(ctx, side);   // 查免消除强化(STAT_CLEAR)
+            g_core->clear_stat_boosts_as(ctx, side, args.int_args[0]);   // 查免消除强化(STAT_CLEAR)
         }
         if (g_core && g_core->clear_stat_drops) {
             g_core->clear_stat_drops(ctx, side);    // 不查任何免疫
@@ -405,7 +396,8 @@ EffectResult effect_1222_first_move_random_pp_zero(BattleContext* ctx, const Eff
     }
     for (int i = 0; i < count && !candidates.empty(); ++i) {
         const int slot = choose_skill_slot(*ctx, 1222, 0, self, opp, candidates);
-        pet.skills[slot].pp = 0;
+        // 清空通知也供金之肃革（550）使用。
+        (void)g_core->pp_zero_slot(ctx, opp, slot, self);
         candidates.erase(std::find_if(candidates.begin(), candidates.end(),
                                       [slot](const ChanceOption& option) { return option.id == slot; }));
     }
@@ -593,8 +585,7 @@ EffectResult effect_2490_weak_reward(BattleContext* ctx, const EffectArgs& args)
 // 官方 L95：「相当于打盔会重新计算攻击伤害，类似于变威力技能的重新计算，**但是技能效果还是无效，
 //           只有攻击伤害**」。
 //
-// ⚠️ 特攻读**当前视图值**（`getTempAbilityValue`，含能力等级）——与伤害公式同源。
-//    若官方实际按**面板值**（`numericalProperties`）算，改这里一行即可。
+// 《术语一览·六①》:118、薇尔诗篇 73。只按面板分档，攻防强化仍在伤害公式中计算。
 // ⚠️ "翻倍1次" = ×2 累乘 N 次（每满 260 点翻一倍）：N=2 → 威力 ×4。
 // Args: [self, target]（本效果无参数）
 constexpr int k2501SpecialAttackPerDouble = 260;
@@ -607,12 +598,9 @@ EffectResult effect_2501_recalc_on_invalid(BattleContext* ctx, const EffectArgs&
     if (self < 0 || self > 1) {
         return EffectResult::kOk;
     }
-    const int sp_atk =
-        ctx->ws.getTempAbilityValue(self, NumericalPropertyIndex::SPECIAL_ATTACK);
+    const int sp_atk = ctx->getPet(self).numericalProperties[NumericalPropertyIndex::SPECIAL_ATTACK];
+    // 不足一档仍按原威力重算，不能直接丢弃技能无效补偿。
     const int doublings = sp_atk / k2501SpecialAttackPerDouble;
-    if (doublings <= 0) {
-        return EffectResult::kOk;   // 不足一次 → 不产生变威力标记 → 技能无效就是零伤害
-    }
     int power = static_cast<int>(ctx->ws.skill_power_view[self]);
     if (power < 0) {
         power = 0;   // 未物化（理论上不会：resolve_skill_execution 已打过底）
@@ -636,13 +624,7 @@ EffectResult effect_87_restore_all_pp(BattleContext* ctx, const EffectArgs& args
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    for (Skills& sk : ctx->getPet(owner).skills) {
-        if (sk.pp < 0) {
-            continue;   // 无限 PP 技能不动
-        }
-        sk.pp = sk.maxPP;
-    }
-    return EffectResult::kOk;
+    return restore_all_before_cost(ctx, owner, 87);
 }
 
 
@@ -699,7 +681,7 @@ EffectResult effect_52_first_move_seal(BattleContext* ctx, const EffectArgs& arg
     SKILL_EFFECT(2000, effect_2000_conditional_priority);      // 条件先制+必中
     SKILL_EFFECT(2126, effect_2126_skill_invalid_compensation); // 技能无效补偿
     SKILL_EFFECT(999900, effect_xiaoqiang_bixian);            // 消强成功→下一回合必先
-    SKILL_EFFECT(781, effect_781_zhixu_zhizhu);               // 消回合+命中失效封属(秩序之助)
+    SKILL_EFFECT(781, effect_781_zhixu_zhizhu);               // 消回合+属性技能无效(秩序之助)
     SKILL_EFFECT(610, effect_610_predator_priority);          // 璨灵圣光: 遇天敌先制+{0}(选择期)
     SKILL_EFFECT(695, effect_695_chance_seal_attribute);      // 圣灵悲魂曲: N回合内{X}%封属性
     SKILL_EFFECT(700, effect_700_first_move_pp);              // 圣灵悲魂曲: 先出手降对手所有PP
@@ -728,7 +710,7 @@ EffectResult effect_52_first_move_seal(BattleContext* ctx, const EffectArgs& arg
 // ════════════════════════════════════════════════════════════════════
 
 // effect 797 —— 消除对手回合类效果，消除成功{0}回合内对手无法通过自身技能恢复体力
-// Args=[owner,target,rounds]。封回血挂在**对手**身上（HEAL_BLOCK 免疫票，heal_impl 入口查）。
+// Args=[owner,target,rounds]。通过技能窗口按实际回复来源拦截。
 EffectResult effect_797_break_then_heal_block(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3 || !g_core || !g_core->break_round_effects) {
         return EffectResult::kOk;
@@ -741,10 +723,7 @@ EffectResult effect_797_break_then_heal_block(BattleContext* ctx, const EffectAr
     if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
         return EffectResult::kOk;   // 对手本来就没有回合类效果 → 子句不触发
     }
-    ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/rounds, /*source_id=*/797,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/797);
+    skill_heal::block(ctx, args.int_args[0], 797, rounds, 0);
     return EffectResult::kOk;
 }
 

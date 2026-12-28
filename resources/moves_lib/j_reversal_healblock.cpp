@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J169 · 反转封回血族 —— 1675×12（2026-10-04，worktree ../agents/j169）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -22,6 +23,7 @@
 // 场景回归：test/scenario/scenario_2710_reversal_healblock.cpp（2710 号段）。
 
 #include "common.h"
+#include "add02_heal.h"
 
 namespace {
 
@@ -43,10 +45,7 @@ EffectResult effect_1675_reversal_healblock(BattleContext* ctx, const EffectArgs
     if (g_core->stat_boost_reversal(ctx, opp) != StatReversalResult::REVERSED) {
         return EffectResult::kOk;   // "反转成功"门（无可反/被挡下）
     }
-    ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(),
-                        /*anomaly_mask=*/0, /*duration_rounds=*/rounds,
-                        /*source_id=*/1675, /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/1675);
+    skill_heal::block(ctx, owner, 1675, rounds, 0);
     return EffectResult::kOk;
 }
 

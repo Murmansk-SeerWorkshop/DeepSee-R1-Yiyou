@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J16 · 吸取条件族 —— 1257×24 / 1109×22 / 1290×26（2026-10-02，worktree ../agents/j16）
 //
 // 家族语义（effect_info 官方模板 + 4399 无相谛全文核对），三条全是"条件 → 吸取/恢复"：
@@ -6,7 +7,7 @@
 //   - 条件 = !has_any_active_abnormal_status(对手)（任一异常在身即否——4399 无相谛
 //     "对手处于异常状态时100%令对手臣服"是链上**另一条效果**，不归本条管）；
 //   - 吸取 = g_core->drain_hp（CoreApi 明注"无相谛 1257 同族"：打 1/{0} 对手最大体力、
-//     按实际落地回吸）——**本条原走引擎 effect_unit 文本解析**（effect_unit_parser
+//     按应吸的量回吸）——**本条原走引擎 effect_unit 文本解析**（effect_unit_parser
 //     第二刀五模板之一：TargetNoAnomaly + DrainHp，对未注册效果的兜底活行为）；
 //     插件注册后 loadSkills 的 clone_effect 取到 logic 即**取代**解析路径（不双执行），
 //     语义逐字对齐（同条件同原语同 SKILL_EFFECT 时点）。
@@ -17,7 +18,7 @@
 //     ——E13 广播在 clear_stat_boosts（消除，kind=0）/ transfer_stat_boosts（吸取，
 //     kind=1）成功路径各发；573 模板带"或吸取"两 kind 都吃，本条模板只有"被消除"
 //     → **只吃 kind=0**（对照取严，记档）；
-//   - 后果 = drain_hp(self, 对手, {1})，窗口内每次消除独立吸取。
+//   - 后果 = drain_hp(self, 对手, {1})，窗口内每次消除独立吸取，都到回合数扣减后结算。
 // 1290（arg_count=2）"恢复自身最大体力的1/{0}，若自身体力低于1/{1}则造成等量固伤"：
 //   - 恢复 = heal_max_hp_fraction（实际恢复量，吃封回血/恢复修正——common.h 口径）；
 //   - 低体判据 = 恢复**前** hp < max/{1}（"恢复体力时若自身体力低于…"4399 同族措辞
@@ -35,7 +36,7 @@
 //   （CoreApi 163）、heal_max_hp_fraction（common.h）、870/2274（吸取回血写法）。
 // 场景回归：test/scenario/scenario_1010_drain_cond.cpp（1010 号段，一文件三宏）。
 
-#include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -73,9 +74,7 @@ EffectResult effect_1109_boost_lost_drain_window(BattleContext* ctx, const Effec
     if (!g_core || !g_core->drain_hp) {
         return EffectResult::kOk;
     }
-    // 窗口 watcher（573 同款注册法）：TEAM scope、InRounds {0} 回合含当回合。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_STAT_BOOSTS_LOST, self, ctx->roundCount, rounds, /*once=*/false,
+    limited_skill::during(ctx, self, 1109, EventType::EVENT_STAT_BOOSTS_LOST, rounds,
         [self, denom](BattleContext* c, const BattleEvent& ev) {
             if (!c || !g_core || !g_core->drain_hp) {
                 return;
@@ -84,9 +83,17 @@ EffectResult effect_1109_boost_lost_drain_window(BattleContext* ctx, const Effec
             if (ev.target != self || ev.stat_loss_kind != 0) {
                 return;
             }
-            (void)g_core->drain_hp(c, self, 1 - self, denom);
-        },
-        WatcherScope::TEAM);
+            // 时点一览 §7⑤ 旧式被消强时点：回合数扣减之后才吸，不在消强当下。
+            constexpr auto st = State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END;
+            Effect e(1109, 0, self, 1, EffectArgs(std::vector<int>{self, 1 - self, denom}),
+                     [](BattleContext* b, const EffectArgs& a) {
+                         (void)g_core->drain_hp(b, a.int_args[0], a.int_args[1], a.int_args[2]);
+                         return EffectResult::kOk;
+                     });
+            auto entry = std::make_unique<ContinuousEffect>(e, st, self, 1, c->roundCount);
+            entry->source_id_ = 1109;
+            c->register_skill_effect(st, self, std::move(entry));
+        });
     return EffectResult::kOk;
 }
 

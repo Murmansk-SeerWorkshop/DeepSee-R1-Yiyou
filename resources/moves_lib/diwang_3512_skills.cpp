@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // 帝皇之御 3512 技能组（2026-09-30；场景回归 test/scenario/scenario_781_diwang_3512.cpp）
 //
@@ -14,8 +15,7 @@
 //   1277 神谕涤罪曲 31507（PP1，必中，威力 0）args=[]：
 //       "若体力大于对手，则消耗自身体力至残留1点HP给对手造成350-550点伤害；若体力小于对手，
 //        则消耗自身全部体力给对手等同于消耗量的固定伤害并使对手瘫痪2回合"
-//       （模板尾句"若对手受到致命伤害时残留1点体力"疑为截断残文，未单独建模——分支二本就
-//        走死亡漏斗、对手残留体力类免死照常应答；待官方全文/实测翻案。）
+//       "若对手受到致命伤害时残留1点体力"：在抗性、免疫和护罩之后钳底（15301）。
 //
 // ★ 守御八方传承（次数型必先+必爆+命中修正，2026-09-30 用户实测定档）：
 //   · **全队共享 2 次**（官方文本"下只出场精灵"，实测为全队保留 2 次机会——按实测档）；
@@ -302,6 +302,28 @@ EffectResult effect_995_huaguang_xili(BattleContext* ctx, const EffectArgs& args
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// 1277 固伤可以受抗性、护罩影响。只限制本段最终值，不预先压低基础伤害，
+// 也不在落血后复活目标。无参两支共用，后续普通攻击仍可击败对方。
+void shenyu_damage(BattleContext* ctx, int owner, int target, int amount) {
+    constexpr int key = 35120110;
+    auto& state = ctx->getPet(target).on_stage_storage;
+    if (state.emplace(key, 0).second) {
+        ctx->register_pink_damage_effect(PinkDamagePhase::FINAL, target,
+            [](BattleContext* b, int side) {
+                auto& p = b->getPet(side);
+                auto& d = b->resolvedPink;
+                auto it = p.on_stage_storage.find(35120110);
+                if (d.target != side || d.actor != 1-side || d.tier != PinkDamageTier::FIXED
+                    || it == p.on_stage_storage.end() || !any_int_or(it->second)) return;
+                it->second = 0;
+                d.final = std::min(d.final, std::max(0, p.hp - 1));
+            }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
+    }
+    state[key] = 1;
+    g_core->deal_pink_damage(ctx, target, amount, DamageKind::FIXED, owner);
+    state[key] = 0;
+}
+
 // 1277 神谕涤罪曲 —— 双分支自爆（args=[]，数值全在模板里）
 //═══════════════════════════════════════════════════════════════════════════
 EffectResult effect_1277_shenyu_dizuiqu(BattleContext* ctx, const EffectArgs& args) {
@@ -321,19 +343,21 @@ EffectResult effect_1277_shenyu_dizuiqu(BattleContext* ctx, const EffectArgs& ar
     if (self.hp > opp.hp) {
         // 体力大于对手：消耗至残留 1 点 HP（不是死亡，不走漏斗），造成 350~550 点伤害。
         self.hp = 1;
-        if (g_core->fixed_damage) {
-            g_core->fixed_damage(ctx, target, choose_skill_range(*ctx, 1277, 0, owner, target, 350, 550));
+        if (g_core->deal_pink_damage) {
+            shenyu_damage(ctx, owner, target, choose_skill_range(*ctx, 1277, 0, owner, target, 350, 550));
         }
         return EffectResult::kOk;
     }
+    // 原件仅列严格大于、小于两支，等体力不消耗（15315）。
+    if (self.hp == opp.hp) return EffectResult::kOk;
     // 体力小于对手：消耗全部体力 → 等量固定伤害 + 瘫痪 2 回合 → 自爆收尾。
     const int consumed = self.hp;
     self.hp = 0;
-    if (g_core->fixed_damage) {
-        g_core->fixed_damage(ctx, target, consumed);
+    if (g_core->deal_pink_damage) {
+        shenyu_damage(ctx, owner, target, consumed);
     }
     if (g_core->apply_anomaly_checked) {
-        g_core->apply_anomaly_checked(ctx, target, static_cast<int>(AbnormalStatusId::Paralysis),
+        g_core->apply_anomaly_checked(ctx, target, static_cast<int>(AbnormalStatusId::Crippled),
                                       /*duration_rounds=*/2, owner, /*chance_pct=*/100,
                                       ChanceSource::Skill);
     }

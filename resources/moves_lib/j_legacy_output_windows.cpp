@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J40 · 旧版输出窗族 —— 3 宏/59 载体（2026-10-02，worktree ../agents/j40）
 //
@@ -10,10 +11,7 @@
 //   - 1589 = has_any_active_abnormal_status(target) 门 → 随机 {0} 槽 PP 归零
 //     （batch_b_zero_random_pp_slots 克隆：Fisher-Yates 洗牌 + pp_zero_slot 原语，
 //     J34 656 同构、去概率门）。
-//   - 1522 = DETECT 攻方桶（729 形）读本次红伤 final **严格 >** {1} → {0}×2，
-//     否则 {0}；当回合内 deal_fixed（fixed_damage 原语，1170 口径）——DETECT 时
-//     红伤未扣血（1236 注），固伤先落与红伤同回合结算，DamageSnapshot 生命周期
-//     不受影响（pink/fixed 走独立原语通道，J15 1024 同款在 DETECT 内直打）。
+//   - 1522 米修莉 M1-4：命中即有基础固伤，终伤严格超过阈值才翻倍。
 //   - 708 = heal_amount(low ? 2×{0} : {0})（707 点数版；低体判 = hp < max/{1}，
 //     max 读 numericalBase；"恢复效果翻倍" = 恢复量 ×2，heal 钳满）。
 //
@@ -81,23 +79,15 @@ EffectResult effect_1522_fixed_double_on_damage(BattleContext* ctx, const Effect
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && target >= 0 && target <= 1 && owner != target,
                      1522, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(fixed > 0 && threshold > 0, 1522, args, "需要 固伤/阈值 > 0");
-    if (!g_core || !g_core->fixed_damage) {
+    if (!g_core || !g_core->deal_pink_damage) {
         return EffectResult::kOk;
     }
-    // DETECT 攻方桶：本次红伤已算出（未扣血）——"当回合造成的伤害"即本次 final。
-    ctx->register_damage_effect(
-        DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
-        [owner, target, fixed, threshold](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner != owner) {
-                return;
-            }
-            const DamageSnapshot& d = c->resolvedDamage;
-            if (d.attackerId != owner || d.defenderId != target || !d.isRed || d.final <= 0) {
-                return;   // 只随本次对目标的红伤附加
-            }
-            const int amount = (d.final > threshold) ? fixed * 2 : fixed;
-            (void)g_core->fixed_damage(c, target, amount);
-        });
+    ctx->event_center_.register_watcher(EventType::EVENT_ATTACK_RESOLVED, owner,
+        ctx->roundCount, 1, true, [owner, target, fixed, threshold](BattleContext* c, const BattleEvent& e) {
+            if (e.actor != owner || e.target != target || c->getPet(target).hp <= 0) return;
+            const int amount = c->resolvedDamage.final > threshold ? fixed * 2 : fixed;
+            g_core->deal_pink_damage(c, target, amount, DamageKind::FIXED, owner);
+        }, WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], 1522);
     return EffectResult::kOk;
 }
 

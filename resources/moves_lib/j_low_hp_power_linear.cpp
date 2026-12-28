@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J234 · 残血威力线性族 —— 1 宏/12 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -45,6 +46,11 @@ EffectResult effect_100_low_hp_power_linear(BattleContext* ctx, const EffectArgs
     const int base = ctx->getPet(owner).skills[static_cast<std::size_t>(idx)].power;
     const int max_hp = max_hp_of(ctx, owner);
     const int lost = max_hp - ctx->getPet(owner).hp;
+    // 35070 面板威力为零，按损失体力百分数作变威力（斜率推定）。
+    if (base == 0 && max_hp > 0 && lost > 0) {
+        ctx->ws.skill_power_view[owner] += lost * 100 / max_hp;
+        return EffectResult::kOk;
+    }
     if (base <= 0 || lost <= 0 || max_hp <= 0) {
         return EffectResult::kOk;
     }

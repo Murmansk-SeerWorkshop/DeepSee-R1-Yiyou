@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K229 · 血量对照减伤+随机吸取族 —— effect 1422（1 宏 2 行）
 //                                                            （2026-10-08，夜跑 k-prod-6，worktree ../agents/k229）
 //
@@ -120,7 +121,7 @@ EffectResult soulmark_1422_arm(BattleContext* ctx, const EffectArgs& args) {
             if (pct <= 0) {
                 return;   // 相等/未估 → 本回合无减伤
             }
-            d.final = d.final * (100 - pct) / 100;
+            d.reduce_general(pct);
         });
     return EffectResult::kOk;
 }
@@ -180,14 +181,9 @@ EffectResult soulmark_1422_round_end(BattleContext* ctx, const EffectArgs& args)
     }
     const int hp_before = foe.hp;
     const int roll = choose_soul_range(*ctx, kMark, kDrainChanceSite, owner, opp, lo, hi);
-    if (g_core && g_core->deal_pink_damage) {
-        (void)g_core->deal_pink_damage(ctx, opp, roll, DamageKind::PERCENT_VALUE, owner);
-    }
+    (void)g_core->drain_hp_amount(ctx, owner, opp, roll);
     const int drained = hp_before - ctx->getPet(opp).hp;   // 实吸真值（护罩/免粉后）
     ctx->plugin_storage[kDrainKeyBase + owner] = drained;  // 审计槽（场景无随机断言用）
-    if (drained > 0 && g_core && g_core->heal_amount) {
-        (void)g_core->heal_amount(ctx, owner, drained);
-    }
     if (drained >= gate || !g_core || !g_core->stat_drop) {
         return EffectResult::kOk;   // 阈值门：低于才降属
     }

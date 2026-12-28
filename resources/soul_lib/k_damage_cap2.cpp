@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K392 锁伤族 CAP 二批 —— effect 928/1191/1938（3 宏 / 3 行）
 //（2026-10-26，worktree ../agents/k392；K1 k_guard_family 766 的 CAP 阶段复用）
 //
@@ -329,7 +330,7 @@ EffectResult soulmark_1191_round_start(BattleContext* ctx, const EffectArgs& arg
         const int slot = choose_soul_slot(*ctx, 1191, 0, owner, opp, pp_slots);
         Skills& sk = foe.skills[static_cast<std::size_t>(slot)];
         if (sk.pp > 0) {
-            sk.pp = 0;
+            (void)g_core->pp_zero_slot(ctx, opp, slot, owner);
             ++done;
         }
         pp_slots.erase(std::find_if(pp_slots.begin(), pp_slots.end(),

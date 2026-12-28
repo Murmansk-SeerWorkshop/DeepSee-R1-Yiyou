@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J179 · 无提升窗固伤族 —— 1027×11（2026-10-04，worktree ../agents/j179）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -22,6 +23,7 @@
 // 场景回归：test/scenario/scenario_2810_noboost_window_fixed.cpp（2810 号段）。
 
 #include "common.h"
+#include "use_window.h"
 
 namespace {
 
@@ -60,7 +62,7 @@ EffectResult effect_1027_noboost_window_fixed(BattleContext* ctx, const EffectAr
     const std::vector<int> payload(args.int_args, args.int_args + args.int_count);
     for (const State st :
          {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, owner, 1027, rounds, payload, &j179_1027_tick);
+        register_window_from_now(ctx, st, owner, 1027, rounds, payload, &j179_1027_tick);
     }
     return EffectResult::kOk;
 }

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <entities/suit.h>
 
 #include <algorithm>
@@ -125,6 +126,9 @@ void BattleContext::resolve_equipment(int side) {
 
     for (int slot = 0; slot < 6; ++slot) {
         ElfPet& pet = seerRobot[side].elfPets[slot];
+        if (pet.id < 0) {
+            continue;   // 空位（create_empty_pet）不是精灵：加了体力会被当成存活的后排
+        }
         StatDelta delta;
         merge_rows(delta, all_rows, pet.id);
         merge_rows(delta, suit_rows, pet.id);

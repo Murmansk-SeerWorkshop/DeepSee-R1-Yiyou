@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J135 · 变威力族二 —— 61×11 / 70×13（+100×12 记档缓办）（2026-10-04，
 // worktree ../agents/j135）
@@ -31,19 +32,6 @@
 
 namespace {
 
-// ── 61 —— 威力随机，随机范围50~150 ──
-// int_args = [owner, target]（0 参效果，装载器注入）。
-EffectResult effect_61_random_power(BattleContext* ctx, const EffectArgs& args) {
-    EFFECT_ARG_GUARD(ctx != nullptr, 61, args, "需要 ctx");
-    EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 2, 61, args,
-                     "61 布局=[owner,target]（0 参效果）");
-    const int owner = args.int_args[0];
-    EFFECT_ARG_GUARD(owner >= 0 && owner <= 1, 61, args, "需要 owner ∈ {0,1}");
-    auto& view = ctx->ws.skill_power_view[owner];
-    view = choose_skill_range(*ctx, 61, 0, owner, args.int_args[1], 50, 150);   // [50,150] 闭区间（载体 power=0，带即威力）
-    return EffectResult::kOk;
-}
-
 // ── 70 —— 威力随机，随机范围150~220 ──
 EffectResult effect_70_random_power(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 70, args, "需要 ctx");
@@ -58,5 +46,4 @@ EffectResult effect_70_random_power(BattleContext* ctx, const EffectArgs& args) 
 
 }  // namespace
 
-SKILL_EFFECT(61, effect_61_random_power)
 SKILL_EFFECT(70, effect_70_random_power)

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K5 闪避/命中率常驻数值族 —— effect 7/725/1502（3 宏 3 行）
 //（260/280 的闪避子句补全在 k_guard_family.cpp——SOUL_PROGRAM 注册体在那边，只增不改）
 //
@@ -127,7 +128,7 @@ EffectResult soulmark_725_arm(BattleContext* ctx, const EffectArgs& args) {
             if (!onstage_has_soul_mark(c, bucket_owner, 725)) {
                 return;
             }
-            d.final = d.final * (100 - pct) / 100;
+            d.reduce_general(pct);
         });
     return EffectResult::kOk;
 }

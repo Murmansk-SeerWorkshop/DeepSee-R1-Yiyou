@@ -1,19 +1,11 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K464 · 阵容存活数翻倍门族 —— 1669×6（2026-11-13，worktree ~/.agent-workspaces/workspaces/sbs-local/k464）
 //
 // 家族语义（effect_info 官方模板即权威）：
 //   1669（args_num=2）"全属性+{0}，己方出战阵容每有1只存活精灵{1}%效果翻倍"
 //
-// ══ 翻倍口径（2026-11-13 本单定案：{1}% 线性翻倍，板行拍板口径）══════════════
-//   每 1 只存活精灵给效果加 {1}% 基准值的线性档：
-//     实际增益 total = {0} + ({0} × N × {1}) / 100   （整数除法向下取整，N=存活数）
-//   等价于 {0} × (100 + N×{1}) / 100 的单次取整（{0} 为整数时两式恒等）。
-//   ⚠️ 取整方向 = **向下取整**（floor）：与引擎整型口径一致（heal/drain 族
-//   max_hp/denom、K453 缺口喂全部 floor）。
-//   ⚠️ 4399 载体文本为"每存活1只精灵则{1}%的概率强化效果翻倍"（概率读法）——
-//   以 effect_info 官方模板为准（SOP §六.1），模板无"概率"字样且板行拍板
-//   "按{1}%线性翻倍口径"；概率读法与线性读法的分档差异由场景 T8517 锁
-//   （floor 档 N=6 时 {1}=10 载体增益仍为 1：变异"改概率/改向上取整"必红）。
-//   记档：若官方实测为概率读法，按新证据改本文件一处（公式行）。
+// 4399 载体「每存活1只精灵则{1}%的概率强化效果翻倍」（辉弥天野）。
+// 全队合并为一次判定，翻倍只发生一次，六项共用结果。
 //
 // ══ 存活数读面（含自身）═════════════════════════════════════════════════════
 //   N = 己方出战 6 槽（seerRobot[owner].elfPets[0..5]，battleContext.h:574
@@ -65,7 +57,7 @@ namespace {
 // 审计键段（ctx->plugin_storage 共享面；本文件私有，check_storage_keys.py 兜底）：
 //   1016690000 = 10^9 + 1669×10^4（K459 审计键先例）；子块 = base + owner×16 + slot。
 //     slot 0 = 本次存活数 N（SKILL_EFFECT 现场读面）
-//     slot 1 = 本次实际增益总值（floor 线性翻倍后）
+//     slot 1 = 本次实际增益总值（概率翻倍后）
 //     slot 2 = 基准 {0}
 //     slot 3 = 翻倍百分点 {1}
 //     slot 4 = 施放计数（每次执行 +1）
@@ -116,14 +108,14 @@ EffectResult effect_1669_allboost_lineup_amp(BattleContext* ctx, const EffectArg
 
     // 翻倍门：SKILL_EFFECT 现场读己方出战 6 槽存活数（含自身 → N>=1）
     const int alive = lineup_alive_count(ctx, owner);
-    // 线性翻倍：total = {0} + ({0}×N×{1})/100（整数除法 floor，{0}=0 时恒 0）
-    const int total = base + (base * alive * pct) / 100;
+    const int chance = std::min(100, alive * pct);
+    const int total = roll_skill_percent(*ctx, 1669, 0, owner, target, chance) ? 2 * base : base;
 
     if (total != 0) {
         all_stats_up(ctx, owner, total);
     }
 
-    // 审计（无随机精确断言面）
+    // 保留本次实际增益记录
     set_storage_int_local(ctx, audit_key_of(k1669AuditBase, owner, 0), alive);
     set_storage_int_local(ctx, audit_key_of(k1669AuditBase, owner, 1), total);
     set_storage_int_local(ctx, audit_key_of(k1669AuditBase, owner, 2), base);

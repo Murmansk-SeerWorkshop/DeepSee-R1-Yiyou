@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J107 · 申报制未触发/被击败清强化族 —— 1003×14 / 197×14（2026-10-03，worktree ../agents/j107）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对）：
@@ -21,19 +22,13 @@
 // 场景回归：test/scenario/scenario_2010_apply_fallback_death_clear.cpp（2010 号段）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 #include <memory>
 
 namespace {
-
-// 申报制"落地"三档（j14_landed 同口径）。
-bool j107_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 }  // namespace
 
@@ -60,7 +55,7 @@ EffectResult effect_1003_chance_fallback_all_down(BattleContext* ctx, const Effe
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             ctx, target, anomaly, random_anomaly_duration(), self, chance,
             ChanceSource::Skill);
-        landed = j107_landed(r);
+        landed = anomaly_triggered(r);
     }
     if (landed) {
         return EffectResult::kOk;

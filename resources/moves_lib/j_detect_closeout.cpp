@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J143 · DETECT 收尾族 —— 1173×11 / 172×10 / 689×10（2026-10-04，
 // worktree ../agents/j143）
 //
@@ -62,7 +63,7 @@ EffectResult effect_1173_undefeat_pink(BattleContext* ctx, const EffectArgs& arg
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && target >= 0 && target <= 1 && owner != target,
                      1173, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(denom > 0, 1173, args, "需要 denom > 0");
-    (void)register_round_effect(ctx, State::BATTLE_ROUND_END, owner, 1173, /*rounds=*/1,
+    (void)register_round_effect(ctx, State::BATTLE_OLD_ROUND_END_1, owner, 1173, /*rounds=*/1,
                                 std::vector<int>{owner, target, denom},
                                 &j143_undefeat_pink_tick);
     return EffectResult::kOk;
@@ -86,7 +87,7 @@ EffectResult effect_172_second_damage_heal(BattleContext* ctx, const EffectArgs&
     // ⚠️ 后手门在**注册时**求值（SKILL_EFFECT 状态在 FIRST/SECOND 域，currentState 即
     // 出手侧——J17 判据）；DETECT 回调运行在伤害管线内，currentState 已不在 FIRST 域，
     // 回调里现查会恒"非先手"（实测翻车点）。
-    const bool cast_second = !acting_side_is_first(ctx);
+    const bool cast_second = acted_second(ctx, owner);
     ctx->register_damage_effect(
         DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
         [owner, target, denom, cast_second](BattleContext* c, int bucket_owner) {

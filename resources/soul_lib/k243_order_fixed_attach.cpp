@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K243 · 先后手双段固定伤族 —— effect 1019（1 宏 1 行）
 //                                                            （2026-10-13，夜跑 k-prod-6，worktree ../agents/k243）
 //
@@ -31,6 +32,7 @@
 // 场景回归：test/scenario/scenario_3870_order_fixed_attach_1019.cpp（号段 3870-3879）。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -149,16 +151,7 @@ EffectResult soulmark_1019_arm(BattleContext* ctx, const EffectArgs& args) {
             }
             if (attach > second_gate) {
                 const int drain = resolve_pet_max_hp(foe) / second_drain_denom;
-                if (drain <= 0) {
-                    return;
-                }
-                if (g_core && g_core->deal_pink_damage) {
-                    (void)g_core->deal_pink_damage(wctx, opp, drain,
-                                                   DamageKind::PERCENT_VALUE, owner);
-                }
-                if (g_core && g_core->heal_amount) {
-                    (void)g_core->heal_amount(wctx, owner, drain);
-                }
+                (void)absorb_hp::take(wctx, owner, opp, drain, DamageKind::PERCENT_VALUE);
             }
         },
         WatcherScope::TEAM);

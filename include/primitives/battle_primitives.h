@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 #ifndef BATTLE_PRIMITIVES_H
 #define BATTLE_PRIMITIVES_H
@@ -32,7 +33,7 @@ enum class ApplyAnomalyResult {
     INVALID_PARAM,         // 无效参数（anomaly_id 非法、target 非法）
     REPLACED_EXISTING,     // 替换了已有的控场类异常
     DURATION_EXTENDED,     // 同种异常已存在，延长了回合数
-    RESISTED_BY_RESISTANCE,// 异常抗性抵抗成功：直写附加"免疫异常"异常(21, 2回合)，击穿魂免
+    RESISTED_BY_RESISTANCE,// 异常抗性抵抗成功：直写附加"免疫异常"异常(21, 2回合)
     REFLECTED,             // 弹控：目标免疫并将异常反弹给施放方（最多反弹 1 次）
     CONVERTED,             // 转化异常：进入异常时转为另一指定异常
     ROLL_FAILED,           // **概率没过门**：本次附加根本没有发生（闸门改写后仍没掷中）。
@@ -47,7 +48,7 @@ enum class ApplyAnomalyResult {
 // + 114 易燃；通用特性 Eid 6/66/67 的接触施加同属此代，语料称"主动毒/被动毒"）与现代
 // 参数化族（"「{0}%令对手{1}」×100+ 条模板，{1}=battle_effects 异常码，如月下伏 2189）。
 // 两代在官方运行时走不同施加例程 → 对免疫/抗性/转化的可见性不同：
-//   Modern（低级控）：全检查链响应（次免→抗性→魂免→弹控反弹→转化）；
+//   Modern（低级控）：全检查链响应（次免→弹控反弹→魂免→抗性→转化）；
 //   Ancient（高级控=主动毒）：**只被 ImmunityTier::Ancient（古代层）免疫挡下**；
 //     无视一切现代免疫（含全部弹控）、异常抗性、转化异常。
 // 官方侧无任何字段区分这两代（施加路径是实现期行为，不在数据里）→ 通道由**施加方
@@ -61,17 +62,17 @@ enum class AnomalyChannel {
 };
 
 /**
- * 生成异常状态的随机持续回合数。
- * 绝大多数异常状态持续 2~3 回合（具体区间待确认）。
+ * 效果没写回合数：返回 0，由施加原语在异常真正落地时按本局随机抽 2~3 回合。
+ * 依据 seer-fight-lab docs/design/status-catalog.md:55（helper 4002/124）、simulator/statuses.mjs:93-99。
  */
-inline int random_anomaly_duration() {
-    return 2;
+inline constexpr int random_anomaly_duration() {
+    return 0;
 }
 
 /**
  * apply_anomaly - 现代异常施加原语（AnomalyChannel::Modern）。
  * 全系统现代施加的唯一入口，返回"发生了什么"。
- * 检查链（全序）：次免/回合类免疫 → 弹控反弹 → 异常抗性 → 魂免 → 转化 → 落地。
+ * 检查链（全序）：次免/回合类免疫 → 弹控反弹 → 魂免 → 异常抗性 → 转化 → 落地。
  *
  * 成功（异常状态实际改变）时 emit EVENT_ANOMALY_APPLIED；
  * 若是控场类异常，额外 emit EVENT_CONTROLLED（第三方 watcher 监听）。
@@ -129,7 +130,7 @@ ApplyAnomalyResult apply_anomaly_ancient(BattleContext* ctx,
  *
  * 与前两个原语的差异（2026-09-16 用户拍板）：**什么都不检测**——免疫（含 Ancient 层/
  * Mark 0 老魂免）/弹控/异常抗性/转化异常全部穿透，校验参数与目标存活后直接落地
- * （同种异常仍按"回合长者覆盖"合并、成功路径照常 emit 事件）。返回值只会是
+ * （同种异常仍刷新成最新的回合数、成功路径照常 emit 事件）。返回值只会是
  * SUCCESS / DURATION_EXTENDED / TARGET_DEFEATED / INVALID_PARAM。
  *
  * @param actor 施放方（0/1），被动毒传异常来源方（守方）；未知传 -1
@@ -358,6 +359,8 @@ enum class DamageKind {
  */
 void deal_damage(BattleContext* ctx, int target, int amount,
                  DamageKind kind = DamageKind::NORMAL, int actor = -1);
+// 普通攻击已在攻击管线第18步处理臣服。直接调用 deal_damage 的独立伤害仍需判一次。
+void land_resolved_attack(BattleContext* ctx, int target, int amount, DamageKind kind, int actor);
 
 /**
  * consume_shield - **主动消耗**目标方护盾值（精灵王线 K2，2026-09-24）。
@@ -619,7 +622,7 @@ bool crit_defense_break(BattleContext* ctx, int defender, int skill_type);
  * transfer_stat_boosts - 转换/吸取能力提升：from 的**正等级**整体搬到 to（from 清零、to 等量累加）。
  * 官方 effect 85"使对手的能力提升效果转化到自己身上" / effect 1287"吸取对手能力提升"是同一动作，
  * 区别只在吸取成功后额外给的东西 → 共用本原语。
- * 返回搬走的属性项数（0 = 无可转化 或 被免消除强化挡下）。
+ * 返回吸取方实际提高的属性项数。被吸方失去的项数单独用于失去强化事件。
  * 查 `ImmunityType::STAT_CLEAR`（**查 from**：要失去提升的那一方；被挡则 to 也拿不到）。
  * 本体/视图一并同步（ws.view_levels 是伤害公式的读取源）。
  */
@@ -750,6 +753,8 @@ enum class HpZeroResult {
  * @return 结算结果；amount（归零前体力）经事件载荷带出。
  */
 HpZeroResult force_hp_to_zero(BattleContext* ctx, int target, int actor);
+// 后备目标不经过在场死亡时点，成功归零后在这里结算死亡拦截与事件。
+HpZeroResult force_hp_to_zero_at(BattleContext* ctx, int target, int slot, int actor);
 
 // ----------------------------------------------------------------
 // 第二刀新原语（组合语法：无相谛 5 类条件模板）
@@ -798,19 +803,19 @@ enum class RemoveRoundEffectsResult {
 RemoveRoundEffectsResult remove_round_effects(BattleContext* ctx, int target);
 
 enum class DrainHpResult {
-    SUCCESS,        // 吸取成功（造成固定伤害 + 自身恢复等量）
-    TARGET_DEFEATED,// 目标已死亡
+    SUCCESS,        // 已吸取（对手的伤害与自身的恢复各自结算）
+    TARGET_DEFEATED,// 目标早已阵亡或消逝，没有吸取
     INVALID_PARAM,
 };
 
 /**
- * drain_hp - 吸取体力：目标掉 max_hp/denom 固定伤害，actor 恢复等量（clamp 到 max_hp）。
+ * drain_hp - 吸取体力：目标受 max_hp/denom 百分比伤害，actor 按应吸的量恢复（见 absorb_hp.h）。
  * 无相谛 1257"对手不处于异常状态则吸取对手最大体力的1/{n}"。
  */
 DrainHpResult drain_hp(BattleContext* ctx, int actor, int target, int fraction_denom);
 
 /**
- * drain_hp_amount - 吸取固定伤害：目标掉 amount 固定伤害，actor 恢复等量。
+ * drain_hp_amount - 吸取固定点数：目标受 amount 固定伤害，actor 按应吸的量恢复（见 absorb_hp.h）。
  * 恢复走 heal 原语（封回血/恢复效果修正生效；被封则吸不到血）。
  */
 DrainHpResult drain_hp_amount(BattleContext* ctx, int actor, int target, int amount);

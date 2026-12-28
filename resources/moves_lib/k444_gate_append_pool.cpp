@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K444 · 探索十批余量自选四族 —— 1680「对手不处于异常状态时附加{0}点真实伤害」×5 +
 // 996「自身体力高于1/{0}时，附加自身当前体力{1}%的百分比伤害」×5 +
 // 825「若对手处于能力提升状态则附加对手最大体力1/{0}的百分比伤害」×5 +
@@ -405,7 +406,7 @@ EffectResult effect_1477_clear_both_drain(BattleContext* ctx, const EffectArgs& 
         return EffectResult::kOk;
     }
     // 消除敌我双方提升（1211 {owner, 1-owner} 循环直系）。
-    const int cleared_self = g_core->clear_stat_boosts(ctx, owner);
+    const int cleared_self = g_core->clear_stat_boosts_as(ctx, owner, owner);
     const int cleared_opp = g_core->clear_stat_boosts(ctx, opp);
     set_storage_int_local(ctx, audit_key(k1477AuditBase, owner, 1), cleared_self);
     set_storage_int_local(ctx, audit_key(k1477AuditBase, owner, 2), cleared_opp);

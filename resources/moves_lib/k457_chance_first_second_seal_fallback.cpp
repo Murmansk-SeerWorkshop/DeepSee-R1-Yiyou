@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K457 · 先手/后手掷点封控姊妹对 —— 1459×7 + 1799×7（2026-11-12，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k457，分支 feat/k457，基点 3efc428d
 // 含 K455/K456/K458 先例；场景 test/scenario/scenario_8440_k457.cpp，号段 8440-8449）
@@ -109,6 +110,7 @@
 //   （battle_primitives.cpp [2.2]），行为面不可观测，N/A 记档不立变异。）
 
 #include "common.h"
+#include "add09_carrier.h"
 
 namespace {
 
@@ -130,14 +132,6 @@ void set_storage_int_local(BattleContext* ctx, int key, int value) {
     ctx->plugin_storage[key] = value;
 }
 
-// "落地"判据（1978/1092/1401 同款）：成功/替换/续时/转化。
-bool k457_anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::CONVERTED;
-}
-
 // ── 共享执行体：先/后手门已由调用方判过 ──
 // 主支：申报 {0}% 令对手 {1} 异常（亮节闸门管辖，未落地含免疫/掷歪）。
 // 回退：未落地才武装 —— 1459 SEAL_ATTRIBUTE 回合票 / 1799 SEAL_ATTACK 次数票。
@@ -146,12 +140,14 @@ void k457_fire(BattleContext* ctx, int self, int opp, int effect_id, int audit_b
     // 主支：{0}% 申报制掷点（0% 在位即消费：申报 0 → ROLL_FAILED，不翻转、不耗 rand）。
     int result_code = -1;
     bool landed = false;
-    if (g_core && g_core->apply_anomaly_checked) {
+    if (attribute_ticket && !acting_side_is_first(ctx)) {
+        // 1459 不满足先手，直接补偿，不消耗随机数。
+    } else if (g_core && g_core->apply_anomaly_checked) {
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             ctx, opp, anomaly, random_anomaly_duration(), self, chance,
             ChanceSource::Skill);
         result_code = static_cast<int>(r);
-        landed = k457_anomaly_landed(r);
+        landed = anomaly_triggered(r);
     } else {
         set_storage_int_local(ctx, audit_key_of(audit_base, self, 9), 2);
         return;
@@ -203,10 +199,8 @@ EffectResult effect_1459_first_chance_anomaly_or_attr_seal(BattleContext* ctx,
                      "需要 概率∈[0,100]、回合>0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1459, args,
                      "需要 异常码 ∈ [0,43]");
-    if (!acting_side_is_first(ctx)) {
-        return EffectResult::kOk;   // "先出手时"门槛：后手方桶在 SECOND_SKILL_EFFECT
-    }
-    k457_fire(ctx, self, opp, /*effect_id=*/1459, k1459AuditBase, chance, anomaly, rounds,
+    k457_fire(ctx, self, opp, /*effect_id=*/1459, k1459AuditBase,
+              chance, anomaly, rounds,
               /*attribute_ticket=*/true);
     return EffectResult::kOk;
 }
@@ -229,9 +223,8 @@ EffectResult effect_1799_second_chance_anomaly_or_attack_seal(BattleContext* ctx
                      "需要 概率∈[0,100]、次数>0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1799, args,
                      "需要 异常码 ∈ [0,43]");
-    if (acting_side_is_first(ctx)) {
-        return EffectResult::kOk;   // "后出手时"门槛：先手方桶在 FIRST_SKILL_EFFECT
-    }
+    // seer-fight-lab 总账 Wave D，实测等四场：先手不进后手的异常或封攻。
+    if (acting_side_is_first(ctx)) return EffectResult::kOk;
     k457_fire(ctx, self, opp, /*effect_id=*/1799, k1799AuditBase, chance, anomaly, counts,
               /*attribute_ticket=*/false);
     return EffectResult::kOk;

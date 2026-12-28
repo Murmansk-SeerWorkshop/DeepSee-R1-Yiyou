@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J278 · 概率倍伤递增族 —— 1 宏/10 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -6,8 +7,7 @@
 // 实现口径（1328 递增范式直系，j_count_output.cpp）：
 //   - SKILL_EFFECT 时点掷骰（插件本地 roll_percent，482 同层口径；伤害类概率无"落地"
 //     可闸，不走 apply_anomaly_checked）。
-//   - 命中 → `ws.damage_add_pct[owner] += ({本次倍率}-1)×100`（damage_add_pct 是加算
-//     百分点通道，×2 → +100；SKILL_EFFECT 在伤害管线 AMP 之前，1328/batch_b 同路）。
+//   - 命中 → 本次攻击伤害乘 {本次倍率}（非通用增伤，和 1328 同一处写法）。
 //   - 未触发 → 账本（plugin_storage，owner 分账）记录连续未触发次数 k：
 //       下次申报概率 = min({0} + k×{2}, 100)，下次倍率 = {3}；
 //       首次使用 k=0 → 概率 {0}、倍率 {1}。命中后 k 清零（回到首次档）。
@@ -69,8 +69,8 @@ EffectResult effect_1242_prob_mult_ramp(BattleContext* ctx, const EffectArgs& ar
     const bool proc = roll_skill_percent(*ctx, 1242, 0, owner, opp, chance);
     ctx->plugin_storage[kProcAuditBase + owner] = proc ? 1 : 0;
     if (proc) {
-        // {N}倍 = +(N-1)×100 加算百分点（1328 同款）。
-        ctx->ws.damage_add_pct[owner] += static_cast<float>((used_mult - 1) * 100);
+        // {N}倍 = +(N-1)×100 独立乘算（1328 同款）。
+        amp_extra(ctx, owner, (used_mult - 1) * 100);
         ctx->plugin_storage[key] = 0;
     } else {
         ctx->plugin_storage[key] = streak + 1;

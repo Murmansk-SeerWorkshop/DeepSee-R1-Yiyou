@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D15 · 洪荒·列奥尼达 4125 双第五技「王·遂古之初 34593 / 荒墟辟易 38247」缺失效果
 // 795、1327（夜跑 night-2，2026-09-28）
 //
@@ -11,21 +12,18 @@
 //   （新技），1327 按 effect_info 模板落地。
 //
 // 795 "每次使用则当回合造成的攻击伤害额外提升{0}%，最高额外提升{1}%"：
-//   - 递增档写法 = 2396（天衍星霜"每次使用+30%最高+120%"）同款：uses 计数存
-//     plugin_storage，SKILL_EFFECT 每用 ws.damage_add_pct += min(uses×step, cap)
-//     ——ws 每回合 reset 天然防跨回合叠加；当回合内单次使用只写一次；
-//   - ⚠️ 通道口径记档：文本带"额外"字样按规则应走非通用乘法通道，但乘法槽是"占槽
-//     叠乘"模型表达不了"累计上限"语义（每用占一槽会叠乘成 1.2^n），故随 2396 先例
-//     用通用加法通道；若实测需乘法，翻案点在本 handler 一处。
+//   先对累计百分比封顶，再把当回合的一个档位写入额外乘区（同 693）。
 // 1327 "造成的伤害低于{0}则吸取对手最大体力的1/{1}并为自身附加等量的护盾"：
 //   - "伤害低于{0}"在攻击结算后判 → AFTER_ACTION 桥（582 同款）读
 //     ws.resolvedDamage.final（管线后，1356 桥同字段）；
 //   - 吸取 = deal_pink_damage(PERCENT_VALUE) 打对手 max_hp/denom + heal_amount 等量回自
-//     （1249 吸血同款）；等量护盾 = shield_bank_.add（mistike/1754 同款）。
+//     （1249 吸血同款）；同源护盾刷新，其他来源保留（实测）。
 //
 // 场景回归：test/scenario/scenario_310_leonidas_4125_795_1327.cpp。
 
 #include "common.h"
+#include "add07_shields.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -71,8 +69,8 @@ EffectResult effect_795_ramp_amp(BattleContext* ctx, const EffectArgs& args) {
     const auto it = ctx->plugin_storage.find(key);
     const int uses = (it == ctx->plugin_storage.end() ? 0 : any_int_or(it->second)) + 1;
     ctx->plugin_storage[key] = uses;
-    ctx->ws.damage_add_pct[owner] += static_cast<float>(std::min(uses * step, cap));
-    return EffectResult::kOk;
+    return effect_set_damage_amp_extra(ctx, EffectArgs(std::vector<int>{
+        owner, 1 - owner, std::min(uses * step, cap)}));
 }
 
 // ── 1327 的 AFTER_ACTION 桥：伤害低于阈值 → 吸 1/denom 最大体力 + 等量护盾 ──
@@ -95,10 +93,8 @@ EffectResult effect_1327_drain_shield_tick(BattleContext* ctx, const EffectArgs&
     if (drain <= 0) {
         return EffectResult::kOk;
     }
-    g_core->deal_pink_damage(ctx, target, drain, DamageKind::PERCENT_VALUE, owner);
-    g_core->heal_amount(ctx, owner, drain);
-    ctx->getPet(owner).shield_bank_.add(/*priority=*/0, drain, /*source_id=*/1327,
-                                        /*duration=*/0);
+    (void)absorb_hp::take(ctx, owner, target, drain, DamageKind::PERCENT_VALUE);
+    self_shield::renew(ctx->getPet(owner).shield_bank_, 1327, drain);
     return EffectResult::kOk;
 }
 

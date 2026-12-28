@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K492 · 消强观测回退免疫 + 技能无效反制下限两族 —— 2039×4 + 2306×4（2026-11-23，
 // worktree ~/.agent-workspaces/workspaces/sbs-local/k492，分支 feat/k492；场景
 // test/scenario/scenario_8800_k492.cpp（2039）/ scenario_8801_k492.cpp（2306），
@@ -45,22 +46,12 @@
 //     >=100 短路零抽确定性；{1}=0 → ROLL_FAILED 短路不耗 rand）。每次合格事件独立掷。
 //   · "未触发"判定面 = **窗全闭后才可判**：回退评估 tick 注册在 ROUND_END 桶
 //     （register_next_rounds_effect rounds=expire-施放轮 → tick 覆盖 R+1..expire，
-//     仅 roundCount==expire 那格执行）——窗末同轮直接授予会与同轮晚到消强事件竞态
-//     （ROUND_END 桶后手先序），故顺延到 expire ROUND_END（窗闭后首个结算点）授予。
-//     tick 门：本窗触发旗==0 → grant_immunity(DAMAGE, counts={3})；旗>0（被消除或
-//     吸取发生过，**无论 {1}% 掷否落地**）→ 整段回退跳过（官方"未触发则"字面——
-//     条件发生即触发，掷歪不改判；{1}=0 override 腿 T8800.f 锁定该判别）。
-//   · 回退票 = **ImmunityType::DAMAGE 次数票**（570 直系通道：duration=0、counts={3}、
-//     ON_STAGE——查询命中即扣、扣完注销；⚠️ counts=0 会变成"窗口票不逐次消耗"另一档
-//     （K484 2334 面），2039 {3} 语义是次数 → {3}<=0 关闸不授票（族内 4 载体恒 1）；
-//     DAMAGE 票只挡红伤、不挡粉/真/属直伤（battleContext BLOCK 相分面，K484 T8711.e
-//     同款边界）。handle/source_effect_id 双 2039：窗 N 未消费票遇窗 N+1 授予=刷新
-//     不叠加（rule_center 覆盖键，K455 1786 ③层票同口径记档）。
+//     窗内最后一回合结束时执行。没有消强事件时授予可穿攻击盔；有事件但异常没落地则当场授予。
 //   · 生命周期：watcher ON_STAGE + watcher_valid_id[self]（自身换宠 epoch 作废——
 //     离场清窗、回场需重施放再武装，K455 2026-11-11 定案口径）；fallback tick 是
 //     register_skill_effect 桶条目（同 owner epoch——换宠即死，不给新宠授票）；
 //     重施放 = 摘旧 watcher（交错键句柄）+ 同 source_id 桶键去重覆盖 + 本窗旗复位。
-//   · 逐次消耗实证：570 同款 counts 票由内核 consume_immune 扣减（T8800.c 双攻击
+//   · 逐次消耗实证：由技能无效结算扣减（T8800.c 双攻击
 //     一挡一落锁定）。
 //
 // ══ 2306 实现口径（1794 家族"技能无效时"通道直系 + 1466 攻击技过滤 + 570/1466 粉伤面）══
@@ -171,6 +162,7 @@
 //       =0≠1）——E13 clear/transfer 成功路径通道锁定（K480 M5 同型杀面）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <memory>
 #include <utility>
@@ -216,7 +208,7 @@ bool anomaly_landed(ApplyAnomalyResult r) {
 // ════════════════════════════════════════════════════════════════════
 
 // 回退评估 tick：窗全闭（roundCount==expire）后一次性执行——本窗触发旗==0 → 授
-// ImmunityType::DAMAGE 次数票 {3}。payload = [self, opp, {3}, expire]。
+// 攻击盔 {3}。payload = [self, opp, {3}, expire]。
 EffectResult k492_2039_fallback_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 4) {
         return EffectResult::kOk;
@@ -229,7 +221,7 @@ EffectResult k492_2039_fallback_tick(BattleContext* ctx, const EffectArgs& args)
         return EffectResult::kOk;
     }
     if (ctx->roundCount != expire) {
-        return EffectResult::kOk;   // 只在窗闭后首格评一次（其余 tick 格 no-op）
+        return EffectResult::kOk;   // 只在窗内最后一回合结束时评一次
     }
     // 官方"未触发则"：条件（被消除或吸取）发生过 → 整段回退跳过（掷歪不改判）。
     // 本窗触发旗 = slot7（per-window 触发数，重施放复位；slot8 只记末次 kind）。
@@ -238,10 +230,9 @@ EffectResult k492_2039_fallback_tick(BattleContext* ctx, const EffectArgs& args)
         set_storage_int_local(ctx, audit_key_of(k2039AuditBase, self, 9), 4);
         return EffectResult::kOk;
     }
-    ctx->grant_immunity(self, ImmunityType::DAMAGE, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/0, /*source_id=*/2039, /*soul_immunity=*/false,
-                        EffectScope::ON_STAGE, /*counts=*/counts,
-                        /*source_effect_id=*/2039, ImmunityTier::Modern);
+    // 词条 318、433、560：免疫攻击在命中效果前判无效，裸免攻被穿不消耗。
+    g_core->seal_skill(ctx, self, 1 - self, 2039, false, true, counts, 0,
+                       true, -1, EffectScope::ON_STAGE, false, 100, false);
     set_storage_int_local(ctx, audit_key_of(k2039AuditBase, self, 9), 0);
     return EffectResult::kOk;
 }
@@ -296,7 +287,7 @@ EffectResult effect_2039_boostlost_punish_fallback(BattleContext* ctx,
     const int watcher_id = ctx->event_center_.register_watcher(
         EventType::EVENT_STAT_BOOSTS_LOST, self, ctx->roundCount,
         /*duration_rounds=*/rounds + 1, /*once=*/false,
-        [self, opp, chance, anomaly, start, expire](BattleContext* c, const BattleEvent& ev) {
+        [self, opp, chance, anomaly, start, expire, counts](BattleContext* c, const BattleEvent& ev) {
             if (!c || ev.target != self || !g_core || !g_core->apply_anomaly_checked) {
                 return;   // 只认"自身"提升被消除/吸取（573/K480 同判据）
             }
@@ -309,19 +300,24 @@ EffectResult effect_2039_boostlost_punish_fallback(BattleContext* ctx,
             set_storage_int_local(c, audit_key_of(k2039AuditBase, self, 8), ev.stat_loss_kind);
             set_storage_int_local(c, audit_key_of(k2039AuditBase, self, 7),
                                   storage_int_local(c, audit_key_of(k2039AuditBase, self, 7)) + 1);
-            (void)g_core->apply_anomaly_checked(c, opp, anomaly, random_anomaly_duration(),
-                                                /*actor=*/self, /*chance_pct=*/chance,
-                                                ChanceSource::Skill);
+            const auto result = g_core->apply_anomaly_checked(c, opp, anomaly, random_anomaly_duration(),
+                                                              /*actor=*/self, /*chance_pct=*/chance,
+                                                              ChanceSource::Skill);
+            // 词条 319：没过概率、被免疫、被转化都算未触发（CONVERTED 不算落地），当场补偿。
+            const bool landed = anomaly_triggered(result);
+            if (!landed && counts > 0) {
+                g_core->seal_skill(c, self, opp, 2039, false, true, counts, 0, true, -1,
+                                   EffectScope::ON_STAGE, false, 100, false);
+            }
         },
         WatcherScope::ON_STAGE, ctx->watcher_valid_id[self]);
     set_storage_int_local(ctx, k2039WatchBase + 2 * self, watcher_id);
-    // 回退评估 tick（窗全闭后首格）：register_next_rounds_effect 同 source_id 桶键
+    // 整窗没有消强事件：窗内最后一回合结束时授予，不再多等一轮。同 source_id 桶键
     // 去重=重施放覆盖；{3}<=0 关闸不注册（counts=0 会落成"窗口票"另一档，禁）。
     if (counts > 0) {
-        const int tick_rounds = expire - ctx->roundCount;
-        register_next_rounds_effect(ctx, State::BATTLE_ROUND_END, self, /*effect_id=*/2039,
-                                    /*rounds=*/tick_rounds,
-                                    {self, opp, counts, expire}, &k492_2039_fallback_tick);
+        register_round_effect(ctx, State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END, self,
+                              /*effect_id=*/2039, rounds,
+                              {self, opp, counts, expire - 1}, &k492_2039_fallback_tick);
     } else {
         set_storage_int_local(ctx, audit_key_of(k2039AuditBase, self, 9), 2);
     }

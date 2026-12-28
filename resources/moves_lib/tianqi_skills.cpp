@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 天启星魂 4677 技能组（星盘联动 + 星赐/星哲条件族）
 //
 // 官方参数（moves.side_effect / effect_info，2026-09-20 查库）：
@@ -14,7 +15,10 @@
 //   976  五技(28810)：消除对手回合类效果，成功则对手下1次属性技能失效
 //   935  五技(28810)：自身体力高于对手 → 使对手束缚(28)
 //   773  五技(28810)：自身体力低于对手 → 与对手互换体力
+#include "foe_bound.h"
 #include "common.h"
+#include "../swarm66A.h"
+#include "../absorb.h"
 #include "../tianqi_runtime.h"
 #include <iostream>
 
@@ -95,8 +99,7 @@ EffectResult effect_2208_dial_power(BattleContext* ctx, const EffectArgs& args) 
 }
 
 // ── 2209 —— 星澜：星盘每刻吸取30点体力，回返期间改为汲取 ──
-// 吸取 = 对手扣、自己回（走 heal_amount，吃封回血）；回返期间"汲取"= 直接抽取
-// （量翻倍、不回自身）——官方未给数值口径，按机制名分叉实现（待实测）。
+// 天启星魂篇 M3-4：回返时汲取按每刻 30 真伤、等量回血。
 EffectResult effect_2209_dial_drain(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
         return EffectResult::kOk;
@@ -111,32 +114,15 @@ EffectResult effect_2209_dial_drain(BattleContext* ctx, const EffectArgs& args) 
     if (dial <= 0) {
         return EffectResult::kOk;
     }
-    int amount = per_dial * dial;
-    if (returning) {
-        amount *= 2;
-        if (g_core && g_core->fixed_damage) {
-            g_core->fixed_damage(ctx, 1 - owner, amount);
-        }
-        return EffectResult::kOk;
-    }
-    ElfPet& opp = ctx->seerRobot[1 - owner].elfPets[ctx->on_stage[1 - owner]];
-    if (amount > opp.hp) {
-        amount = opp.hp;
-    }
-    if (amount <= 0) {
-        return EffectResult::kOk;
-    }
-    opp.hp -= amount;
-    if (g_core && g_core->heal_amount) {
-        g_core->heal_amount(ctx, owner, amount);
-    }
+    const int amount = per_dial * dial;
+    (void)absorb_hp::take(ctx, owner, 1 - owner, amount,
+                          returning ? DamageKind::TRUE_DMG : DamageKind::FIXED);
     return EffectResult::kOk;
 }
 
 // ── 2218 —— 附加N回合的X异常，已处于则改为全属性+N ──
-// Args=[owner, target, rounds, status_id, boost]。梦觉星启的两条子句分别由
-// 攻>特攻（星赐）/ 攻<特攻（星哲）门控——官方技能文本，模板本身不携带该条件，
-// 这里按 status_id 分叉（33/34 才门控，其他 id 直附，保持模板通用性）。
+// Args=[owner, target, rounds, status_id, boost]。37514 两段各自判已有状态。
+// DES441 双攻门槛属于魂印星启，招式 2218 无此条件。其余载体保留原判据。
 EffectResult effect_2218_attach_or_boost(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 5) {
         return EffectResult::kOk;
@@ -148,17 +134,7 @@ EffectResult effect_2218_attach_or_boost(BattleContext* ctx, const EffectArgs& a
     if (owner < 0 || owner > 1 || rounds <= 0 || boost <= 0) {
         return EffectResult::kOk;
     }
-    if (status_id == kStarBlessing || status_id == kStarWisdom) {
-        ElfPet& host = ctx->getPet(owner);
-        const int atk = host.numericalProperties[NumericalPropertyIndex::PHYSICAL_ATTACK];
-        const int spatk = host.numericalProperties[NumericalPropertyIndex::SPECIAL_ATTACK];
-        if (status_id == kStarBlessing && !(atk > spatk)) {
-            return EffectResult::kOk;   // 星赐子句：仅攻>特攻
-        }
-        if (status_id == kStarWisdom && !(atk < spatk)) {
-            return EffectResult::kOk;   // 星哲子句：仅攻<特攻
-        }
-    }
+    // 2218 每条按自身行参附加，不附加双攻比较条件。
     if (g_core && g_core->has_active_anomaly
         && g_core->has_active_anomaly(ctx, owner, status_id)) {
         // 已处于 → 全属性+boost（含命中，kAbilityLevelSlotCount=6，异常批次口径）
@@ -170,7 +146,10 @@ EffectResult effect_2218_attach_or_boost(BattleContext* ctx, const EffectArgs& a
         }
         return EffectResult::kOk;
     }
-    if (g_core && g_core->apply_anomaly) {
+    // 实测：白框星赐、星哲直接补齐，不消耗免控。
+    if (g_core && g_core->apply_anomaly_raw && (status_id == kStarBlessing || status_id == kStarWisdom)) {
+        g_core->apply_anomaly_raw(ctx, owner, status_id, rounds, owner);
+    } else if (g_core && g_core->apply_anomaly) {
         g_core->apply_anomaly(ctx, owner, status_id, rounds, owner);
     }
     return EffectResult::kOk;
@@ -195,7 +174,7 @@ EffectResult effect_802_immune_control(BattleContext* ctx, const EffectArgs& arg
     }
     ctx->rule_center_.grant_immune(
         owner, static_cast<int>(ImmunityType::ANOMALY), ~0ULL, mask,
-        /*duration_rounds=*/rounds, ctx->roundCount, /*source_id=*/0,
+        /*duration_rounds=*/rounds, ctx->round_effect_start_round(owner, rounds), /*source_id=*/0,
         /*soul=*/false, EffectScope::ON_STAGE, /*source_slot=*/-1,
         /*counts=*/0, /*source_effect_id=*/802);
     return EffectResult::kOk;
@@ -218,11 +197,9 @@ EffectResult effect_1060_drain_boosts(BattleContext* ctx, const EffectArgs& args
     if (g_core->transfer_stat_boosts(ctx, /*from=*/opp, /*to=*/owner) <= 0) {
         return EffectResult::kOk;   // 吸取失败（无提升/被免消除强化保护）→ 无后续
     }
-    g_core->seal_skill(ctx, /*source=*/owner, /*target=*/opp, /*effect_id=*/1060,
-                       /*attribute=*/false, /*attack=*/true,
-                       /*count=*/0, /*duration_rounds=*/rounds, /*penetrable=*/true,
-                       /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                       /*chance_pct=*/100, /*consumed_when_pierced=*/false);
+    // 实测挂吸强方。技能效应在下一回合生效。
+    ctx->grant_skill_invalid(owner, opp, ctx->on_stage[owner], 1060, SealKind::SEAL_ATTACK,
+                             0, rounds, false, EffectScope::ON_STAGE, EffectWindowKind::NextRounds);
     return EffectResult::kOk;
 }
 
@@ -244,11 +221,8 @@ EffectResult effect_1056_reverse_and_seal(BattleContext* ctx, const EffectArgs& 
     if (g_core->stat_reversal(ctx, owner) != StatReversalResult::REVERSED) {
         return EffectResult::kOk;
     }
-    g_core->seal_skill(ctx, /*source=*/owner, /*target=*/opp, /*effect_id=*/1056,
-                       /*attribute=*/true, /*attack=*/false,
-                       /*count=*/0, /*duration_rounds=*/rounds, /*penetrable=*/true,
-                       /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                       /*chance_pct=*/100, /*consumed_when_pierced=*/false);
+    // 对账总表 204 行已修 1056，明确反弱后的封属绑对手。
+    foe_bound::in_rounds(ctx, owner, 1056, SealKind::SEAL_ATTRIBUTE, rounds, true);
     return EffectResult::kOk;
 }
 
@@ -269,11 +243,10 @@ EffectResult effect_976_break_then_seal(BattleContext* ctx, const EffectArgs& ar
     if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
         return EffectResult::kOk;
     }
-    g_core->seal_skill(ctx, /*source=*/owner, /*target=*/opp, /*effect_id=*/976,
-                       /*attribute=*/true, /*attack=*/false,
-                       /*count=*/times, /*duration_rounds=*/0, /*penetrable=*/true,
-                       /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                       /*chance_pct=*/100, /*consumed_when_pierced=*/false);
+    // 实测：#292 在施放者身上，奥菲离场后不再封芳馨永存。
+    // 实测：对方换人后仍挂在奥菲身上。
+    ctx->rule_center_.grant_seal(owner, ctx->on_stage[owner], 976, opp,
+                                 SealKind::SEAL_ATTRIBUTE, times, 0, true, EffectScope::ON_STAGE);
     return EffectResult::kOk;
 }
 
@@ -311,7 +284,7 @@ EffectResult effect_773_swap_hp(BattleContext* ctx, const EffectArgs& args) {
     }
     ElfPet& self = ctx->seerRobot[owner].elfPets[ctx->on_stage[owner]];
     ElfPet& other = ctx->seerRobot[opp].elfPets[ctx->on_stage[opp]];
-    if (self.hp >= other.hp) {
+    if (stars66::frostArmor(ctx,opp) || self.hp >= other.hp) {
         return EffectResult::kOk;   // "低于"= 严格小于
     }
     // ⚠️ 互换也要各自钳到自身最大体力（fuzz seed 17026 首曝：hp=185 > max=144——

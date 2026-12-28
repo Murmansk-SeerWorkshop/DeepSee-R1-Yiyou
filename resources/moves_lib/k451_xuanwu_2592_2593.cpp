@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K451 · 镇世神岳·玄武 4995 —— 2592/2593 双效果（2026-11-10，worktree k451）
 //
 // 载体与切片（unity 库 json_each 精确匹配，2026-11-10 复核）：
@@ -84,11 +85,10 @@ EffectResult effect_2592_no_damage_stat_fixed(BattleContext* ctx, const EffectAr
     EFFECT_ARG_GUARD(stat_code >= 0 && stat_code <= 4, 2592, args,
                      "需要 属性码 ∈ [0,4]（官方序 0攻/1防/2特攻/3特防/4速）");
 
-    // "未造成攻击伤害"门：裸伤台账（2440 家族口径；护盾/挡伤争议见文件头注
-    // 【建模选择，未官方实测】）。台账按攻击方索引，AFTER_ACTION 读到的是
-    // 本方本次攻击的公式值；无效趟（miss/盔）不注册本效果（HIT 分支专属），
-    // 不会读到残留/清零值造成误触发。
-    if (ctx->ws.raw_attack_damage[owner] > 0) {
+    // 2592 看对手实际承受的红伤。公式算出正数、被挡掉时仍须触发。
+    // 伤害打入护盾也算造成攻击伤害。完全挡伤时两项均为零。
+    if (ctx->ws.round_taken_attack_damage[target] > 0 ||
+        ctx->ws.shield_damage_absorbed[target][ctx->on_stage[target]] > 0) {
         return EffectResult::kOk;
     }
 

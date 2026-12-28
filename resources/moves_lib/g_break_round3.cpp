@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // G1 · 消回合成功族三批 —— 990×28 / 1179×27 / 1083×28（2026-09-29，worktree ../agents/g1）
 //
 // E2（e_break_round.cpp）/ F1（f_break_round2.cpp）的直系后续批：同一家族形状——
@@ -108,7 +109,7 @@ EffectResult effect_1179_grant_flush(BattleContext* ctx, const EffectArgs& args)
     // skills.cpp:1226），按同一时点序实际命中 0 次攻击——T7 只断言了授予结构未验证
     // 应用，属潜在 off-by-one，待其本人复核。
     ctx->grant_attack_boost(owner, 1179, /*count=*/args.int_args[1] + 1,
-                            /*pct=*/args.int_args[2]);
+                            /*pct=*/args.int_args[2], BattleContext::BoostConsumption::OnDeclaration, BattleContext::BoostStage::Late);
     return EffectResult::kOk;
 }
 

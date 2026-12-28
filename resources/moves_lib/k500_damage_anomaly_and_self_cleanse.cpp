@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K500 · 1074 高伤双层掷点回退 / 2181 解除自身异常（2026-11-23）。
 // 工单 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:105〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets ，当前只读库双表重切：
@@ -54,17 +55,11 @@
 // 按K481判据无需拆子块；本单亦无新增G4 storage债务。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <memory>
 
 namespace {
-bool anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::CONVERTED;
-}
-
 // payload=[官方六参,owner,armed_round]；描述的{0}..{5}无需跳过内部前缀。
 EffectResult fallback_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 8 || !g_core
@@ -119,11 +114,10 @@ EffectResult effect_1074_damage_anomaly_fallback(BattleContext* ctx, const Effec
             if (ev.state != static_cast<int>(State::BATTLE_FIRST_ATTACK_DAMAGE)
                 && ev.state != static_cast<int>(State::BATTLE_SECOND_ATTACK_DAMAGE)) return;
             c->event_center_.remove_watcher(*watch_id);
-            if (ev.amount <= params[0] || c->getPet(owner).hp <= 0) return;
-            const auto result = g_core->apply_anomaly_checked(
-                c, target, params[2], random_anomaly_duration(), owner, params[1],
-                ChanceSource::Skill);
-            if (anomaly_landed(result)) return;
+            if (c->getPet(owner).hp <= 0) return;
+            if (ev.amount > params[0] && anomaly_triggered(g_core->apply_anomaly_checked(
+                    c, target, params[2], random_anomaly_duration(), owner, params[1],
+                    ChanceSource::Skill))) return;
             std::vector<int> payload = params;
             payload.push_back(owner);
             payload.push_back(round);

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J210 · 体力优势门概率异常→未触发比例粉伤族 —— 1 宏/10 载体（2026-10-22）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -20,6 +21,7 @@
 // 场景回归：test/scenario/scenario_5360_high_hp_gate_anomaly_fallback.cpp（号段 5360-5369）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -45,16 +47,14 @@ EffectResult effect_1570_high_hp_gate_anomaly_fallback(BattleContext* ctx,
     EFFECT_ARG_GUARD(pct >= 0 && pct <= 100 && denom > 0, 1570, args,
                      "需要 概率∈(0,100] 且 分母>0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1570, args, "需要合法异常 id");
-    if (ctx->getPet(self).hp <= ctx->getPet(opp).hp) {
-        return EffectResult::kOk;   // 门：出手时自身体力严格高于对手
-    }
     if (!g_core || !g_core->apply_anomaly_checked) {
         return EffectResult::kOk;
     }
-    const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
-        ctx, opp, anomaly, random_anomaly_duration(), self, pct, ChanceSource::Skill);
+    const bool higher = ctx->getPet(self).hp > ctx->getPet(opp).hp;
+    const ApplyAnomalyResult r = higher ? g_core->apply_anomaly_checked(
+        ctx, opp, anomaly, random_anomaly_duration(), self, pct, ChanceSource::Skill) : ApplyAnomalyResult::ROLL_FAILED;
     ctx->plugin_storage[k1570ResultBase + self * 2] = static_cast<int>(r);
-    if (r != ApplyAnomalyResult::ROLL_FAILED) {
+    if (anomaly_triggered(r)) {
         return EffectResult::kOk;
     }
     const int amount = max_hp_of(ctx, opp) / denom;

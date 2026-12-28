@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // E11 · 无视强化族 —— 195×75 / 494×65 / 486×65（2026-09-29，worktree ../agents/e11）
 //
 // 家族语义："无视对手能力提升状态"——攻击命中时防御方的正等级视作 0 级
@@ -63,6 +64,18 @@ EffectResult effect_486_pierce_tick(BattleContext* ctx, const EffectArgs& args) 
     return EffectResult::kOk;
 }
 
+// 先手比较以前按选招检查等级。这里只移除因正等级增加的速度，保留负等级。
+EffectResult effect_486_ignore_speed(BattleContext* ctx, const EffectArgs& args) {
+    if (!ctx || !args.int_args || args.int_count < 2) return EffectResult::kOk;
+    const int owner = args.int_args[0], target = args.int_args[1];
+    if (!used_skill_this_round(ctx, owner)) return EffectResult::kOk;
+    auto& ws = ctx->ws;
+    const auto stat = NumericalPropertyIndex::SPEED;
+    ws.speed_ignore_points[target] += ws.getTempAbilityValue(target, stat) -
+                                      ws.getTempAbilityValue(target, stat, true);
+    return EffectResult::kOk;
+}
+
 // ── 486 —— 下{0}回合若自身使用技能则无视对手能力提升状态 ──
 EffectResult effect_486_ignore_boost_window(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
@@ -74,6 +87,8 @@ EffectResult effect_486_ignore_boost_window(BattleContext* ctx, const EffectArgs
     if (owner < 0 || owner > 1 || target < 0 || target > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
+    register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, owner, 486, rounds,
+                                {owner, target}, &effect_486_ignore_speed);
     // "下{0}回合"= NextRounds 起点（本回合不算）；双桶（先/后手出手都写）。
     // tick 在 BEFORE_SKILL_HIT 时点（先于同行动 ATTACK_DAMAGE），行动末随内核清——
     // 窗口 × 每次出手重新写，语义正好是"窗口期内每次出手都无视"。

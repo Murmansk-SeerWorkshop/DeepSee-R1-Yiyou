@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K494 · 2024 双方当前 PP 缺额固伤（2026-11-23）；1564 天赋门缺口不注册。
 // 工单 〔源: docs_local/docs/05-任务清单/已收官/E组批量效果工单.md:99〕
 // 数据来源 https://github.com/SeerAPI/seer-unity-assets ，当前只读库现查：
@@ -13,7 +14,7 @@
 // pp=-1无限槽不参与；空槽/非正上限同理。PP恢复后缺额立即变小，换宠立即读新宠。
 // 〔源: include/entities/skills.h:286-288〕〔源: include/entities/elf-pet.h:198〕
 // 〔源: src/primitives/battle_primitives.cpp:1932-1942〕
-// 本次正常PP扣费在AFTER_ACTION，故不预扣本次1点；后手会看到先手已扣的PP。
+// 本次正常PP扣费在ACTION_END，故不预扣本次1点；后手会看到先手已扣的PP。
 // 〔源: src/fsm/battleFsm.cpp:2105-2109〕〔源: src/fsm/battleFsm.cpp:2247-2251〕
 // 倍数沿K443 checked_pct_mul；伤害走deal_pink_damage(FIXED,actor=owner)，吃固定
 // 抗性/护罩/免粉，不直写HP、PP，不改红伤倍率；0倍/0缺额无伤害事件。

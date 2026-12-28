@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J258 · 对手攻击类窗口回复族 —— 659×7 载体（2026-10-24，worktree feat/j258，
 // a24-kprod）
 //
@@ -97,8 +98,12 @@ EffectResult effect_659_opponent_category_heal_window(BattleContext* ctx,
     EFFECT_ARG_GUARD(cat == 1 || cat == 2 || cat == 4, 659, args,
                      "cat 须为 moves.category 码 1/2/4");
     EFFECT_ARG_GUARD(heal > 0, 659, args, "需要 恢复点数 > 0");
-    register_round_effect(ctx, State::BATTLE_ROUND_END, owner, 659, rounds,
-                          {owner, opp, cat, heal}, &j258_659_tick);
+    // 词条 313：战阶末能看到对手本轮已用的攻击，本轮就能获益，不能再白送一轮。
+    Effect e(659, 0, owner, rounds, EffectArgs(std::vector<int>{owner, opp, cat, heal}), &j258_659_tick);
+    constexpr auto st = State::BATTLE_ROUND_END;
+    auto ce = std::make_unique<ContinuousEffect>(e, st, owner, rounds, ctx->roundCount);
+    ce->source_id_ = 659;
+    ctx->register_skill_effect(st, owner, std::move(ce));
     return EffectResult::kOk;
 }
 

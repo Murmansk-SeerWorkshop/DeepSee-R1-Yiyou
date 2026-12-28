@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <cstdint>
 #include <server/output_json.h>
 
@@ -61,6 +62,7 @@ std::string json_escape(const std::string& in) {
 
 const char* event_type_name(int event_type) {
     switch (static_cast<EventType>(event_type)) {
+        case EventType::EVENT_REMOVAL_IMMUNED: return "EVENT_REMOVAL_IMMUNED";
         case EventType::EVENT_BREAK: return "EVENT_BREAK";
         case EventType::EVENT_DEATH: return "EVENT_DEATH";
         case EventType::EVENT_CONTROLLED: return "EVENT_CONTROLLED";
@@ -86,11 +88,13 @@ const char* event_type_name(int event_type) {
         case EventType::EVENT_PP_REDUCED: return "EVENT_PP_REDUCED";
         case EventType::EVENT_BEFORE_SKILL_HIT: return "EVENT_BEFORE_SKILL_HIT";
         case EventType::EVENT_HEAL_RESTORED: return "EVENT_HEAL_RESTORED";
+        case EventType::EVENT_HEAL_AT_FULL: return "EVENT_HEAL_AT_FULL";
         case EventType::EVENT_STAT_REMOVED: return "EVENT_STAT_REMOVED";
         case EventType::EVENT_SKILL_USED: return "EVENT_SKILL_USED";
         case EventType::EVENT_STAT_BOOSTS_LOST: return "EVENT_STAT_BOOSTS_LOST";
         case EventType::EVENT_ANOMALY_ATTACH_LOW_CHANCE:
             return "EVENT_ANOMALY_ATTACH_LOW_CHANCE";
+        case EventType::EVENT_ATTACK_RESOLVED: return "EVENT_ATTACK_RESOLVED";
     }
     return "EVENT_UNKNOWN";
 }
@@ -278,13 +282,14 @@ std::string battle_over_to_json(int match_id, BattleContext& ctx, const std::str
                                 const std::string& reason) {
     // 胜负口径（2026-10-01 D5 结算模型）：settlement_alive_count —— 终局立旗时快照
     // 存活数（其后亡语复活不改判："己方压轴击杀对手压轴重生也算自己赢"），再叠加
-    // "视为存活"加账（薇尔诗黄金万象，effect_des 523）。两边同时为 0 判平（draw）。
+    // "视为存活"加账（薇尔诗黄金万象，effect_des 523）。到达上限仍按存活数比较，相等判平。
     const int alive0 = ctx.settlement_alive_count(0);
     const int alive1 = ctx.settlement_alive_count(1);
     int winner = -1;
-    if (alive0 > 0 && alive1 == 0) {
+    const bool capped = ctx.max_rounds > 0 && ctx.roundCount >= ctx.max_rounds;
+    if (alive0 > alive1 && (capped || alive1 == 0)) {
         winner = 0;
-    } else if (alive1 > 0 && alive0 == 0) {
+    } else if (alive1 > alive0 && (capped || alive0 == 0)) {
         winner = 1;
     }
 

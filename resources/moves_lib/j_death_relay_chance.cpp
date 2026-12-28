@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J81 · 概率施加/死亡接棒族 —— 1424×15 / 1319×16（2026-10-03，worktree ../agents/j81）
 //
 // 家族语义（effect_info 官方模板 + 载体切片 + 4399 文本核对）：
@@ -12,22 +13,20 @@
 //   - {0} 吞尾 = **语义序六槽向量**（4399 黑死魔能"自身被击败后下一只出场的精灵
 //     攻击+2、防御+2" ↔ 切片 [2,2,0,0,0,0]；广寒天威尾 [2,0,2,0,2,0]="攻+2特攻+2速+2"
 //     同构——kStatMap 语义序→引擎槽）；
-//   - 接棒 = 两段 watcher（K3 330 死亡继承事件面直系）：用技时挂 EVENT_DEATH
-//     （once=true="下次"；ev.target==self）把向量写 plugin_storage 暂存；
-//     EVENT_ENTER_STAGE（本方，ev.actor==owner）见暂存即对登场宠逐槽 stat_change
-//     （正值提升，不吃免弱——common.h effect 4 口径）并清暂存（一次性）。
+//   - 死亡事件先匹配施放者，成功后只为己方下一次登场挂接棒。
 //   - 实例：黑死魔能 36577 [1319]|[2,2,0,0,0,0]（特攻140 纯链）。
 //
 // 动工前置三查（2026-10-03）：①内核 grep 1424/1319 无硬编码 ②effect_meta 无分类牵连
 //   ③moves_lib 全 worktree 并集无注册——真缺口。切片：side_effect 表 arg_count
 //   1424=2/1319=6 与 effect_info.args_num 一致；31 载体切片自洽（1319 尾位载体六槽
 //   向量与 4399 文本逐一吻合）。
-// 存储键段（grep 全库无撞）：审计 990142400+owner；接棒暂存 990131900+owner*10+slot。
+// 存储键段（grep 全库无撞）：审计 990142400+owner。
 // 先例：J14 1274（翻倍判据/审计槽）、K3 330（k_thorn_reflect.cpp 死亡继承两段
 //   watcher）、J48（kStatMap）。
 // 场景回归：test/scenario/scenario_1700_death_relay_chance.cpp（1700 号段）。
 
 #include "common.h"
+#include "limited_skill.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -39,8 +38,6 @@ namespace {
 constexpr int kStatMap[6] = {0, 2, 1, 3, 4, 5};
 
 constexpr int kAudit1424Base = 990142400;   // +owner：1424 有效概率审计槽
-constexpr int kRelay1319Base = 990131900;   // +owner*10+slot：1319 接棒向量暂存
-constexpr int kRelay1319Flag = 990131999;   // 暂存有效旗（避免逐槽 find）
 
 // 自身任一正槽（J14/J76 助手同判据；匿名空间不跨 TU，就地重写）。
 bool j81_has_any_stat_up(const BattleContext* ctx, int side) {
@@ -90,42 +87,21 @@ EffectResult effect_1319_defeat_relay_sixslot(BattleContext* ctx, const EffectAr
     if (!g_core || !g_core->stat_change) {
         return EffectResult::kOk;
     }
-    // 段一：自身"下次"被击败 → 暂存向量（once=true 自摘除，"下次"语义）。
+    // once 在过滤前就会消耗，不能被对方阵亡抢走。换下后也不能借队友阵亡接棒。
+    const int slot = ctx->on_stage[owner];
     const std::vector<int> vec(args.int_args + 2, args.int_args + 8);
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_DEATH, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/true,
-        [owner, vec](BattleContext* wctx, const BattleEvent& ev) {
-            if (!wctx || ev.target != owner) {
-                return;
-            }
-            for (int i = 0; i < 6; ++i) {
-                wctx->plugin_storage[kRelay1319Base + owner * 10 + i] = vec[i];
-            }
-            wctx->plugin_storage[kRelay1319Flag + owner] = 1;
-        },
-        WatcherScope::TEAM);
-    // 段二：本方下一只登场 → 见暂存即施加并清（一次性接棒）。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
-        [owner](BattleContext* wctx, const BattleEvent& ev) {
-            if (!wctx || ev.actor != owner || !g_core || !g_core->stat_change) {
-                return;
-            }
-            if (!wctx->plugin_storage.count(kRelay1319Flag + owner)) {
-                return;   // 没有接棒暂存（未击败过）→ 不施加
-            }
-            for (int i = 0; i < 6; ++i) {
-                const int delta = any_int_or(
-                    wctx->plugin_storage[kRelay1319Base + owner * 10 + i]);
-                if (delta != 0) {
-                    (void)g_core->stat_change(wctx, owner, kStatMap[i], delta);
-                }
-            }
-            wctx->plugin_storage.erase(kRelay1319Flag + owner);
-        },
-        WatcherScope::TEAM);
+    limited_skill::watch(ctx, owner, 1319, EventType::EVENT_DEATH, WatcherScope::ON_STAGE, 0,
+        [owner, slot, vec](BattleContext* c, const BattleEvent& ev) {
+            if (ev.target != owner || ev.slot != slot) return false;
+            limited_skill::watch(c, owner, 1319, EventType::EVENT_ENTER_STAGE, WatcherScope::TEAM, 0,
+                [owner, vec](BattleContext* b, const BattleEvent& entry) {
+                    if (entry.actor != owner) return false;
+                    for (int i = 0; i < 6; ++i)
+                        if (vec[i]) g_core->stat_change(b, owner, kStatMap[i], vec[i]);
+                    return true;
+                });
+            return true;
+        });
     return EffectResult::kOk;
 }
 

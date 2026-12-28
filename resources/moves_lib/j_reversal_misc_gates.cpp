@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J156 · 反转/免百分比杂门 —— 551×11 / 1885×11 / 970×11（2026-10-04，worktree ../agents/j156）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -7,18 +8,13 @@
 //        反转失败则消除对手能力提升状态
 //
 // 实现口径：
-//   - 551 = NextRounds(1) ROUND_START tick → ws.damage_reduce_add[opp] 首空槽写 **-100**
-//     （⚠️ 看板行原路线 damage_add_pct[对手] 与 F6 817 记档的通道语义相悖：
-//     damage_add_pct[X] 是 **X 造成伤害** 的 AMP 通道（bucket_owner==attackerId 才生效），
-//     写对手会把官方语义反转成"对手造成伤害翻倍"；"受到伤害翻倍"必须走**受击侧**
-//     damage_reduce_add 负值（REDUCE_PCT add 钳底 -100=×2），817 直系修正）。
-//     ws 每回合 reset → 窗 tick 只写 R2 一轮，天然"下回合"限定。
+//   - 551 = NextRounds(1) ROUND_START tick → amp_extra：打对手的红伤独立乘 2，不和对手减伤相加。
 //   - 1885 = drain_hp(1/{0})（597 口径，FIXED 通道）+ ctx->is_immune(opp,
 //     ImmunityType::PINK_DAMAGE, currentState) → apply_anomaly_checked({1}% 码{2})
 //     （申报制；免粉检测=1697 同款面。记档：drain_hp 走 FIXED 通道、免百分比并不
 //     真正挡住该吸取，子句按字面作为补偿 rider 落地）。
 //   - 970 = 快照对手正等级 → stat_boost_reversal(opp)（978 快照/补给直系）：
-//     REVERSED → 逐槽 stat_change(self, i, ×2)（"双倍反转"）+ NextRounds(1)
+//     REVERSED → 按 effect_des 316 让目标再下降原提升量+ NextRounds(1)
 //     FIRST_MOVE_RIGHT tick preemptive+={0}（J133 635 正位通道）；
 //     NOTHING/BLOCKED → clear_stat_boosts(opp)（消除提升，可被免弱挡下=记档）。
 //
@@ -33,7 +29,7 @@
 //
 // 动工前置三查（2026-10-04 本 worktree 复核，含 CARRY_EFFECT）：①内核 grep 3 id
 // 无硬编码 case ②effect_meta 无行 ③moves_lib 并集无注册——真缺口。
-// 先例：817（damage_reduce_add 负值=受伤翻倍，f6）、1697（is_immune PINK_DAMAGE，
+// 先例：817（受伤翻倍，f6）、1697（is_immune PINK_DAMAGE，
 // j_pink_drain）、597（drain_hp 口径）、978（反转快照/补给，j_purge_roundly）、
 //   clear_stat_boosts（CoreApi 63）、635/1726（NextRounds FIRST_MOVE_RIGHT 先制 tick）。
 // 场景回归：test/scenario/scenario_2580_reversal_misc_gates.cpp（2580 号段）。
@@ -42,7 +38,7 @@
 
 namespace {
 
-// ── 551 tick：下回合对手受伤翻倍（damage_reduce_add 首空槽 -100）──
+// ── 551 tick：下回合对手受伤翻倍 ＝ 另一方打它独立乘 2 ──
 EffectResult j156_551_tick(BattleContext* c, const EffectArgs& a) {
     if (!c || !a.int_args || a.int_count < 1) {
         return EffectResult::kOk;
@@ -51,13 +47,7 @@ EffectResult j156_551_tick(BattleContext* c, const EffectArgs& a) {
     if (marked < 0 || marked > 1) {
         return EffectResult::kOk;
     }
-    int (&slots)[4] = c->ws.damage_reduce_add[marked];
-    for (int i = 0; i < 4; ++i) {
-        if (slots[i] == 0) {
-            slots[i] = -100;   // add 钳底 -100 = ×2（817 同款）
-            break;
-        }
-    }
+    amp_extra(c, 1 - marked, 100);   // 翻倍独立乘 2（817、789 同款）
     return EffectResult::kOk;
 }
 
@@ -127,10 +117,11 @@ EffectResult effect_970_double_reversal_prio(BattleContext* ctx, const EffectArg
         }
         return EffectResult::kOk;
     }
-    if (g_core->stat_change) {
+    if (g_core->stat_drop) {
         for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
             if (boosted[i] > 0) {
-                g_core->stat_change(ctx, owner, i, boosted[i] * 2);   // "双倍反转"
+                // 反转已把 +n 变为 -n，第二份下降仍归对手（effect_des 316）。
+                g_core->stat_drop(ctx, opp, i, boosted[i], owner);
             }
         }
     }

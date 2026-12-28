@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // core_api() — 填充 Core→插件 的函数指针集合（真实原语实现地址）。
 //
 // ⚠️ 填充纪律（2026-09-19 治理，替代旧的位置初始化列表）：
@@ -45,6 +46,7 @@ const char* first_empty_slot(const CoreApi& api) {
     if (!api.choose_legacy_range) return "choose_legacy_range";
     if (!api.choose_legacy_slot) return "choose_legacy_slot";
     if (!api.choose_legacy_rejection_slot) return "choose_legacy_rejection_slot";
+    if (!api.extra_attack_damage) return "extra_attack_damage";
     if (!api.sample_legacy_range) return "sample_legacy_range";
     if (!api.apply_anomaly) return "apply_anomaly";
     if (!api.apply_anomaly_checked) return "apply_anomaly_checked";
@@ -62,6 +64,8 @@ const char* first_empty_slot(const CoreApi& api) {
     if (!api.stat_boost_reversal) return "stat_boost_reversal";
     if (!api.fixed_damage) return "fixed_damage";
     if (!api.effect_window_kind) return "effect_window_kind";
+    if (!api.same_element) return "same_element";
+    if (!api.native_element) return "native_element";
     if (!api.restraint_multiplier) return "restraint_multiplier";
     if (!api.deal_pink_damage) return "deal_pink_damage";
     if (!api.pp_reduce) return "pp_reduce";
@@ -71,10 +75,12 @@ const char* first_empty_slot(const CoreApi& api) {
     if (!api.pp_restore_points) return "pp_restore_points";
     if (!api.clear_stat_drops) return "clear_stat_drops";
     if (!api.deal_true_damage) return "deal_true_damage";
+    if (!api.force_hp_to_zero_at) return "force_hp_to_zero_at";
     if (!api.force_hp_to_zero) return "force_hp_to_zero";
     if (!api.apply_anomaly_ancient) return "apply_anomaly_ancient";
     if (!api.apply_anomaly_raw) return "apply_anomaly_raw";
     if (!api.drain_hp) return "drain_hp";
+    if (!api.drain_hp_amount) return "drain_hp_amount";
     if (!api.count_dead) return "count_dead";
     if (!api.reduce_max_hp_pct) return "reduce_max_hp_pct";
     if (!api.raise_max_hp_pct) return "raise_max_hp_pct";
@@ -130,6 +136,23 @@ const CoreApi& core_api() {
                                             ChancePoint site) {
             return ctx->choose_legacy_rejection_slot(options, std::move(site));
         };
+        a.extra_attack_damage = [](BattleContext* c, int s, const Skills& skill, int power, int boost) {
+            if (!c || s < 0 || s > 1 || power <= 0 || skill.type == SkillType::Attribute) return 0;
+            auto view = c->ws;
+            view.skill_power_view[s].materialize(power);
+            int n = Calculation::calculateDamage(s, view, skill, [c] {
+                return c->sample_red_damage_variance();
+            }).sampled;
+            if (boost > 0) n = checked_pct_mul(n, boost, "extra attack boost");
+            if (c->crit_happened[s]) {
+                n = checked_pct_mul(n, view.cached_crit_damage[s] - 100, "extra attack critical");
+                n = checked_pct_mul(n, -view.eff_crit_resist_pct[1-s], "extra attack resist");
+            }
+            n = checked_pct_mul(n, view.damage_add_pct[s], "extra attack amp") + view.damage_add_flat[s];
+            for (int pct : view.damage_add_extra_mul[s])
+                if (pct) n = checked_pct_mul(n, pct, "extra attack multiplier");
+            return std::max(0, n);
+        };
         a.sample_legacy_range = [](BattleContext* ctx, int low, int high, ChanceSingleton singleton) {
             return ctx->sample_legacy_range(low, high, singleton);
         };
@@ -144,7 +167,12 @@ const CoreApi& core_api() {
         a.apply_anomaly_ancient_checked = &apply_anomaly_ancient;
         a.apply_anomaly_raw_checked = &apply_anomaly_raw;
         a.break_round_effects = &break_round_effects;
-        a.clear_stat_boosts = &clear_stat_boosts;
+        // 双方对战中，旧插件的二参槽只用于消除对方提升。自清、双清必须显式传施放者。
+        // 归因和消除在同一处发生，避免按当前行动方猜测延迟回调的施放者。
+        a.clear_stat_boosts = [](BattleContext* ctx, int target) {
+            if (target < 0 || target > 1) return 0;
+            return clear_stat_boosts_as(ctx, target, 1 - target);
+        };
         a.transfer_stat_boosts = &transfer_stat_boosts;
         a.heal_amount = &heal_amount;
         a.grant_guaranteed_first = &grant_guaranteed_first;
@@ -157,6 +185,15 @@ const CoreApi& core_api() {
         a.stat_boost_reversal = &stat_boost_reversal;
         a.fixed_damage = &fixed_damage;
         a.effect_window_kind = &effect_window_kind_impl;
+        a.native_element = &Calculation::involve;
+        a.same_element = [](const int* actor,const int* skill){
+            auto normal=[](const int* elem){
+                auto [x,y]=ElementalAttributes::componentsOf(elem[0]);
+                if(elem[1])y=elem[1];
+                return std::pair{std::min(x,y),std::max(x,y)};
+            };
+            return normal(actor)==normal(skill);
+        };
         a.restraint_multiplier = &Calculation::calculateRestraintMultiples;
         a.deal_pink_damage = &deal_pink_damage;
         a.pp_reduce = &pp_reduce;
@@ -165,6 +202,7 @@ const CoreApi& core_api() {
         a.clear_stat_drops = &clear_stat_drops;
         a.deal_true_damage = &deal_true_damage;
         a.force_hp_to_zero = &force_hp_to_zero;
+        a.force_hp_to_zero_at = &force_hp_to_zero_at;
         a.apply_anomaly_ancient = [](BattleContext* ctx, int target, int anomaly_id,
                                      int duration_rounds, int actor) {
             return apply_anomaly_ancient(ctx, target, anomaly_id, duration_rounds, actor,
@@ -176,6 +214,7 @@ const CoreApi& core_api() {
                                      /*chance_pct=*/-1, ChanceSource::Skill);
         };
         a.drain_hp = &drain_hp;
+        a.drain_hp_amount = &drain_hp_amount;
         // ── 精灵生命周期（存活/死亡/消逝）──
         a.count_dead = &count_dead;
         a.reduce_max_hp_pct = &reduce_max_hp_pct;

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J144 · 条件固伤族 —— 515×10 / 685×10 / 1027×11（2026-10-04，worktree ../agents/j144）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对），三条都是"自身状态条件 → 附加固伤"：
@@ -51,24 +52,6 @@ bool j144_has_any_drop(const BattleContext* ctx, int side) {
     return false;
 }
 
-// 1027 的窗 tick：payload = [self, opp, fixed]。
-EffectResult j144_1027_round_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3 || !g_core || !g_core->fixed_damage) {
-        return EffectResult::kOk;
-    }
-    const int self = args.int_args[0];
-    const int opp = args.int_args[1];
-    const int fixed = args.int_args[2];
-    if (self < 0 || self > 1 || opp < 0 || opp > 1 || fixed <= 0) {
-        return EffectResult::kOk;
-    }
-    if (j144_has_any_boost(ctx, self)) {
-        return EffectResult::kOk;   // 处于能力提升状态：不附加
-    }
-    (void)g_core->fixed_damage(ctx, opp, fixed);
-    return EffectResult::kOk;
-}
-
 }  // namespace
 
 // ── 515 —— 自身处于能力下降状态时附加{0}点固定伤害，并解除这些能力下降状态 ──
@@ -114,25 +97,5 @@ EffectResult effect_685_boost_cond_fixed(BattleContext* ctx, const EffectArgs& a
     return EffectResult::kOk;
 }
 
-// ── 1027 —— {0}回合内若自身不处于能力提升状态则附加{1}点固定伤害 ──
-// int_args = [owner, target, rounds, fixed]（args_num=2）。
-EffectResult effect_1027_noboost_round_fixed(BattleContext* ctx, const EffectArgs& args) {
-    EFFECT_ARG_GUARD(ctx != nullptr, 1027, args, "需要 ctx");
-    EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 4, 1027, args,
-                     "1027 布局=[owner,target,回合,固伤]");
-    const int self = args.int_args[0];
-    const int rounds = args.int_args[2];
-    const int fixed = args.int_args[3];
-    EFFECT_ARG_GUARD(self >= 0 && self <= 1 && args.int_args[1] >= 0 && args.int_args[1] <= 1,
-                     1027, args, "需要 owner/target ∈ {0,1}");
-    EFFECT_ARG_GUARD(rounds > 0 && fixed > 0, 1027, args, "需要 回合/固伤 > 0");
-    for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 1027, rounds, {self, 1 - self, fixed},
-                              &j144_1027_round_tick);
-    }
-    return EffectResult::kOk;
-}
-
 SKILL_EFFECT(515, effect_515_drop_cond_fixed_cure)
 SKILL_EFFECT(685, effect_685_boost_cond_fixed)
-SKILL_EFFECT(1027, effect_1027_noboost_round_fixed)

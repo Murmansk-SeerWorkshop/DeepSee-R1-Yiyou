@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J317 · 概率异常+未触发次数增伤补偿 / 自损增益族 —— 2161×9 / 79×7
 //（2026-11-02，a01-jnight3，worktree ../agents/j317；号段 7590-7599）
 //
@@ -111,7 +112,7 @@ EffectResult j317_2161_tick(BattleContext* ctx, const EffectArgs& args) {
     // 未触发（全 IMMUNE/AT_FLOOR）→ 补偿：下{times}次攻击伤害提升{pct}%。
     // 次数票 1256/1850/1037 直系；+1 = G1 消费点补偿（1179/1850/1037 同款）。
     if (times > 0 && pct > 0) {
-        ctx->grant_attack_boost(self, 2161, /*count=*/times + 1, /*pct=*/pct);
+        ctx->grant_attack_boost(self, 2161, /*count=*/times + 1, /*pct=*/pct, BattleContext::BoostConsumption::OnDeclaration);
         ctx->plugin_storage[kAudit2161Times + self] = times;   // K662 审计槽
         ctx->plugin_storage[kAudit2161Pct + self] = pct;
     }

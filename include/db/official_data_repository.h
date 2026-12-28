@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef OFFICIAL_DATA_REPOSITORY_H
 #define OFFICIAL_DATA_REPOSITORY_H
 
@@ -381,6 +382,8 @@ public:
     // 表未建（旧库）或 id 不存在 → nullopt。load_mintmark 对 hide=1 的行仍返回
     // （数据完整透出），"未放出不可装"由组装层判定。
     std::optional<NatureRecord> load_nature(int nature_id) const;
+    // 觉醒种族值 [攻,特攻,防,特防,速,体]。没有这一行 = 该魂印不是觉醒形态；缺表直接抛错。
+    std::optional<std::array<int, 6>> load_awakened_race(int monster_id, int icon_id) const;
     std::optional<MintmarkRecord> load_mintmark(int item_id) const;
     std::optional<TitleRecord> load_title(int title_id) const;
     // 按名锚定称号 id（前缀匹配，取最小 id）。title_stats 是顺序枚举 id，官方新增
@@ -432,6 +435,13 @@ private:
     // 新 Unity 结构：双属性精灵 type 用合并 id（如 41=战斗地面），需分解为两个单属性 id。
     void ensure_type_components_cache() const;
     std::pair<int, int> decompose_type(int type_id) const;
+
+    // Loaded before the first worker starts. Missing legacy tables keep their
+    // original lookup path. Reopening a different DB drops the whole snapshot.
+    std::optional<std::unordered_map<int, EquipRecord>> equipment_;
+    std::optional<std::unordered_map<int, SuitRecord>> suits_;
+    std::optional<std::unordered_map<int, std::vector<EquipStatRecord>>> equipment_stats_;
+    std::optional<std::unordered_map<int, BattleItemRecord>> medicines_;
 
     sqlite3* db_ = nullptr;
     std::string db_path_;

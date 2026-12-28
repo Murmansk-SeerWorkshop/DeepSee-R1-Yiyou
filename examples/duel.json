@@ -1,0 +1,56 @@
+{
+  "side1": [
+    {
+      "petId": 4800,
+      "skills": [
+        38087,
+        29150,
+        29149,
+        38086,
+        38088
+      ],
+      "traitId": 2144,
+      "cultivate": {
+        "ev": [
+          254,
+          0,
+          0,
+          0,
+          4,
+          252
+        ],
+        "natureId": 1,
+        "hpCap20": true,
+        "guild": true,
+        "annual": true
+      }
+    }
+  ],
+  "side2": [
+    {
+      "petId": 4677,
+      "skills": [
+        37515,
+        37514,
+        37513,
+        37512,
+        28810
+      ],
+      "traitId": 1349,
+      "cultivate": {
+        "ev": [
+          0,
+          0,
+          128,
+          127,
+          0,
+          255
+        ],
+        "natureId": 11,
+        "hpCap20": true,
+        "guild": true,
+        "annual": true
+      }
+    }
+  ]
+}

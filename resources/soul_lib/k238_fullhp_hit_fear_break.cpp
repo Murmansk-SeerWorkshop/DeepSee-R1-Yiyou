@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K238 · 满体受击害怕/消除回合类族 —— effect 883（1 宏 1 行）
 //                                                            （2026-10-08，夜跑 k-prod-6，worktree ../agents/k238）
 //
@@ -26,6 +27,7 @@
 // 场景回归：test/scenario/scenario_3820_fullhp_hit_fear_break_883.cpp（号段 3820-3829）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -36,13 +38,6 @@ namespace {
 constexpr int kMark = 883;
 constexpr int kWiredKeyBase = 991437000;   // +owner：watcher 已挂旗标
 constexpr int kPendingBase = 991438000;    // +owner：本回合待触发旗（1/0）
-
-bool anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::CONVERTED;
-}
 
 // ── 宿主行参数（"行≠宏"，K226 同款私副本）────────────────────────────────────
 
@@ -123,7 +118,7 @@ EffectResult soulmark_883_arm(BattleContext* ctx, const EffectArgs& args) {
             wctx->plugin_storage.erase(pit);   // 触发即消费
             bool landed = false;
             if (g_core && g_core->apply_anomaly_checked) {
-                landed = anomaly_landed(g_core->apply_anomaly_checked(
+                landed = anomaly_triggered(g_core->apply_anomaly_checked(
                     wctx, 1 - owner, static_cast<int>(AbnormalStatusId::Fear),
                     random_anomaly_duration(), owner, 100, ChanceSource::SoulMark));
             }
@@ -150,10 +145,9 @@ EffectResult soulmark_883_round_end(BattleContext* ctx, const EffectArgs& args) 
     if (pit == ctx->plugin_storage.end()) {
         return EffectResult::kOk;
     }
-    const bool pending = any_int_or(pit->second, 0) == 1;
     ctx->plugin_storage.erase(pit);
-    if (pending && g_core && g_core->break_round_effects) {
-        (void)g_core->break_round_effects(ctx, 1 - owner);   // 读法二：满体且没挨打才断
+    if (g_core && g_core->break_round_effects) {
+        (void)g_core->break_round_effects(ctx, 1 - owner);   // 前置未满足或未受击
     }
     return EffectResult::kOk;
 }

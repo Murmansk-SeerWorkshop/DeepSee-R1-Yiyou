@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 #ifndef SCENARIO_HARNESS_H
 #define SCENARIO_HARNESS_H
@@ -19,11 +20,13 @@
 //   battle.drive();                            // 跑完整个回合到下一输入/FINISHED
 //   assert(battle.ctx().preemptive_right == ...);
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -248,19 +251,39 @@ public:
     }
 
     // 驱动到 CHOOSE 等输入（GAME_START → ... → OPERATION_CHOOSE_SKILL_MEDICAMENT 停下）
-    void start() { fsm_.run(&ctx_); }
+    void start() {
+        fsm_.run(&ctx_);
+        if (fixed_anomaly_rounds > 0) {
+            for (int side : {0, 1}) ctx_.anomaly_duration_cap[side] = fixed_anomaly_rounds;
+        }
+    }
+
+    // 官方没写回合数的异常随机 2~3 回合。场景要固定时间线时在 main 里
+    // 置 2：开局后给双方挂「异常最高 2 回合」（圣芒佑界 476 同款字段），只剩一种结果、不抽随机数。
+    inline static int fixed_anomaly_rounds = 0;
 
     // 提交一次操作（须在 CHOOSE 等输入时；走 m_buffer 路径触发 on_selected 注册先制）
     void submit_operation(int player, BattleFsm::ActionType action, int index) {
+        if ((idle_casts >> player & 1) && action == BattleFsm::ActionType::NONE) {
+            index = lend_idle_skill(player);
+            if (index >= 0) action = BattleFsm::ActionType::SELECT_SKILL;
+        }
         const int buf[4] = {player, static_cast<int>(action), index, 0};
         ctx_.m_buffer.assign(reinterpret_cast<const char*>(buf),
                              reinterpret_cast<const char*>(buf) + 4 * sizeof(int));
         ctx_.is_empty = false;
         fsm_.run(&ctx_);
+        return_idle_skills();
     }
 
     // 连续驱动（跑到等输入 / FINISHED）
-    void drive() { fsm_.run(&ctx_); }
+    void drive() { fsm_.run(&ctx_); return_idle_skills(); }
+
+    // 打开后，场景里的「空过」改成真出一招 20006 充电（官方 42：本回合自身电系威力提升，不动面板）。
+    // 时点一览 §4：放弃出手的一方直接让出先手权，对手也不算后出手。
+    // 只想要一个陪练、又靠速度或先制定先后的旧场景用它；测空过本身的场景不要打开。
+    // 按位：1 是 0 号方，2 是 1 号方，3 是双方。
+    inline static int idle_casts = 0;
 
     // 单步：每次执行一个状态（debug_step_mode）
     void step() {
@@ -290,10 +313,53 @@ public:
     std::string dump() const { return ctx_.getFullStateJson(); }
 
 private:
+    struct IdleLoan { bool on = false; int pet = 0, slot = 0, round = 0, uses = 0; std::optional<Skills> own; };
+    std::array<IdleLoan, 2> loans_;
+
+    // 借一个还有 PP 的技能位放充电，返回技能位；倒下或借不到时返回 -1，照旧空过。
+    int lend_idle_skill(int player) {
+        if (ctx_.currentState != State::OPERATION_CHOOSE_SKILL_MEDICAMENT || ctx_.getPet(player).hp <= 0) return -1;
+        auto& loan = loans_[player];
+        auto& skills = ctx_.getPet(player).skills;
+        if (loan.on) return loan.slot;
+        for (int i = 4; i >= 0; --i) {
+            if (skills[i].pp <= 0) continue;
+            Skills cast(20006);
+            cast.pp = skills[i].pp;
+            cast.maxPP = skills[i].maxPP;
+            loan = {true, ctx_.on_stage[player], i, ctx_.roundCount, ctx_.skill_use_seq[player], skills[i]};
+            skills[i] = cast;
+            return i;
+        }
+        return -1;
+    }
+    // 回合走完就把原招还回去。对手改过的 PP 留下，充电自己扣的那点补回。
+    void return_idle_skills() {
+        for (int side : {0, 1}) {
+            auto& loan = loans_[side];
+            if (!loan.on || (ctx_.roundCount == loan.round && ctx_.currentState != State::FINISHED)) continue;
+            auto& slot = ctx_.seerRobot[side].elfPets[loan.pet].skills[loan.slot];
+            const int used = ctx_.skill_use_seq[side] > loan.uses;
+            const bool emptied = slot.pp == 0 && loan.own->pp > 1;   // 对手清零的，不把那点补回
+            const int pp = emptied ? 0 : std::min(loan.own->maxPP, slot.pp + used);
+            slot = *loan.own;
+            slot.pp = pp;
+            loan.on = false;
+        }
+    }
+
     StubControlBlock cb_;
     std::array<SeerRobot, 2> robots_;
     BattleContext ctx_;
     BattleFsm fsm_;
+};
+
+// 只在一段里把空过换成充电，出了作用域还原。
+struct IdleCasts {
+    int old = ScenarioBattle::idle_casts;
+    explicit IdleCasts(int sides) { ScenarioBattle::idle_casts = sides; }
+    ~IdleCasts() { ScenarioBattle::idle_casts = old; }
+    IdleCasts(const IdleCasts&) = delete;
 };
 
 }  // namespace scenario

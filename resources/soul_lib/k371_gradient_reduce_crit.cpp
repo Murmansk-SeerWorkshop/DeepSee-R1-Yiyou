@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K371 已损梯度减伤+暴击率族 —— effect 384（1 宏 / 2 行，战神·盖亚2780 魂印「愤」）
 //
 // 行清单（tools/soul_effects_dump.py 384，2026-10-24）：
@@ -146,7 +147,7 @@ EffectResult k371_384_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             if (pct > cap_pct) {
                 pct = cap_pct;
             }
-            d.final = d.final * (100 - pct) / 100;
+            d.reduce_general(pct);
         });
     return EffectResult::kOk;
 }

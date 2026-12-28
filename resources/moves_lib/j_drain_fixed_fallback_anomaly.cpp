@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J224 · 固定伤害未落地异常族 —— 1 宏/9 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -5,7 +6,7 @@
 //
 // 实现口径（直系先例）：
 //   - 吸取 = fixed_damage(对手, {0}) + heal_amount(自身, 实际扣减量)——canglan 581
-//     同款"固伤落地后按实际扣血回"（drain_hp_amount 未暴露；封回血/护罩吸收天然生效）。
+//     同款"固伤落地后按应吸的量回"（drain_hp_amount 未暴露；封回血/护罩吸收天然生效）。
 //   - "未受到固定伤害" = 本次固伤实际 hp 扣减 <= 0（免粉/IMMUNE 相挡下、护罩吸收、
 //     {0}<=0）。此时才申报 {1}% 异常：apply_anomaly_checked(chance=100)（1030/2558
 //     申报制；{2} 异常码直读，不走文本 parser）。
@@ -26,6 +27,7 @@
 // 场景回归：test/scenario/scenario_5540_drain_fixed_fallback_anomaly.cpp（号段 5540-5549）。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -47,19 +49,9 @@ EffectResult effect_1895_drain_fixed_then_anomaly(BattleContext* ctx, const Effe
     if (!g_core || !g_core->fixed_damage) {
         return EffectResult::kOk;
     }
-    // 吸取半：固伤 + 按实际扣减回血（免粉/护罩吸收 → 实扣 0 → 回血 0）。
-    int dealt = 0;
-    if (amount > 0) {
-        ElfPet& foe = ctx->getPet(target);
-        const int before = foe.hp;
-        (void)g_core->fixed_damage(ctx, target, amount);
-        dealt = before - foe.hp;
-        if (dealt > 0 && g_core->heal_amount) {
-            (void)g_core->heal_amount(ctx, owner, dealt);
-        }
-    }
-    // 兜底半：未受到固定伤害才申报；pct 在位即消费（0/100 档原语内处理）。
-    if (dealt <= 0 && g_core->apply_anomaly_checked
+    const bool immune = absorb_hp::take(ctx, owner, target, amount, DamageKind::FIXED).immune;
+    // 兜底半：免疫固定伤害才申报（护罩吃完不算免疫）；pct 在位即消费（0/100 档原语内处理）。
+    if (immune && g_core->apply_anomaly_checked
         && roll_skill_percent(*ctx, 1895, 0, owner, target, pct)) {
         (void)g_core->apply_anomaly_checked(ctx, target, anomaly, random_anomaly_duration(),
                                             owner, /*chance=*/100, ChanceSource::Skill);

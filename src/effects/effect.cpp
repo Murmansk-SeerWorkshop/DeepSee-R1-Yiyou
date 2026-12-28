@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 #include <utils/registration_arbiter.h>
 #include <effects/effect.h>
@@ -245,7 +246,9 @@ Effect EffectFactory::getEffect(int id, EffectArgs args) {
     //   continue;` 直接跳过），症状是"技能看起来生效了、其实什么都没有"。改成每次遇到新 id
     //   打一条到 stderr —— 把静默失效变成"开机就报"。同一个 id 只报一次，不刷屏。
     // ⚠️ 用 `std::cerr` 而不是日志设施：本函数在插件加载期的极早阶段可能被调用。
-    if (fn == nullptr) {
+    // Skills 已把携带效果装进 carryEffects。查不到命中回调不等于没有实现。
+    // 只认同一技能命名空间中的登记，不能因同号魂印存在而遮住真正的缺项。
+    if (fn == nullptr && !find_carry_effect(id)) {
         static std::mutex missing_mutex;
         static std::unordered_set<int> missing_reported;
         std::lock_guard<std::mutex> guard(missing_mutex);

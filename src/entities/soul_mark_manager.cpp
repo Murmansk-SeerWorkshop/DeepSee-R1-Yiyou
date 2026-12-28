@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <entities/soul_mark_manager.h>
 
 #include <effects/display_registry.h>
@@ -450,7 +451,7 @@ void SoulMark::register_updater(BattleContext* context, int owner) {
 // 每回合的 once 刷新由**更新器桶**在回合首时点重调 register_soul_effect 完成（不经过本方法，
 // 故不会重复触发 early/on_enter）。
 void SoulMark::activate_soul_mark(BattleContext* context, int owner, bool owner_on_stage,
-                                  int host_slot) {
+                                  int host_slot, bool switched_in) {
     if (!context || owner < 0 || owner > 1) {
         return;
     }
@@ -469,7 +470,9 @@ void SoulMark::activate_soul_mark(BattleContext* context, int owner, bool owner_
             // early 信号节点同样受 scope 约束：STAGE 节点只在宿主上场时置位，
             // 否则场下的魂印会把自己的信号（如 2260 的 ignore_pp）错误地施加给场上精灵。
             const bool scope_live = (node.scope == SoulScope::ROSTER) || owner_on_stage;
-            if (node.early && node.effect_fn && scope_live) {
+            const bool missed_entry_bucket = switched_in && node.scope == SoulScope::STAGE
+                && node.trigger_state == State::OPERATION_ENTER_EXIT_STAGE;
+            if ((node.early || missed_entry_bucket) && node.effect_fn && scope_live) {
                 node.effect_fn(context, bind_soulmark_args(args, owner, host_slot));
             }
         }
@@ -585,6 +588,7 @@ void SoulMark::register_soul_effect(BattleContext* context, int owner, bool owne
                 wrapper, node.trigger_state, owner, node_duration, context->roundCount
             );
             ce->source_id_ = id;
+            ce->soul_host_slot_ = host_slot;
             // ROSTER → TEAM：跨切换保留且不被断回合作废（常驻效果的语义）
             ce->scope_ = is_roster ? EffectScope::TEAM : EffectScope::ON_STAGE;
             ce->once_ = node.once;

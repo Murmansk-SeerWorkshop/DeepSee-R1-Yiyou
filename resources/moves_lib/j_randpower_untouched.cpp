@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J175 · 威力随机三胎+未受击门 —— 61×12 / 819×11（2026-10-04，worktree ../agents/j175）
 //
@@ -32,7 +33,6 @@
 
 namespace {
 
-constexpr int k819SnapBase = 990819000;      // +owner：ROUND_START 体力快照（-1=未快照）
 
 // ── 61 —— 威力随机，随机范围50~150（零参）──
 EffectResult effect_61_random_power(BattleContext* ctx, const EffectArgs& args) {
@@ -42,19 +42,6 @@ EffectResult effect_61_random_power(BattleContext* ctx, const EffectArgs& args) 
     const int owner = args.int_args[0];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1, 61, args, "需要 owner ∈ {0,1}");
     ctx->ws.skill_power_view[owner] = choose_skill_range(*ctx, 61, 1, owner, args.int_args[1], 50, 150);   // 50..150 绝对置
-    return EffectResult::kOk;
-}
-
-// ── 819 tick：回合开始快照体力（供"本回合是否受伤"比对）──
-EffectResult j159_819_snap_tick(BattleContext* c, const EffectArgs& a) {
-    if (!c || !a.int_args || a.int_count < 1) {
-        return EffectResult::kOk;
-    }
-    const int owner = a.int_args[0];
-    if (owner < 0 || owner > 1) {
-        return EffectResult::kOk;
-    }
-    c->plugin_storage[k819SnapBase + owner] = c->getPet(owner).hp;
     return EffectResult::kOk;
 }
 
@@ -79,24 +66,13 @@ EffectResult effect_819_untouched_pink_drain(BattleContext* ctx, const EffectArg
         return EffectResult::kOk;
     }
     // 常驻快照 tick（一次武装；696 形 duration=-1 TEAM——快照是 side 级）。
-    const int arm_key = k819SnapBase + 100 + owner;
-    if (ctx->plugin_storage.find(arm_key) == ctx->plugin_storage.end()) {
-        ctx->plugin_storage[arm_key] = 1;
-        Effect e(819, 0, owner, -1, EffectArgs(std::vector<int>{owner}), &j159_819_snap_tick);
-        auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_ROUND_START, owner,
-                                                     /*duration=*/-1, ctx->roundCount);
-        ce->source_id_ = 819;
-        ce->scope_ = EffectScope::TEAM;
-        ctx->register_skill_effect(State::BATTLE_ROUND_START, owner, std::move(ce));
-    }
-    const auto it = ctx->plugin_storage.find(k819SnapBase + owner);
-    if (it != ctx->plugin_storage.end()) {
-        const int snap = any_int_or(it->second);
-        if (snap >= 0 && snap != ctx->getPet(owner).hp) {
-            return EffectResult::kOk;   // 本回合已受伤（快照比对）
-        }
-    }
-    const int base = ctx->ws.battle_attrs[owner][static_cast<NumericalPropertyIndex>(stat_idx)];
+    // 819 只认此前实际受到的红伤。行参顺序为攻击、防御、特攻、特防、速度。
+    if (ctx->ws.round_taken_attack_damage[owner] > 0) return EffectResult::kOk;
+    constexpr NumericalPropertyIndex stats[] = {
+        NumericalPropertyIndex::PHYSICAL_ATTACK, NumericalPropertyIndex::DEFENSE,
+        NumericalPropertyIndex::SPECIAL_ATTACK, NumericalPropertyIndex::SPECIAL_DEFENSE,
+        NumericalPropertyIndex::SPEED};
+    const int base = ctx->ws.getTempAbilityValue(owner, stats[stat_idx]);
     const int pink = base * pct / 100;
     if (pink <= 0) {
         return EffectResult::kOk;

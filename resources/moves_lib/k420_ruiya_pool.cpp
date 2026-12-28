@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K420 逐宠定制池五批 —— 慈辉永颂·瑞亚 4888 消除→封禁/免疫族（4 宏落地 + 1 选技期留续单）
 // （看板 K420，a01-k420 2026-11-06，worktree ~/.agent-workspaces/workspaces/sbs-local/k420，
 //  分支 feat/k420；场景号段 7980-7989，场景 test/scenario/scenario_7980_ruiya_pool.cpp。
@@ -209,7 +210,7 @@ EffectResult effect_2434_clear_then_seal_attack(BattleContext* ctx,
     int cleared = 0;
     if (g_core && g_core->clear_stat_boosts) {
         for (const int side : {owner, 1 - owner}) {
-            cleared += g_core->clear_stat_boosts(ctx, side);
+            cleared += g_core->clear_stat_boosts_as(ctx, side, owner);
         }
     }
     ctx->plugin_storage[k2434ClearAudit] = cleared;

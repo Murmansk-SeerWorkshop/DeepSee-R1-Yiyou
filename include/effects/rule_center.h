@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef RULE_CENTER_H
 #define RULE_CENTER_H
 
@@ -30,6 +31,7 @@
 //    原 ImmunityCenter 即全头内联。RuleCenter 遵循之——所有方法定义在本头，不建 .cpp。
 // ═══════════════════════════════════════════════════════════════════════════
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -88,6 +90,9 @@ enum class ImmunityType {
     // ⚠️ 不挡 stat_boost_reversal（那是"提升→下降"，方向相反）与 stat_drop_piercing
     //    （衍化弱化是**施加**不是解除）。等级本体 on-stage 作用域（换宠已清）。
     STAT_DROP_LOCK,
+    FIXED_DAMAGE, PERCENT_DAMAGE, // 单档免粉，不消耗另一档的免疫
+    LETHAL_DAMAGE, // 扣除护盾、护罩后，本段足以致死
+    SKILL_HEAL_BLOCK, // 仅封通过自身技能恢复，魂印、套装和药不受影响
 };
 
 // ── 概率干预的**类别标签**（"给哪一类概率动刀子"）────────────────────────────
@@ -295,9 +300,8 @@ inline bool is_immunity_category(RuleCategory c) {
 // "纯查询"规则类别：**绝对窗口模型**（免 tick 递减、cleanup 按绝对回合过期）、
 // 不消费、不计入 has_round_type 的"有无可断物"计数。
 // ⚠️ "免**断回合**"是另一张表（is_undeletable_category）——绝对窗口 ≠ 不可被断：
-//    SWITCH_LOCK / ATTACK_NULLIFY 都是"挂在身上的回合类效果"（用户 2026-09-21 口径：
-//    切换/被断回合都失效），只是窗口用绝对回合表达（NextRounds 起点进递减 tick 会
-//    提前一回合死），故留在本表、移出免断表。
+//    SWITCH_LOCK 是"挂在身上的回合类效果"（用户 2026-09-21 口径：
+//    切换/被断回合都失效），只是窗口用绝对回合表达。ATTACK_NULLIFY 则从起算轮末开始递减。
 inline bool is_pure_query_category(RuleCategory c) {
     return c == RuleCategory::IMMUNE || c == RuleCategory::SKILL_BAN
         || c == RuleCategory::ATTACH_BAN || c == RuleCategory::SWITCH_LOCK
@@ -333,7 +337,9 @@ inline constexpr int kPiercePink     = 1 << 2;   // 粉伤（免粉；查询点=
 // ⚠️ 异常抗性提升**本轮不在面内**：官方自身 BUG（异常抗性提升暂不被无视，圣芒套漏网，
 // 官方说后续修复）+ ResistanceSystem 槽位模型拆分是独立改造——记档续单，实现修复版。
 inline constexpr int kPierceResistBoost = 1 << 3;
-inline constexpr int kPierceMaskKnown = kPierceAnomaly | kPierceStatDrop | kPiercePink
+inline constexpr int kPierceFixed = 1 << 4;
+inline constexpr int kPiercePercent = 1 << 5;
+inline constexpr int kPierceMaskKnown = kPierceFixed | kPiercePercent | kPierceAnomaly | kPierceStatDrop | kPiercePink
                                        | kPierceResistBoost;
 
 inline bool is_penetrate_category(RuleCategory c) {    return c == RuleCategory::PENETRATE_ATTACK || c == RuleCategory::PENETRATE_ATTRIBUTE;
@@ -395,6 +401,9 @@ struct RuleTicket {
     int immunity_alias = 0;        // 旧 IMMUNE 调用点的固定编号，仅在 source_owner 侧可查
     int source_valid_id = 0;       // 来源效果 epoch（注册时 ctx->round_effect_valid_id[source_owner]）。
                                    // 0 = 不参与断回合作废（免疫天然豁免）。随来源效果被断回作废（Q2）。
+    bool switch_lock_on_source = false; // 827 由施放者持有，829 由受术者持有。
+    bool breakable = false;        // 仅按条目 opt-in：对手挂过来的回合类限制（如 3414 禁强）。IMMUNE 默认免断；
+                                   // true 时算施放方（1 - source_owner）名下的回合类效果，断施放方回合即解。
 
     // ── 生效维度（"作用于"谁）────────────────────────────
     int target = -1;               // 免疫=被护方自身(source==target)；封属/③层=被封锁方
@@ -406,7 +415,7 @@ struct RuleTicket {
     // ── 免疫(IMMUNE)参数 ────────────────────────────────
     uint64_t coverage = 0;         // 时点 bitset（bit=(int)State+1；全置位=闭环）
     uint64_t anomaly_mask = 0;     // ANOMALY 专用：0=全免；否则按 status_id 位
-    bool soul = false;             // true=魂免(抗性判定后才查)；false=次免/回合类免疫效果
+    bool soul = false;             // true=魂免(次免之后、抗性判定之前查)；false=次免/回合类免疫效果
     int tier = static_cast<int>(ImmunityTier::Modern);  // 免疫层级（见 ImmunityTier 注）；
                                   // 古早施加原语只查 Ancient 条目。soul 维度与之正交。
 
@@ -433,6 +442,7 @@ struct RuleTicket {
     // ── 消费 / 生命周期 ─────────────────────────────────
     int remaining_counts = 0;      // 次数（>0；响应即减，减到 0 注销）
     int remaining_rounds = 0;      // 回合（>0；tick 每回合减，响应不消耗；断回合清）
+    bool covers_previous = false;  // 连用时保留旧窗和新起点相邻的最后一轮。
     int register_round = 0;        // 窗口/回合起算（与 roundCount 比较过期）
 
     // ── 「无视」凭证(PENETRATE_*)参数 ───────────────────
@@ -510,10 +520,9 @@ public:
     // ⚠️ 来源不区分时（全传 -1），同一精灵身上**同类型的免疫只能有一条**：
     //    "窗口类免控 + 次数型次免"这类并存会被后者覆盖掉前者的窗口。
     //    需要并存的调用方传各自的 effect_id（如技能 effect id / 魂印 id）即可各占一条。
-    // ⚠️ 本方法（句柄复用/覆盖刷新/新增三条路径）**都不调 recount()**——全 RuleCenter 唯一例外：
-    //    IMMUNE 属 is_undeletable_category，永不进 round_count_（has_round_type 只统计非免断的
-    //    回合类票），免疫票授予/刷新对回合类计数恒为零贡献，漏调无副作用。若将来新增
-    //    "回合类且可被断"的 IMMUNE 细分、或 recount 统计口径变化，这里必须补 recount()。
+    // ⚠️ 普通 IMMUNE 属 is_undeletable_category，不进 round_count_（has_round_type 只统计
+    //    可断回合类票），授予/刷新对计数零贡献，故默认路径不调 recount()。
+    //    breakable=true 的条目计入 round_count_；授予/刷新/撤销时按需补 recount()。
     //    （实测背景见 docs/01-架构与设计/rule_center容器选型评估.md 附录。）
     int grant_immune(int owner, int type, uint64_t coverage, uint64_t anomaly_mask,
                      int duration_rounds, int register_round, int source_id,
@@ -521,7 +530,8 @@ public:
                      int counts = 0, int source_effect_id = -1,
                      int tier = static_cast<int>(ImmunityTier::Modern),
                      std::function<bool(const BattleContext*, int)> condition = nullptr,
-                     ImmunityRoll roll = nullptr) {
+                     ImmunityRoll roll = nullptr,
+                     bool breakable = false, int source_valid_id = 0) {
         if (owner < 0 || owner > 1 || source_id < 0) {
             return -1;
         }
@@ -534,17 +544,20 @@ public:
                 if (t.category == RuleCategory::IMMUNE && t.source_owner == owner
                     && (by_handle ? (t.source_id == source_id && !window_expired(t, register_round))
                                   : t.immunity_alias == alias)) {
-                    t.register_round = register_round;
-                    t.remaining_rounds = duration_rounds;
+                    refresh_window(t, register_round, duration_rounds);
                     t.remaining_counts = counts;   // 次数型免疫（>0：免下N次，is_immune 命中后 consume_immune 扣）
                     t.coverage = coverage;
                     t.anomaly_mask = anomaly_mask;
                     t.anomaly_condition = std::move(condition);
                     t.anomaly_roll = std::move(roll);
                     t.soul = soul;
+                    const bool was_breakable = t.breakable;
                     t.scope = scope;
                     t.source_slot = source_slot;
                     t.tier = tier;
+                    t.breakable = breakable;
+                    t.source_valid_id = breakable ? source_valid_id : 0;
+                    if (breakable || was_breakable) recount();
                     return t.source_id;
                 }
             }
@@ -555,17 +568,20 @@ public:
             if (t.category == RuleCategory::IMMUNE
                 && t.source_owner == owner && t.source_effect_id == source_effect_id
                 && t.subtype == type && !(by_handle && window_expired(t, register_round))) {
-                t.register_round = register_round;
-                t.remaining_rounds = duration_rounds;
+                refresh_window(t, register_round, duration_rounds);
                 t.remaining_counts = counts;
                 t.coverage = coverage;
                 t.anomaly_mask = anomaly_mask;
                 t.anomaly_condition = std::move(condition);
                 t.anomaly_roll = std::move(roll);
                 t.soul = soul;
+                const bool was_breakable = t.breakable;
                 t.scope = scope;
                 t.source_slot = source_slot;
                 t.tier = tier;
+                t.breakable = breakable;
+                t.source_valid_id = breakable ? source_valid_id : 0;
+                if (breakable || was_breakable) recount();
                 return t.source_id;
             }
         }
@@ -590,7 +606,10 @@ public:
         t.register_round = register_round;
         t.soul = soul;
         t.tier = tier;
+        t.breakable = breakable;
+        t.source_valid_id = breakable ? source_valid_id : 0;
         all_.push_back(std::move(t));
+        if (breakable) recount();
         return sid;
     }
 
@@ -615,13 +634,14 @@ public:
     bool consume_immune(int target, int type, uint64_t timing_bit, int current_round,
                         int status_id = 0, int soul_filter = -1,
                         int tier_filter = -1, const BattleContext* ctx = nullptr,
-                        bool consume_all = false, BattleContext* resolution = nullptr) {
+                        bool consume_all = false, BattleContext* resolution = nullptr, bool team_only = false) {
         if (target < 0 || target > 1) {
             return false;
         }
         bool consumed = false;
         for (std::size_t i = 0; i < all_.size();) {
             RuleTicket& t = all_[i];
+            if (team_only && t.scope != EffectScope::TEAM) { ++i; continue; }
             if (t.remaining_counts <= 0
                 || !matches_immunity(t, target, type, timing_bit, current_round, status_id,
                                      soul_filter, tier_filter, ctx, resolution)) {
@@ -674,7 +694,7 @@ public:
             || is_immune_window(target, type, timing_bit, current_round, status_id,
                                 /*soul_filter=*/0, tier_filter, ctx, ctx));
         // 旧回合弹控仍是一个窗口响应；与各张次弹独立，不把重复登记的 REFLECT 票算成多发。
-        if (can_reflect && (result.blocked || pierced) && has_reflect(target)) {
+        if (can_reflect && (result.blocked || pierced) && has_reflect(target, current_round)) {
             ++result.reflections;
         }
         // 倒序移除耗尽的票，不使尚未消费的下标失效；末次反弹已记在结果里。
@@ -708,8 +728,7 @@ public:
                 t.target = target;
                 t.scope = scope;
                 t.remaining_counts = counts;
-                t.remaining_rounds = rounds;
-                t.register_round = register_round;
+                refresh_window(t, register_round, rounds);
                 t.pen_level = level;
                 t.pen_ignore_attack_immunity = ignore_attack_immunity;
                 t.pen_ignore_damage_limit = ignore_damage_limit;
@@ -755,7 +774,7 @@ public:
         }
         for (const RuleTicket& t : all_) {
             if (t.category != category || t.target != target) continue;
-            if (window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;  // 窗口已过
             }
             q.valid = true;
@@ -787,7 +806,7 @@ public:
             RuleTicket& t = *it;
             if (t.category != category || t.target != target) continue;
             if (t.remaining_counts <= 0) continue;   // 仅次数型
-            if (window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;
             }
             --t.remaining_counts;
@@ -806,7 +825,7 @@ public:
                     EffectScope scope = EffectScope::ON_STAGE,
                     std::function<bool(BattleContext*, int, int, bool)> condition = nullptr,
                     int source_valid_id = 0,
-                    bool consumed_when_pierced = false) {
+                    bool consumed_when_pierced = false, int start_round = 0) {
         // 允许次数型(counts>0)或回合型(rounds>0)，至少其一（回合型正常 counts=0）。
         if (source_owner < 0 || source_owner > 1 || target < 0 || target > 1
             || (counts <= 0 && rounds <= 0)) {
@@ -822,7 +841,7 @@ public:
                 t.source_slot = source_slot;
                 t.scope = scope;
                 t.remaining_counts = counts;
-                t.remaining_rounds = rounds;
+                refresh_window(t, start_round, rounds);
                 t.penetrable = penetrable;
                 t.consumed_when_pierced = consumed_when_pierced;
                 t.condition = std::move(condition);
@@ -844,6 +863,7 @@ public:
         t.consumed_when_pierced = consumed_when_pierced;
         t.remaining_counts = counts;
         t.remaining_rounds = rounds;
+        t.register_round = start_round;
         t.condition = std::move(condition);
         t.source_valid_id = source_valid_id;
         t.source_id = sid;
@@ -899,8 +919,8 @@ public:
     void grant_hit_invalid(int target, int source_slot, int source_effect_id, int mode,
                            int count, bool is_attribute_skill,
                            EffectScope scope = EffectScope::ON_STAGE,
-                           int source_valid_id = 0) {
-        if (target < 0 || target > 1 || count <= 0) {
+                           int source_valid_id = 0, int rounds = 0, int start = 0) {
+        if (target < 0 || target > 1 || (count <= 0 && rounds <= 0)) {
             return;
         }
         const RuleCategory category = hit_invalid_category_for(is_attribute_skill);
@@ -911,6 +931,8 @@ public:
                 t.source_slot = source_slot;
                 t.scope = scope;
                 t.remaining_counts = count;
+                refresh_window(t, start, rounds);
+                recount();
                 t.source_valid_id = source_valid_id;
                 return;
             }
@@ -923,14 +945,20 @@ public:
         t.target = target;
         t.category = category;
         t.subtype = mode;
+        t.remaining_rounds = rounds;
+        t.register_round = start;
         t.remaining_counts = count;
         t.source_valid_id = source_valid_id;
         all_.push_back(std::move(t));
+        if (rounds > 0) recount();
     }
 
     void revoke(int source_id) {
         if (source_id <= 0) return;
-        std::erase_if(all_, [source_id](const RuleTicket& t) { return t.source_id == source_id; });
+        // 可断的锁切等普通回合票也计入 round_count_。breakable 只标记例外，
+        // 单看它会让已撤掉的锁切仍能被“断回合成功”（14569）。
+        if (std::erase_if(all_, [source_id](const RuleTicket& t) { return t.source_id == source_id; }))
+            recount();
     }
 
     // 返回句柄本局唯一，可精确跨侧撤；旧固定编号只能撤指定侧的免疫票。
@@ -941,20 +969,26 @@ public:
             return;
         }
         if (owner < 0 || owner > 1) return;
+        const bool had_breakable = std::any_of(all_.begin(), all_.end(), [owner, source_id](const RuleTicket& t) {
+            return t.category == RuleCategory::IMMUNE && t.source_owner == owner
+                && t.immunity_alias == source_id && t.breakable;
+        });
         std::erase_if(all_, [owner, source_id](const RuleTicket& t) {
             return t.category == RuleCategory::IMMUNE && t.source_owner == owner
                 && t.immunity_alias == source_id;
         });
+        if (had_breakable) recount();
     }
 
     bool is_immune(int target, int type, uint64_t timing_bit, int current_round,
                    int status_id = 0, int soul_filter = -1,
                    int tier_filter = -1, const BattleContext* ctx = nullptr,
-                   BattleContext* resolution = nullptr) const {
+                   BattleContext* resolution = nullptr, bool team_only = false) const {
         if (target < 0 || target > 1) {
             return false;
         }
         for (const RuleTicket& t : all_) {
+            if (team_only && t.scope != EffectScope::TEAM) continue;
             if (matches_immunity(t, target, type, timing_bit, current_round, status_id,
                                  soul_filter, tier_filter, ctx, resolution)) {
                 return true;
@@ -1025,7 +1059,7 @@ public:
                 ++it;
                 continue;
             }
-            if (!t.responds_to(is_attribute_skill)) {
+            if (!window_active(t, current_round) || !t.responds_to(is_attribute_skill)) {
                 ++it;
                 continue;
             }
@@ -1146,7 +1180,7 @@ public:
 
     void grant_reflect(int source_owner, int source_slot, int source_effect_id, int target,
                        int rounds, EffectScope scope = EffectScope::ON_STAGE,
-                       int source_valid_id = 0) {
+                       int source_valid_id = 0, int start_round = 0) {
         if (source_owner < 0 || source_owner > 1 || target < 0 || target > 1) {
             return;
         }
@@ -1158,17 +1192,18 @@ public:
         t.target = target;
         t.category = RuleCategory::REFLECT;
         t.remaining_rounds = rounds;   // 回弹目前仅回合类（0=本回合持续）；counts 可后续扩
-        t.register_round = 0;
+        t.register_round = start_round;
         t.source_valid_id = source_valid_id;
         all_.push_back(std::move(t));
         recount();
     }
-    bool has_reflect(int target) const {
+    bool has_reflect(int target, int current_round = -1) const {
         if (target < 0 || target > 1) {
             return false;
         }
         for (const RuleTicket& t : all_) {
-            if (t.category == RuleCategory::REFLECT && t.target == target) {
+            if (t.category == RuleCategory::REFLECT && t.target == target
+                && (current_round < 0 || window_active(t, current_round))) {
                 return true;
             }
         }
@@ -1294,8 +1329,7 @@ public:
                 && t.source_owner == source_owner && t.source_effect_id == source_effect_id) {
                 t.target = target;
                 t.scope = scope;
-                t.remaining_rounds = rounds;
-                t.register_round = register_round;
+                refresh_window(t, register_round, rounds);
                 t.source_valid_id = source_valid_id;
                 return t.source_id;
             }
@@ -1324,7 +1358,7 @@ public:
             if (t.category != RuleCategory::SKILL_BAN || t.target != target) {
                 continue;
             }
-            if (window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;   // 窗口已过
             }
             return true;
@@ -1338,17 +1372,18 @@ public:
     // 覆盖键 (source_owner, source_effect_id, category) 刷新不追加 → 重复使用自然续窗。
     int grant_switch_lock(int source_owner, int source_effect_id, int target,
                           int rounds, int register_round,
-                          EffectScope scope = EffectScope::ON_STAGE, int source_valid_id = 0) {
+                          EffectScope scope = EffectScope::ON_STAGE, int source_valid_id = 0,
+                          bool on_source = false) {
         if (source_owner < 0 || source_owner > 1 || target < 0 || target > 1) {
             return 0;
         }
         for (RuleTicket& t : all_) {
-            if (t.category == RuleCategory::SWITCH_LOCK
+            if (t.category == RuleCategory::SWITCH_LOCK && t.target == target
                 && t.source_owner == source_owner && t.source_effect_id == source_effect_id) {
+                t.switch_lock_on_source = on_source;
                 t.target = target;
                 t.scope = scope;
-                t.remaining_rounds = rounds;
-                t.register_round = register_round;
+                refresh_window(t, register_round, rounds);
                 t.source_valid_id = source_valid_id;
                 return t.source_id;
             }
@@ -1359,6 +1394,7 @@ public:
         t.scope = scope;
         t.target = target;
         t.category = RuleCategory::SWITCH_LOCK;
+        t.switch_lock_on_source = on_source;
         t.remaining_rounds = rounds;
         t.register_round = register_round;
         t.source_valid_id = source_valid_id;   // 0 = 不参与断回合作废（纯查询族）
@@ -1377,7 +1413,7 @@ public:
             if (t.category != RuleCategory::SWITCH_LOCK || t.target != target) {
                 continue;
             }
-            if (window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;   // 窗口已过
             }
             return true;
@@ -1447,7 +1483,7 @@ public:
             if (t.category != RuleCategory::LEAVE_CAUSE_RECLASS) {
                 continue;
             }
-            if (window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;
             }
             if (t.condition && !t.condition(ctx, /*user=*/0, /*power=*/0,
@@ -1516,7 +1552,7 @@ public:
             if (t.category != RuleCategory::ATTACH_PIERCE || t.source_owner != actor) {
                 continue;
             }
-            if (window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;
             }
             if (t.condition && !t.condition(ctx, /*user=*/0, /*power=*/0,
@@ -1546,8 +1582,7 @@ public:
                 && t.source_owner == owner && t.source_effect_id == source_effect_id) {
                 t.target = owner;
                 t.scope = scope;
-                t.remaining_rounds = rounds;
-                t.register_round = register_round;
+                refresh_window(t, register_round, rounds);
                 t.source_valid_id = source_valid_id;
                 return t.source_id;
             }
@@ -1579,7 +1614,7 @@ public:
                 || t.source_effect_id != source_effect_id) {
                 continue;
             }
-            if (current_round < t.register_round || window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;   // 未起算 / 窗口已过
             }
             return true;
@@ -1603,8 +1638,7 @@ public:
                 && t.source_owner == source_owner && t.source_effect_id == source_effect_id) {
                 t.target = target;
                 t.scope = scope;
-                t.remaining_rounds = rounds;
-                t.register_round = register_round;
+                refresh_window(t, register_round, rounds);
                 t.source_valid_id = source_valid_id;
                 return t.source_id;
             }
@@ -1633,7 +1667,7 @@ public:
             if (t.category != RuleCategory::POTION_BACKLASH || t.target != target) {
                 continue;
             }
-            if (window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;   // 窗口已过
             }
             return true;
@@ -1657,8 +1691,7 @@ public:
                 && t.source_owner == source_owner && t.source_effect_id == source_effect_id) {
                 t.target = target;
                 t.scope = scope;
-                t.remaining_rounds = rounds;
-                t.register_round = register_round;
+                refresh_window(t, register_round, rounds);
                 t.source_valid_id = source_valid_id;
                 return t.source_id;
             }
@@ -1681,15 +1714,17 @@ public:
     // side 一侧本次打出的攻击是否被压制（查询点：finish_attack_damage 红伤归零 +
     // deal_pink_damage 效果粉伤封锁；窗口比较同 is_skill_ban；epoch 版本号由
     // invalidate_stale 直接删票表达——删了自然查不到）。
-    bool is_attack_nullified(int side, int current_round) const {
+    bool is_attack_nullified(int side, int current_round, bool hit_effects = false) const {
         if (side < 0 || side > 1) {
             return false;
         }
         for (const RuleTicket& t : all_) {
+            // 2426 只禁伤害和异常。实测#860 下仍能断 971、转伤和吸强。
+            if (hit_effects && t.source_effect_id == 2426) continue;
             if (t.category != RuleCategory::ATTACK_NULLIFY || t.target != side) {
                 continue;
             }
-            if (window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;   // 窗口已过
             }
             return true;
@@ -1718,8 +1753,7 @@ public:
                 t.target = target;
                 t.scope = scope;
                 t.coverage = coverage;
-                t.remaining_rounds = rounds;
-                t.register_round = register_round;
+                refresh_window(t, register_round, rounds);
                 t.source_valid_id = source_valid_id;
                 return t.source_id;
             }
@@ -1756,7 +1790,7 @@ public:
                 || t.subtype != subtype) {
                 continue;
             }
-            if (window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;   // 窗口已过
             }
             if (!(t.coverage & timing_bit)) {
@@ -1787,8 +1821,7 @@ public:
                 t.chance_below_result = below_result;
                 t.chance_above_result = above_result;
                 t.chance_source_mask = source_mask;
-                t.remaining_rounds = rounds;
-                t.register_round = register_round;
+                refresh_window(t, register_round, rounds);
                 return t.source_id;
             }
         }
@@ -1838,8 +1871,7 @@ public:
             if ((t.chance_source_mask & bit) == 0) {
                 continue;   // 该闸门不管这一类来源
             }
-            if (t.remaining_rounds > 0
-                && current_round - t.register_round >= t.remaining_rounds) {
+            if (!window_active(t, current_round)) {
                 continue;   // 窗口已过
             }
             if (out <= t.chance_threshold_pct) {
@@ -1866,11 +1898,11 @@ public:
         // 免断表类别豁免；由 bump 点（invalidate_all_round_effects / 切换）当场删除——
         // bump 点只有这两处，等价于"查询时发现版本过期于是删"的懒删（2026-09-21 口径）。
         std::erase_if(all_, [this, source_owner, current_epoch](RuleTicket& t) {
-            if (binding_side(t) != source_owner || t.scope != EffectScope::ON_STAGE) {
+            if (round_side(t) != source_owner || t.scope != EffectScope::ON_STAGE) {
                 return false;  // TEAM / 非绑定方：豁免
             }
-            if (is_undeletable_category(t.category) || !t.is_round_type()) {
-                return false;  // 免断类别不可被断；非回合类规则不随断回清
+            if ((!t.breakable && is_undeletable_category(t.category)) || !t.is_round_type()) {
+                return false;  // 免断类别默认不可被断；opt-in breakable 除外；非回合类不随断回清
             }
             return t.source_valid_id > 0 && t.source_valid_id < current_epoch;
         });
@@ -1879,7 +1911,8 @@ public:
 
     // 消费一次 ③层命中效果失效。**只消费与本次技能类型匹配的那一类**
     // （攻击技能 → HIT_INVALID_ATTACK；属性技能 → HIT_INVALID_ATTRIBUTE）。
-    std::optional<int> consume_hit_invalid(int defender, bool is_attribute_skill) {
+    std::optional<int> consume_hit_invalid(int defender, bool is_attribute_skill,
+                                           int current_round = 0) {
         if (defender < 0 || defender > 1) {
             return std::nullopt;
         }
@@ -1887,6 +1920,10 @@ public:
         for (auto it = all_.begin(); it != all_.end(); ++it) {
             RuleTicket& t = *it;
             if (t.category != category || t.target != defender) {
+                continue;
+            }
+            if (t.is_round_type()) {
+                if (window_active(t, current_round)) return t.subtype;
                 continue;
             }
             if (t.remaining_counts > 0) {
@@ -1909,7 +1946,8 @@ public:
         // 匹配键 = **绑定方**：SWITCH_LOCK 这类"挂在对手身上"的票，对手（被锁方）下场即清，
         // 施放方下场反而保留（绑定 ≠ 施放，2026-09-21 口径）；target 是"边"不是槽 → 整方清。
         std::erase_if(all_, [this, source_owner, source_slot](const RuleTicket& t) {
-            if (binding_side(t) != source_owner) return false;
+            // breakable 票：被限制方或施放方任一方下场都清。
+            if (binding_side(t) != source_owner && round_side(t) != source_owner) return false;
             if (t.scope != EffectScope::ON_STAGE) return false;
             if (t.category == RuleCategory::SWITCH_LOCK) return true;   // 绑定到边 → 整方清
             return source_slot == -1 || t.source_slot == -1 || t.source_slot == source_slot;
@@ -1917,20 +1955,26 @@ public:
         recount();
     }
 
+    // 这张票算谁名下的回合类效果（断谁的回合会清掉它）。
+    int round_side(const RuleTicket& t) const {
+        return t.breakable ? 1 - t.source_owner : binding_side(t);
+    }
+
     void clear_round_type(int source) {
         if (source < 0 || source > 1) {
             return;
         }
         std::erase_if(all_, [this, source](const RuleTicket& t) {
-            return binding_side(t) == source
-                && !is_undeletable_category(t.category) && t.is_round_type();
+            return round_side(t) == source
+                && (!is_undeletable_category(t.category) || t.breakable) && t.is_round_type();
         });
         recount();
     }
 
-    void tick_rounds() {
-        std::erase_if(all_, [](RuleTicket& t) {
-            if (is_pure_query_category(t.category) || !t.is_round_type()) {
+    void tick_rounds(int current_round) {
+        std::erase_if(all_, [current_round](RuleTicket& t) {
+            if (is_pure_query_category(t.category) || !t.is_round_type()
+                || current_round < t.register_round) {
                 return false;
             }
             --t.remaining_rounds;
@@ -1984,7 +2028,7 @@ public:
         for (const RuleTicket& t : all_) {
             if (t.category != RuleCategory::SEAL || t.target != target) continue;
             if (static_cast<SealKind>(t.subtype) != kind) continue;
-            if (window_expired(t, current_round)) {
+            if (!window_active(t, current_round)) {
                 continue;  // 窗口已过
             }
             return true;
@@ -2022,7 +2066,7 @@ private:
         if (!is_immunity_category(t.category) || t.target != target || t.subtype != type) return false;
         if (soul_filter >= 0 && (t.soul ? 1 : 0) != soul_filter) return false;
         if (tier_filter >= 0 && t.tier != tier_filter) return false;
-        if (!(t.coverage & timing_bit) || window_expired(t, current_round)) return false;
+        if (!(t.coverage & timing_bit) || !window_active(t, current_round)) return false;
         if (type == static_cast<int>(ImmunityType::ANOMALY) && t.anomaly_mask != 0
             && status_id >= 0 && !((t.anomaly_mask >> status_id) & 1u)) {
             return false;
@@ -2038,8 +2082,24 @@ private:
     // （由授予方 revoke）。tick 递减模型的票不走这里——它们的过期由 tick_rounds
     // 递减+删票表达，查询只看是否还存在。
     bool window_expired(const RuleTicket& t, int current_round) const {
-        return t.remaining_rounds > 0
+        return is_pure_query_category(t.category) && t.is_round_type()
             && current_round - t.register_round >= t.remaining_rounds;
+    }
+
+    // 重施可能在旧窗最后一轮先手登记一个下轮才开始的新窗。沿用覆盖键，
+    // 保留旧窗当轮的响应权，但扣减和到期仍按新窗的完整轮数。
+    void refresh_window(RuleTicket& t, int start, int rounds) {
+        t.covers_previous = rounds > 0 && t.is_round_type() && start > 0
+            && window_active(t, start - 1);
+        t.register_round = start;
+        t.remaining_rounds = rounds;
+    }
+
+    // 尚未起算的票也要保留供刷新、断回合和切换清理，但不能响应或消耗次数。
+    bool window_active(const RuleTicket& t, int current_round) const {
+        return !t.is_round_type()
+            || (current_round >= t.register_round - static_cast<int>(t.covers_previous)
+                && !window_expired(t, current_round));
     }
     // 票的**绑定方**（生命周期锚，2026-09-21 用户口径）：绝大多数票挂施放方
     // （source_owner）身上；挂在对手身上的票（SWITCH_LOCK"锁切挂对手"）锚 target。
@@ -2048,15 +2108,15 @@ private:
     // round_effect_valid_id 快照），bump 点只有 invalidate_on_stage_effects（切换）与
     // invalidate_all_round_effects（断回合）两处，两处都当场删票（等价于懒删）。
     int binding_side(const RuleTicket& t) const {
-        return t.category == RuleCategory::SWITCH_LOCK ? t.target : t.source_owner;
+        return t.category == RuleCategory::SWITCH_LOCK && !t.switch_lock_on_source ? t.target : t.source_owner;
     }
     // 回合类（非免断，is_round_type）规则计数，per-owner。见 has_round_type。
     // 优化候选：统一授予、刷新、撤销和生命周期清理的修改入口后，按绑定方增量维护，免全表重计。
     void recount() {
         round_count_[0] = round_count_[1] = 0;
         for (const RuleTicket& t : all_) {
-            if (!is_undeletable_category(t.category) && t.is_round_type()) {
-                ++round_count_[binding_side(t)];
+            if ((!is_undeletable_category(t.category) || t.breakable) && t.is_round_type()) {
+                ++round_count_[round_side(t)];
             }
         }
     }

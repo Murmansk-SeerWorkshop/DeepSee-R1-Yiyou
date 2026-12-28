@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J62 · 防御窗族 —— 1023×17 / 914×18（2026-10-03，worktree ../agents/j62）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -68,7 +69,6 @@ EffectResult effect_1023_dodge_heal_window(BattleContext* ctx, const EffectArgs&
     ctx->event_center_.register_watcher(
         EventType::EVENT_SKILL_INVALID, self, ctx->roundCount, rounds, /*once=*/false,
         [self, opp, heal_denom](BattleContext* c, const BattleEvent& ev) {
-            fprintf(stderr, "[PROBE-W] fired actor=%d opp=%d\n", ev.actor, opp);
             if (!c || ev.actor != opp || !g_core || !g_core->heal_amount) {
                 return;
             }

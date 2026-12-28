@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D 组批产 · D22（2026-09-28，night-3；工单：docs_local/docs/05-任务清单/技能组批产工单.md）
 //
 //   斯布林蒂 4600 第五技 彼空·蔚莱唤歌 37094 缺失效果三支：
@@ -15,12 +16,13 @@
 //     （restraint_view>=0 即被伤害公式采用；未触发则保持 -1 不动）。
 //     层数读共享头 future_link.h（sibulindi 魂印侧建立的每精灵状态）。
 //   · 1740：统计自身槽 0..3（非第五技能）pp<maxPP 的项数 n → deal_pink_damage
-//     (FIXED, 150×n)；以目标血差判"免疫固定伤害"（差 0 = 被免/拦）→ 追加
+//     (FIXED, 150×n)；仅固定伤害免疫且未穿透→ 追加
 //     deal_true_damage(200)（真伤独立通道，天然不被免粉拦）。
 //   · 1821：AFTER_ACTION 桥（对手存活=未击败）→ pp_restore(self, 5, false)
 //     （全技能 +5，clamp 到 maxPP；本技使用扣减发生在效果之后，回合末语义成立）。
 
 #include "common.h"
+#include "../add14_totem.h"
 #include <effects/future_link.h>
 
 #include <memory>
@@ -31,7 +33,7 @@ namespace {
 void register_after_action_bridge(BattleContext* ctx, int owner, int effect_id,
                                   std::vector<int> ints, EffectFn fn) {
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        Effect e(effect_id, 0, owner, 1, EffectArgs(std::move(ints)), fn);
+        Effect e(effect_id, 0, owner, 1, EffectArgs(ints), fn);
         auto ce = std::make_unique<ContinuousEffect>(e, st, owner, 1, ctx->roundCount);
         ce->source_id_ = effect_id;
         ctx->register_skill_effect(st, owner, std::move(ce));
@@ -84,7 +86,15 @@ EffectResult effect_2110_future_link_restraint(BattleContext* ctx, const EffectA
     }
     const double natural = g_core->restraint_multiplier(ctx->ws.skill_element_view[self],
                                                         foe_elem);
-    ctx->ws.restraint_view[self] = natural + bonus;
+    // 2110 的未来链接在先制结算后才改写倍率，图腾对改写结果也要封顶。
+    double factor = natural + bonus;
+    const auto it = ctx->plugin_storage.find(4288000 + opp);
+    if (it != ctx->plugin_storage.end()) {
+        const auto* v = std::any_cast<add14::Totem>(&it->second);
+        if (v && v->active)
+            factor = std::min(factor, 2.0);
+    }
+    ctx->ws.restraint_view[self] = factor;
     return EffectResult::kOk;
 }
 
@@ -111,11 +121,11 @@ EffectResult effect_1740_pp_fixed_damage(BattleContext* ctx, const EffectArgs& a
     if (not_full <= 0) {
         return EffectResult::kOk;
     }
-    const int opp_slot = ctx->on_stage[opp];
-    const int hp_before = ctx->seerRobot[opp].elfPets[opp_slot].hp;
+    // 护罩吸收、伤害上限或自身被压制均不等于对方免疫固定伤害。
+    const bool immune = ctx->is_immune(opp, ImmunityType::PINK_DAMAGE, ctx->currentState)
+        && !ctx->rule_center_.has_attach_pierce(ctx, self, kPiercePink, ctx->roundCount);
     (void)g_core->deal_pink_damage(ctx, opp, per * not_full, DamageKind::FIXED, self);
-    const int dealt = hp_before - ctx->seerRobot[opp].elfPets[opp_slot].hp;
-    if (dealt <= 0) {
+    if (immune) {
         // 免疫固定伤害 → 额外附加 200 点真实伤害（真伤独立通道）
         (void)g_core->deal_true_damage(ctx, opp, 200, self);
     }

@@ -1,7 +1,9 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef CALCULATION_H
 #define CALCULATION_H
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
@@ -47,7 +49,15 @@ class Calculation {
         const int eff_type = ws.skill_type_view[attacker];
         // Status skills do not roll for red damage.
         if (eff_type == static_cast<int>(SkillType::Attribute)) return {};
-        double Attack = ws.getTempAbilityValue(attacker, static_cast<NumericalPropertyIndex>(eff_type));
+        const bool borrow_attack = std::ranges::any_of(skill.rawEffectRecords,
+            [](const auto& record) { return record.effect_id == 1538; });
+        const double Attack = borrow_attack
+            ? std::max(ws.getTempAbilityExact(defender, NumericalPropertyIndex::PHYSICAL_ATTACK),
+                       ws.getTempAbilityExact(defender, NumericalPropertyIndex::SPECIAL_ATTACK))
+            : ws.sum_attack_values[attacker]
+            ? ws.getTempAbilityExact(attacker, NumericalPropertyIndex::PHYSICAL_ATTACK)
+                + ws.getTempAbilityExact(attacker, NumericalPropertyIndex::SPECIAL_ATTACK)
+            : ws.getTempAbilityExact(attacker, static_cast<NumericalPropertyIndex>(eff_type));
         // 套装线（2026-09-19 腐蚀者 387）："所有攻击技能忽略对手防御值和特防值的15%"——
         // 防御在进公式前按 ws.defense_ignore_pct[defender] 折减（物理走防御、特殊走特防，
         // 同一槽位字段按本技能的攻防项取值）。忽略的是**能力视图值**（含等级修正后的），
@@ -55,7 +65,7 @@ class Calculation {
         // E11 无视强化（2026-09-29）：ws.boost_pierced[defender] 由"无视对手能力提升
         // 状态"族（195/494/486）的 SKILL_EFFECT 写入——防御/特防正等级视作 0
         // （min(0, level)，弱化保留）；行动结束由 FSM 清（本次命中语义）。
-        double Defense = ws.getTempAbilityValue(defender, static_cast<NumericalPropertyIndex>(eff_type + 2),
+        double Defense = ws.getTempAbilityExact(defender, static_cast<NumericalPropertyIndex>(eff_type + 2),
                                                 ws.boost_pierced[defender]);
         if (ws.defense_ignore_pct[defender] > 0) {
             Defense = Defense * (100 - ws.defense_ignore_pct[defender]) / 100.0;
@@ -73,8 +83,8 @@ class Calculation {
         // ⚠️ 哨兵是 **-1（未物化）** 而不是 0：视图威力 0 是一个**合法值**——强制执行打盔时
         //    故意把视图威力置 0 来"只有效果、没有红伤"（用户 2026-09-13 口径），
         //    若还按"> 0 才用视图"判，就会被回退成 skill.power 而打出满伤害。
-        const int view = ws.skill_power_view[attacker];
-        const int power = view >= 0 ? view : skill.power;
+        const auto& view = ws.skill_power_view[attacker];
+        const double power = view.value >= 0 ? view.value + view.fraction : skill.power;
         // 技能元素/克制倍率视图层：
         // - 克制按"技能元素视图" vs 防御方元素算（官方机制：克制 = 技能系别 vs 防御方系别，
         //   非攻击方精灵系别——"以XX系别计算克制倍数"类效果改写 skill_element_view）。
@@ -94,9 +104,12 @@ class Calculation {
         // ⚠️ "改系别只改克制、不改本系"是刻意的（改的是 `skill_element_view`，本系读 `skill.element`）；
         //    要"获得本系加成"的（effect 2490）走 `ws.force_involve` 这个显式开关，别去动 involve 的入参。
         const bool stab = ws.force_involve[attacker] || involve(ws.view_elementalAttributes[attacker], skill.element);
+        // 分步取整：T=⌊(0.84×威力×攻/防+2)×克制×本系⌋，伤害=⌊T×随机/255⌋
+        // （seer-fight-lab docs/research/battle-mechanism-findings.md「分步取整」，低威力实测）。
+        // 0 威力不造成攻击伤害，公式里的「+2」不单独生效；浮动照抽。
+        const double typed = power > 0 ? std::floor(stab ? unvaried * 1.5 : unvaried) : 0;
         const auto with_variance = [=](int roll, bool endpoint) {
-            double damage = unvaried * roll / 255;
-            if (stab) damage *= 1.5;
+            const double damage = typed * roll / 255;
             // An unrepresentable hypothetical result must not affect the live battle.
             // Bounds include fractional values that truncate to a representable int.
             if (endpoint && !(damage > static_cast<double>(std::numeric_limits<int>::min()) - 1.0 &&
@@ -108,36 +121,10 @@ class Calculation {
         return {with_variance(variance, false), with_variance(217, true), with_variance(255, true)};
     }
 
-    static int applyDamageReduction(int base_damage, const int add_reduce[4], const int mul_reduce[4]) {
-        double add_sum = 0.0;
-        for (int i = 0; i < 4; ++i) {
-            add_sum += static_cast<double>(add_reduce[i]);
-        }
-        if (add_sum > 100.0) {
-            add_sum = 100.0;
-        }
-        if (add_sum < -100.0) {
-            add_sum = -100.0;
-        }
-
-        double mul_coef = 1.0;
-        for (int i = 0; i < 4; ++i) {
-            double v = static_cast<double>(mul_reduce[i]);
-            if (v > 100.0) {
-                v = 100.0;
-            }
-            if (v < -100.0) {
-                v = -100.0;
-            }
-            mul_coef *= (1.0 - v / 100.0);
-        }
-
-        double result = static_cast<double>(base_damage) * (1.0 - add_sum / 100.0) * mul_coef;
-        if (result < 0.0) {
-            result = 0.0;
-        }
-        return static_cast<int>(result);
-    }
+    // 2026-12-26 改正（指出轮回打光暗影是 4 倍）：单打双、双打单时两格都克制为 4 倍，
+    // 含无效则和除以 4，其余取平均；双打双只拆防守方，两个系数再平均。
+    // 依据：百度百科「属性」、4399 单双属性克制系数计算方法、biligame wiki 各属性页成品表。
+    // 下面 J322 的三道例题都没有出现双克制或无效，所以当时误成了一律平均。
     // J322（2026-11-05）聚合口径重写：官方克制 = 攻守**全属性对**倍率的算术平均。
     //
     // 旧实现是"属性对相乘"四分支（1v1=m00；2v2=m00×m11；2v1=m00×m10；1v2=m00×m01）
@@ -183,13 +170,36 @@ class Calculation {
             // 任一侧无属性（组件集空）：旧口径查矩阵 [id][0] 缺省 1.0，此处等价 1.0。
             return 1.0;
         }
-        double sum = 0.0;
-        for (int i = 0; i < atk_n; ++i) {
-            for (int j = 0; j < def_n; ++j) {
-                sum += ElementalAttributes::restraintCell(atk_set[i], def_set[j]);
+        // 多格合成一个系数：取平均，全部克制再翻倍（两个 2 → 4），含无效再减半（÷4）。
+        const auto combine = [](const double* cells, int n) {
+            double sum = 0.0;
+            bool all_strong = n > 1, any_immune = false;
+            for (int i = 0; i < n; ++i) {
+                sum += cells[i];
+                all_strong = all_strong && cells[i] >= 2.0;
+                any_immune = any_immune || cells[i] == 0.0;
             }
+            const double mean = sum / n;
+            return all_strong ? mean * 2.0 : (n > 1 && any_immune) ? mean / 2.0 : mean;
+        };
+        // 只拆防守方：攻方整体对每个防守单属性各算一个系数。
+        double per_def[4];
+        for (int j = 0; j < def_n; ++j) {
+            double cells[4];
+            for (int i = 0; i < atk_n; ++i) {
+                cells[i] = ElementalAttributes::restraintCell(atk_set[i], def_set[j]);
+            }
+            per_def[j] = combine(cells, atk_n);
         }
-        return sum / static_cast<double>(atk_n * def_n);
+        if (atk_n == 1) {
+            return combine(per_def, def_n);
+        }
+        // 双打双：两个系数直接平均，不再翻倍或减半。
+        double sum = 0.0;
+        for (int j = 0; j < def_n; ++j) {
+            sum += per_def[j];
+        }
+        return sum / def_n;
     }
     // J322 本系加成判定重写：技能组件集合 ∩ 精灵属性集合 ≠ ∅ → ×1.5。
     //

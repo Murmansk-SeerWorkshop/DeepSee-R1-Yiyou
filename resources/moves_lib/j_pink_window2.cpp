@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J178 · 窗粉伤族 —— 853×11 / 725×11（2026-10-04，worktree ../agents/j178）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -62,48 +63,6 @@ EffectResult effect_853_escalating_pink(BattleContext* ctx, const EffectArgs& ar
     return EffectResult::kOk;
 }
 
-// ── 725 tick：roll → 对手最大体力 1/{denom} 粉伤 ──
-EffectResult j178_725_tick(BattleContext* c, const EffectArgs& a) {
-    if (!c || !g_core || !g_core->deal_pink_damage || !a.int_args || a.int_count < 3) {
-        return EffectResult::kOk;
-    }
-    const int self = a.int_args[0];
-    const int chance = a.int_args[1];
-    const int denom = a.int_args[2];
-    if (self < 0 || self > 1) {
-        return EffectResult::kOk;
-    }
-    const int opp = 1 - self;
-    if (!roll_skill_percent(*c, 725, 0, self, opp, chance)) {
-        return EffectResult::kOk;
-    }
-    const int dmg = max_hp_of(c, opp) / denom;
-    if (dmg > 0) {
-        (void)g_core->deal_pink_damage(c, opp, dmg, DamageKind::PERCENT_VALUE, self);
-    }
-    return EffectResult::kOk;
-}
-
-// ── 725 —— {0}回合内每回合有{1}%的概率降低对手最大体力的1/{2} ──
-// int_args = [owner, target, rounds, chance, denom]（args_num=3）。
-EffectResult effect_725_maxhp_roll_window(BattleContext* ctx, const EffectArgs& args) {
-    EFFECT_ARG_GUARD(ctx != nullptr, 725, args, "需要 ctx");
-    EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 5, 725, args,
-                     "725 布局=[owner,target,回合,概率,分母]");
-    const int owner = args.int_args[0];
-    const int rounds = args.int_args[2];
-    const int chance = args.int_args[3];
-    const int denom = args.int_args[4];
-    EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && args.int_args[1] >= 0 && args.int_args[1] <= 1,
-                     725, args, "需要 owner/target ∈ {0,1}");
-    EFFECT_ARG_GUARD(rounds > 0 && chance > 0 && denom > 0, 725, args,
-                     "需要 回合/概率/分母 > 0");
-    register_round_effect(ctx, State::BATTLE_ROUND_START, owner, 725, rounds,
-                          {owner, chance, denom}, &j178_725_tick);
-    return EffectResult::kOk;
-}
-
 }  // namespace
 
 SKILL_EFFECT(853, effect_853_escalating_pink)
-SKILL_EFFECT(725, effect_725_maxhp_roll_window)

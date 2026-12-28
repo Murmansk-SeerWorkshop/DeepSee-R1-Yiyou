@@ -1,9 +1,10 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J64 · 粉减/自状门族 —— 1121×24 / 1169×17（2026-10-03，worktree ../agents/j64）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对）：
 //
 // 1121（args_num=2）"下{0}次受到的固定伤害和百分比伤害减少{1}%"：
-//   - 粉伤管线 REDUCE_EXTRA 百分比免减（与 1890 同通道）：闭包独立持有剩余次数，
+//   - 粉伤管线 REDUCE_EXTRA 百分比免减（与 1890 同通道）：按场上精灵记录次数，重施刷新，
 //     resolvedPink.target==self 判据——只减自身受到的固伤/百分伤，红伤/真伤不归本条；
 //   - 与 1890 的差别：模板**无回合窗**（"下{0}次"纯计次）→ 不套 watch_attr_use，
 //     SKILL_EFFECT 一次注册（ON_STAGE epoch：切换失效、跨回合存活，"次"用完自然闲置）；
@@ -26,6 +27,7 @@
 // 场景回归：test/scenario/scenario_1500_pink_reduce_selfgate.cpp（1500 号段）。
 
 #include "common.h"
+#include "counted_damage.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -57,18 +59,16 @@ EffectResult effect_1121_pink_reduce_counts(BattleContext* ctx, const EffectArgs
     EFFECT_ARG_GUARD(self >= 0 && self <= 1, 1121, args, "owner 越界");
     EFFECT_ARG_GUARD(counts > 0 && pct > 0 && pct <= 100, 1121, args,
                      "需要 次数>0 且 0<减伤≤100");
+    if (!counted_damage::arm(ctx, self, 1121, counts, pct)) return EffectResult::kOk;
     ctx->register_pink_damage_effect(
         PinkDamagePhase::REDUCE_EXTRA, self,
-        [self, pct, remaining = counts](BattleContext* cc, int bucket_owner) mutable {
-            if (!cc || bucket_owner != self || remaining <= 0) {
-                return;
-            }
-            PinkDamageResolved& pk = cc->resolvedPink;
-            if (pk.target != self || pk.final <= 0) {
-                return;   // 只减自身受到的固伤/百分伤
-            }
-            pk.final -= pk.final * pct / 100;
-            --remaining;
+        [](BattleContext* c, int owner) {
+            auto& p = c->resolvedPink;
+            if (p.target != owner || p.final <= 0) return;
+            auto* charge = counted_damage::pending(c, owner, 1121);
+            if (!charge) return;
+            --charge->first;
+            p.final = p.final * (100 - charge->second) / 100;
         }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
     return EffectResult::kOk;
 }
@@ -90,10 +90,13 @@ EffectResult effect_1169_self_anomaly_amp(BattleContext* ctx, const EffectArgs& 
     EffectArgs tick_args(std::vector<int>{self, 1 - self, pct});
     (void)effect_set_damage_amp_extra(ctx, tick_args);
     // 回合末解除自身所有异常（当回合末即执行，rounds=1）。
-    register_round_effect(ctx, State::BATTLE_ROUND_END, self, kNode1169Dispel, /*rounds=*/1,
+    register_round_effect(ctx, State::BATTLE_OLD_ROUND_END_2, self, kNode1169Dispel, /*rounds=*/1,
                           {self}, &j64_dispel_tick);
     return EffectResult::kOk;
 }
 
 SKILL_EFFECT(1121, effect_1121_pink_reduce_counts)
 SKILL_EFFECT(1169, effect_1169_self_anomaly_amp)
+
+namespace { constexpr int kCharges1121 = counted_damage::key(1121); }
+STATE_DISPLAY_FN(kCharges1121, "固定及百分比减伤剩余次数", counted_damage::display)

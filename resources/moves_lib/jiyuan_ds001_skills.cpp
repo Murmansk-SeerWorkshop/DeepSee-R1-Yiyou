@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 极渊DS-001 4797 技能组（2026-09-27）
 //
 // 技能与效果分解（moves 表 mon_id=4797；已有注册直接复用，本文件只写缺的 8 条）：
@@ -46,7 +47,11 @@
 //   攻/特攻/速的对应关系只能靠官方文本硬编码；jinglingwang2 线对 2320 有未修诊断工单
 //   （台账 2026-09-26"冥府真诰 2320 参数错位+补偿缺失已诊断未修"），模板族扩展归并到
 //   那条线统一做，本批不动共享处理器。
+#include "foe_bound.h"
 #include "common.h"
+#include "use_window.h"
+#include "limited_skill.h"
+#include "add09_carrier.h"
 
 namespace {
 
@@ -74,14 +79,6 @@ int bucket_acting_side(const BattleContext* ctx) {
         default:
             return -1;
     }
-}
-
-// 现代施加的"落地"判定（burn_trio_skills.cpp anomaly_landed 同款口径）：
-// SUCCESS / 替换控场 / 同种延长都算触发；CONVERTED（被转化成别的异常）与各挡下属"未触发"。
-bool anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
 }
 
 // ── 867 消除对手回合类效果，消除成功使对手下回合先制-{0} ──────────────────
@@ -115,7 +112,10 @@ EffectResult effect_867_break_rounds_preempt_down(BattleContext* ctx, const Effe
     if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
         return EffectResult::kOk;   // "消除成功"门槛：没有可清物/免断都不触发
     }
-    register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, owner, 867,
+    // 消除旧回合类之后新挂的限制仍须能独立被断。
+    ctx->rule_center_.grant_carrier(opp, 867, 1, ctx->roundCount + 1, EffectScope::ON_STAGE,
+                                    ctx->round_effect_valid_id[opp]);
+    register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, opp, 867,
                                 /*rounds=*/1, {opp, 0, down}, &effect_867_tick_preempt_down);
     return EffectResult::kOk;
 }
@@ -146,8 +146,8 @@ EffectResult effect_1012_drain_boosts_shield(BattleContext* ctx, const EffectArg
 // 阈值判据读裸伤台账（1258/雷解同口径：公式值，挡伤/锁伤改不了）。
 // 流血半支的施加时点 = OLD_ROUND_END_1（免死检测之后），见文件头口径②。
 EffectResult effect_1679_bleed_flush(BattleContext* ctx, const EffectArgs& args) {
-    // payload = {owner, opp, target_slot, anomaly, chance, arm_round}
-    if (!ctx || !args.int_args || args.int_count < 6 || !g_core
+    // payload = {owner, opp, target_slot, anomaly, chance, arm_round, drain_denom}
+    if (!ctx || !args.int_args || args.int_count < 7 || !g_core
         || !g_core->apply_anomaly) {
         return EffectResult::kOk;
     }
@@ -168,8 +168,11 @@ EffectResult effect_1679_bleed_flush(BattleContext* ctx, const EffectArgs& args)
         return EffectResult::kOk;   // 真死：存活门拒收（尸体不留标志，引擎偏差记档）
     }
     // chance=100 时短路真、不消耗 rand（100% 流血确定性路径）
-    if (roll_skill_percent(*ctx, 1679, 0, owner, opp, chance)) {
-        (void)g_core->apply_anomaly(ctx, opp, anomaly, random_anomaly_duration(), owner);
+    // 词条319：概率未过、免疫、被转化均属未触发。在流血真正结算后再决定吸取。
+    const bool landed = roll_skill_percent(*ctx, 1679, 0, owner, opp, chance)
+        && anomaly_triggered(g_core->apply_anomaly(ctx, opp, anomaly, random_anomaly_duration(), owner));
+    if (!landed && g_core->drain_hp && args.int_args[6] > 0) {
+        g_core->drain_hp(ctx, owner, opp, args.int_args[6]);
     }
     return EffectResult::kOk;
 }
@@ -196,7 +199,7 @@ EffectResult effect_1679_after_action(BattleContext* ctx, const EffectArgs& args
     }
     // 高于阈值 → 流血延后到 OLD_ROUND_END_1（免死检测之后）再施加。
     const std::vector<int> payload{owner, opp, ctx->on_stage[opp],
-                                   args.int_args[4], args.int_args[3], args.int_args[6]};
+                                   args.int_args[4], args.int_args[3], args.int_args[6], args.int_args[5]};
     Effect e(1679, 0, owner, -1, EffectArgs(payload), &effect_1679_bleed_flush);
     auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_OLD_ROUND_END_1, owner,
                                                  /*duration=*/-1, ctx->roundCount);
@@ -241,12 +244,12 @@ EffectResult effect_1814_after_action(BattleContext* ctx, const EffectArgs& args
     if (owner < 0 || owner > 1 || opp < 0 || opp > 1) {
         return EffectResult::kOk;
     }
-    if (ctx->roundChoice[owner][0] != 1 /*SELECT_SKILL*/) {
+    if (!executed_skill_this_round(ctx, owner)) {
         return EffectResult::kOk;
     }
     bool landed = false;
     if (roll_skill_percent(*ctx, 1814, 0, owner, opp, args.int_args[2]) && g_core->apply_anomaly) {
-        landed = anomaly_landed(
+        landed = anomaly_triggered(
             g_core->apply_anomaly(ctx, opp, args.int_args[3], random_anomaly_duration(),
                                   owner));
     }
@@ -267,9 +270,9 @@ EffectResult effect_1814_submission_window(BattleContext* ctx, const EffectArgs&
     }
     const std::vector<int> payload{owner, args.int_args[1], args.int_args[3],
                                    args.int_args[4], args.int_args[5]};
-    register_round_effect(ctx, State::BATTLE_FIRST_AFTER_ACTION, owner, 1814, rounds,
+    register_window_from_now(ctx, State::BATTLE_FIRST_AFTER_ACTION, owner, 1814, rounds,
                           payload, &effect_1814_after_action);
-    register_round_effect(ctx, State::BATTLE_SECOND_AFTER_ACTION, owner, 1814, rounds,
+    register_window_from_now(ctx, State::BATTLE_SECOND_AFTER_ACTION, owner, 1814, rounds,
                           payload, &effect_1814_after_action);
     return EffectResult::kOk;
 }
@@ -307,8 +310,7 @@ EffectResult effect_2245_shield_hood_per_dead(BattleContext* ctx, const EffectAr
 
 // ── 2303 自身为满体力时消耗自身最大体力的1/{0}并令对手{1}，自身不为满体力时
 //    吸取对手最大体力的1/{2}并令对手所有技能PP值-{3} ────────────────────────
-// 满体力判定照 2095（hp ≥ max）；自耗体力直写 hp（crawford 1563"损失自身"先例；
-// 满血扣 max/2 无死亡风险）。流血走现代施加（技能附带异常）。
+// 极渊篇 131051 T8：满血 997→699，自耗走百分比伤害，吃自身百分抗。
 EffectResult effect_2303_full_hp_branch(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 6 || !g_core) {
         return EffectResult::kOk;
@@ -324,8 +326,8 @@ EffectResult effect_2303_full_hp_branch(BattleContext* ctx, const EffectArgs& ar
     }
     if (ctx->getPet(owner).hp >= max_hp_of(ctx, owner)) {
         // 满体力：消耗自身最大体力的 1/N + 令对手异常
-        ElfPet& self = ctx->getPet(owner);
-        self.hp -= max_hp_of(ctx, owner) / cost_denom;
+        g_core->deal_pink_damage(ctx, owner, max_hp_of(ctx, owner) / cost_denom,
+                                 DamageKind::PERCENT_VALUE, owner);
         if (g_core->apply_anomaly && anomaly > 0) {
             (void)g_core->apply_anomaly(ctx, opp, anomaly, random_anomaly_duration(), owner);
         }
@@ -363,12 +365,7 @@ EffectResult effect_2321_after_action(BattleContext* ctx, const EffectArgs& args
     if (ctx->seerRobot[opp].elfPets[ctx->on_stage[opp]].hp <= 0) {
         return EffectResult::kOk;
     }
-    g_core->seal_skill(ctx, owner, opp, /*effect_id=*/2321,
-                       /*attribute=*/true, /*attack=*/false,
-                       /*count=*/0, /*duration_rounds=*/args.int_args[3],
-                       /*penetrable=*/true, /*source_slot=*/-1, EffectScope::ON_STAGE,
-                       /*hit_invalid=*/false, /*chance_pct=*/100,
-                       /*consumed_when_pierced=*/false);
+    foe_bound::in_rounds(ctx, owner, 2321, SealKind::SEAL_ATTRIBUTE, args.int_args[3], true);
     return EffectResult::kOk;
 }
 

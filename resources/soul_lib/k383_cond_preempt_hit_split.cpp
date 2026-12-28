@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K383 条件先制+承伤分流族 —— effect 1864（1 宏 / 2 行）
 //（阿特洛波斯 4278 row1502 args[1,30,300,50,300,3,1] 本体 + row1705 args[2,50,300,50,300,3,1]
 //  光之女神伙伴效果行；号段 7340-7349，worktree ../agents/k383，2026-10-24 a24-kprod）
@@ -41,7 +42,7 @@
 //       rc-1=-1）。处方原文写 T6 注册面窗界——T6 窗界只作用于状态桶节点，管线回调
 //       无窗界可言 → 戳+门实现，记档（a24-kprod 2026-10-24）。
 //     · <300 → ROUND_END 节点 small_round==rc → 吸取对手 max 体力/db5
-//       （deal_pink_damage(FIXED)+heal_amount 等量拆原语，K302/K338 口径；不越过存量）。
+//       （deal_pink_damage(FIXED)+heal_amount 等量拆原语，K302/K338 口径；恢复按应吸的量）。
 //   boss 无效（tips 尾注挂整串）→ 状态节点全 boss_invalid=true；watcher/管线回调不随
 //   节点 boss_invalid 走 → 手动 is_boss_challenge 门（hamo_3809 同款）。
 // 注册：SOUL_PROGRAM(1864) 四状态节点（ENTER 接线 + ROUND_START ①快照 + FMR ①消费 +
@@ -53,6 +54,7 @@
 // 场景回归：test/scenario/scenario_7340_cond_preempt_hit_split.cpp（7340-7349）。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <effects/pink_damage_pipeline.h>
 #include <primitives/battle_primitives.h>
@@ -191,7 +193,7 @@ void ensure_wiring(BattleContext* ctx, int owner) {
                 if (rt.big_hit_round < 0 || rt.big_hit_round != c->roundCount - 1) {
                     return;   // "下回合"单回合窗
                 }
-                d.final = d.final * (100 - cut) / 100;
+                d.reduce_general(cut);
             });
     }
 
@@ -289,16 +291,7 @@ EffectResult k383_round_end_drain(BattleContext* ctx, const SoulNodeArgs& a) {
     if (denom <= 0) {
         return EffectResult::kOk;
     }
-    int dmg = resolve_pet_max_hp(foe) / denom;
-    const int foe_hp = foe.hp;
-    if (dmg > foe_hp) {
-        dmg = foe_hp;   // 吸取不越过存量（K302/K338 口径）
-    }
-    if (dmg <= 0) {
-        return EffectResult::kOk;
-    }
-    (void)g_core->deal_pink_damage(ctx, opp, dmg, DamageKind::FIXED, owner);
-    (void)g_core->heal_amount(ctx, owner, dmg);
+    (void)absorb_hp::take(ctx, owner, opp, resolve_pet_max_hp(foe) / denom, DamageKind::PERCENT_VALUE);
     return EffectResult::kOk;
 }
 

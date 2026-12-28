@@ -1,100 +1,49 @@
-# Simulation Battle System — 回合制精灵对战模拟引擎
+# DeepSee R-Sim
 
-## 项目概述
+DeepSee R-Sim is a C++20 simulator for turn-based Seer battles. It extends [simulation-battle-system](https://github.com/deepdiver-997/simulation-battle-system) by zhr with additional rules, regression scenarios and a seeded command-line player. Game data is downloaded and processed locally.
 
-基于 C++20 的回合制精灵对战模拟引擎：以有限状态机驱动战斗流程，按"时点"调度效果执行，机制以数据形式注册进内核，而非硬编码。适用于对战模拟、AI 自博弈训练与机制研究。
+本项目在本地模拟赛尔号精灵对战。命令行程序让双方从合法行动中随机选择，输出胜负、回合数和存活数。开发者也可以编译服务端，接入自己的客户端。本目录不含训练程序、模型权重或实战客户端。这里的引擎版本与仓库中 R1 模型配套的引擎不同，R1 模型不能直接装到这一版上。
 
-当前处于积极开发阶段，核心对战流程已可运行，效果系统与场景化测试持续扩展中。
+项目基于 zhr 的 [simulation-battle-system](https://github.com/deepdiver-997/simulation-battle-system/tree/78049265b49cda9c0df2e118c035fb1fbd2f0e2b)。相对该版本，增加了 `sim_selfplay`、187 个插件目录下的 C++ 源文件和 146 个 C++ 场景，扩展了觉醒面板、药剂、技能和魂印结算。文件数不代表独立规则数。
 
-## 在线调试台（试玩）
+## 从零跑一局
 
-网页版对战调试台已开放：组队开局、逐步推进查看每个时点的判定过程、学习力/性格/刻印实时预览面板。
-
-- 地址：`http://107.174.127.252:8070`
-- 访问令牌：`sbs-3021308f`（页面右上角 🔑 输入，按浏览器保存）
-- 服务部署在美国服务器，直连不一定成功：加载慢/超时请多重试，或换网络环境
-- 三步上手：输令牌 → 点「示例阵容」→ 「▶ 开始对战」（控制台右上角「ℹ️ 说明」有完整指引）
-- 发现与游戏内表现不一致？欢迎提 issue，附调试台「导出本局 JSON」更佳；不方便用 GitHub 也可邮件反馈：`feedback@scut.email`
-
-### 浏览器兼容 / 白屏排查（2026-09-28）
-
-页面打不开（整页空白）时按序排查：
-1. **页面底部若有红字错误横幅** → 把文本复制进 issue，那就是直接病因（我们据此修）。
-2. **旧浏览器内核**：调试台构建目标为 es2015，覆盖绝大多数浏览器；若使用很旧的内
-   置浏览器/QQ·UC·百度 webview，建议换最新版 Chrome 或 Safari 试一次。
-3. **Safari + 局域网 IP / 隐私模式**：Safari 可能禁止该来源使用 localStorage（抛
-   SecurityError）→ 已做安全回退，理论不再白屏；若仍异常请反馈红字横幅内容。
-4. **代理/追踪防护**：关掉代理与"防跨站跟踪"再试。
-5. 手机建议直接用系统浏览器（iOS Safari / Android Chrome），不要用 App 内置网页。
-
-## 架构一览
-
-数据（SQLite）→ 组装层（精灵/技能对象）→ 效果内核（注册表 + 时点桶）→ FSM 逐时点驱动 → 效果执行并读写战斗上下文。
-
-- **内核固定、机制是数据**：内核只提供少数注册表（效果、规则、免疫、盔等），新机制不修改 FSM。
-- **效果插件化**：效果实现以动态库插件形式加载，与内核通过 C 接口解耦（插件源码与数据构建管线现状见下文"数据与插件"）。
-- **时点语义化**：状态机的每个状态对应一个固定的效果注册时点，保证判定顺序可预测。
-
-## 功能模块
-
-1. **对战系统**：技能释放、属性克制、伤害管线、状态异常等核心对战逻辑。
-2. **效果系统**：事件中心、规则中心（免疫/盔/封属）、时点桶调度、持续效果管理。
-3. **实体组装层**：精灵、技能、印记等战斗实体的构建与数据装载。
-4. **数值计算**：伤害公式、克制倍率、能力等级修正。
-5. **服务器支持**：自研 reactor 网络层（macOS kqueue / Linux epoll / Windows WSAPoll），一局一房间的多客户端对战服务。
-6. **进程内自动分支**：C++ 调用者可用 `LocalBattleControl` 展开可回放的随机结果，并按本地 ID 查看或继续子局。这不是 TCP/WS 房间功能；[免数据库示例](examples/public/README.md#自动分支只用公开控制器)可直接运行。
-7. **场景化测试**：每个机制场景一个可执行用例，持续验证判定口径。
-
-## 技术栈
-
-- **语言**：C++20
-- **网络**：自研 reactor（kqueue / epoll），无 Boost 依赖
-- **数据**：SQLite（只读查询仓库层）、nlohmann/json
-- **并发**：自定义线程池 / IO 线程池
-- **构建**：CMake (>= 3.18)
-- **构建环境承诺**：CI 钉住 ubuntu-24.04 验证（nightly 含 Windows MinGW 计划中）；Windows 原生网络层（WSAPoll）已验收。不承诺其他发行版/工具链——请优先用文档中的管线与工具链。
-
-## 构建
-
-完整上手（数据管线 → 编译 → 运行 → 测试）见
-[docs/07-工具与测试/快速上手.md](docs/07-工具与测试/快速上手.md)。
+需要 Linux 或 macOS、Git、支持 C++20 的编译器、CMake 3.18 以上、Ninja、SQLite 3 命令行和开发头文件、Bash、带 venv 和 pip 的 Python 3.12。Ubuntu 对应的软件包有 git、g++、cmake、ninja-build、sqlite3、libsqlite3-dev 和 python3.12-venv。macOS 需要 Xcode Command Line Tools 及上述工具。请在能访问 GitHub、PyPI 和 SeerAPI 的环境操作。
 
 ```bash
-cmake -B build
-cmake --build build -j8
+git clone https://github.com/twangrbag/DeepSee-R.git
+cd DeepSee-R/sim
+python3 -m venv .venv
+.venv/bin/python -m pip install -r tools/ci/public-db-requirements.txt
+.venv/bin/python scripts/setup_data.py
+cmake -S . -B build -G Ninja
+cmake --build build --parallel 2 --target sim_selfplay sim_server moves_plugin_deploy soul_plugin_deploy suit_plugin_deploy
+./build/sim_selfplay --lineup examples/duel.json --from 1002 --count 1
 ```
 
-## 数据与插件
+CSV 数据行就是一局结果。`winner` 为 0 表示 side1 胜，1 表示 side2 胜，-1 表示平局。`reason` 为 wipeout 表示全灭，round_limit 表示达到回合上限后按存活数结算。示例中双方各一只精灵。可修改 [阵容文件](examples/duel.json)，每方使用 1 至 6 只，每只填五个技能编号。连续对战时增大 `--count`，种子由 `--from` 逐局加一。加 `--signatures` 可记录逐次决策和终局签名。
 
-本仓库**不包含、不分发任何游戏官方数据**：数据库及构建管线当前均本地维护，不随仓库发布。数据来源为社区维护的赛尔号 Unity 配置公开镜像（见"致谢"），由使用者自行构建数据库。效果插件源码与场景测试用例已随仓库分发（持续扩展中）：效果宏 1500+ / 魂印 400+ / 场景回归 980+ 全部可查，覆盖率账本见 [docs/07-工具与测试/快速上手.md](docs/07-工具与测试/快速上手.md) 与 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+请在仓库的 `sim/` 子目录运行后续命令。三个部署目标会把插件复制到 resources 下。建库脚本从 [SeerAPI Unity 镜像](https://github.com/SeerAPI/seer-unity-assets/tree/c57f30d33f6c0e91fc481a388b613ecec6476dd5) 下载指定版本，解码出 `scripts/data/raw/unity_json/pvpBan.json`，导入 `scripts/data/processed/seer_unity.sqlite`，重放 SQL 修正。药剂由 [SeerAPI](https://api.seerapi.com/v1/item/300749) 按编号实时取得，接口内容可能变化。为防覆盖，已有 scripts/data 时请在另一份全新检出里建库。
 
-## 文档
+## 测试
 
-- `CLAUDE.md`：架构地图（数据流、子系统职责、已知坑）
-- `docs/00-组件导航/`：按目录的组件导航
-- `docs/01-架构与设计/`：架构评审与演进，含[对局克隆与随机回放](docs/01-架构与设计/对局克隆与随机回放.md)
-- `docs/02-效果系统/`：效果内核设计
-- `docs/04-训练与AI/`：自博弈训练与决策框架思路
-- `docs/07-工具与测试/`：测试与调试台使用
+接着上面的步骤，编译并运行药剂场景。
 
-## 贡献
+```bash
+cmake --build build --parallel 2 --target sim_scenario_115_medicine_system
+./build/sim_scenario_115_medicine_system
+```
 
-**效果插件与场景测试已开放外部 PR**（2026-11 起）：路径分类 CI 自动分诊——效果层纯新增（带引注）走自动合并，改既有口径走维护者终审，内核改动先开 issue 取 `kernel-approved` 标签；效果层与内核混碰的 PR 会被自动拒绝。详见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+本次在 Linux 上用整理前的引擎合跑了 1,218 个场景，922 个通过，296 个未过。对照规则修订记录，184 个未过场景涉及旧预期或不再适用的测试前提。另有 4 个缺材料，4 个超时，6 个在补齐数据或更换输出目录后单独复跑通过，98 个仍待查。随源码分发的 1,198 个场景中，首轮 909 个通过，289 个未过。这组数用的是项目自己维护的数据库。按上文建出的公开数据库还缺部分新技能的归属和选择规则，会有更多场景因「技能不属于该精灵」等原因未过，这类失败不代表规则写错。详见[未过场景清单](docs/未过场景.md)。
 
-依然最欢迎 issue——尤其是"模拟结果与官方对局不一致"的差异报告：附调试台「导出对局存档」，可在任意同版本控制台确定性重演并逐时点定位分歧。
+**运行其他场景请设超时和日志上限。** 8510、8580、8660 在双方同时倒下时可能反复等待补位，2840 也出现过超时。Linux 上快速排查时用 GNU `timeout 10` 启动单个场景，在 Bash 子进程内将日志文件限制为 50 MiB，操作见清单。
 
-## 声明
+其他场景按 test/scenario 里的源文件名选择目标，去掉 .cpp 后在前面加 sim_。测试时请保留断言。当前包含 1,198 个 C++ 场景，其中 19204、19207 和 25155 还需要外部阵容文件，未随仓库分发。本目录的 .github/workflows 保留了建库、示例和场景检查配置。GitHub Actions 只从仓库根目录发现工作流，这些配置在 sim/ 下不会自动运行。上游的 web、deploy 目录原样保留，未在本分支验证。
 
-本项目是非官方的粉丝研究项目，与《赛尔号》及其开发商淘米网络无任何关联，仅供学习、研究与个人用途，不用于商业用途。游戏相关数值、描述文本与美术素材的著作权归原权利方所有；本仓库不分发任何官方数据、文本或素材，代码注释中仅以效果编号加语义转述的方式引用机制。如权利人认为本项目侵害其权益，请提交 issue，我们将立即配合处理。
+## 验证范围与声明
 
-**禁止用途**：本项目及其输出数据不得用于以下目的——制作或辅助外挂、自动化操作官方客户端、代练/代打等商业代玩服务，以及训练用于上述目的的模型或程序。此类行为违反游戏用户协议，责任由行为人自行承担，与本项目及维护者无关。发现违反者欢迎举报，我们将公开澄清立场并配合权利方处理。
+大量自对弈使用的正式精灵池共 [157 只](docs/对战验证范围.md)。池外精灵未充分验证。即使在池内，技能组合、概率、取整和触发顺序也可能与真服有偏差。示例的随机选择不代表对战强度。Linux 是本目录的复现平台，macOS 未实测。
 
-## 致谢
+这是独立研究项目，与上海淘米网络科技有限公司无关，与 DeepSeek（深度求索）公司无关。本目录不分发官方原始资源包、图片或成品数据库，只含规则编号、参数、修正 SQL 和测试样例。游戏相关权利归原权利人。请遵守上游的使用声明，勿用于外挂、自动操作官方客户端、代练代打或训练用于这些用途的程序。
 
-- [SeerAPI/seer-unity-assets](https://github.com/SeerAPI/seer-unity-assets)：社区维护的赛尔号 Unity 配置镜像仓库。
-- seerapi-solaris：社区提供的配置解码库。
-- B站 UP主 **新萌小山东**：对战机制解析内容，为多项判定口径的考证提供参考。
-
-## 许可证
-
-本项目采用 Apache License 2.0，详情请参阅 [`LICENSE`](LICENSE) 文件。
+感谢 [seer-fight-lab](https://github.com/delightedMaster/seer-fight-lab) 提供规则核对参考。引擎沿用 Apache-2.0，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。上游贡献指南、[PROVENANCE.md](PROVENANCE.md) 及历史文档是上游当时的存档，描述其原开发流程，本目录的建库和构建请以上文为准。

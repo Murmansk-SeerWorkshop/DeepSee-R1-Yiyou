@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K449 · 4766 灭战神决·盖亚 魂印 2377 —— 武道三道轮回机（血/邪/天 道位 × J11 姿态）
 //（2026-11-10，worktree k449；全库首实现——S29 调研 §二.4 立案的第二阶段）
 //
@@ -32,26 +33,15 @@
 //     才回满 PP，非逐次衍化回满。依据：轨迹句把「血」列两次（起点+终点），"完成
 //     轨迹"指走完该列；逐次回满没有"完成轨迹"字样的落点。反读（逐次回满）无文本
 //     支撑，留档不采。
-//   【口径 D2】「逆转轨迹…改为以百分比伤害形式反弹受到的攻击伤害」= 抵挡仍生效
-//     （final 归零），并将**挡前 final** 以 PERCENT_VALUE 粉伤反弹攻方（100%）。
-//     依据：家族内 2292「把正转期间**抵挡的伤害**以固伤反馈」同族口径——"抵挡的
-//     伤害"=挡前值；且若逆转改为"照常受伤+反弹"则道机防御身份消失，与"武道中的
-//     **抵挡**攻击效果**改为**反弹"（改形态不改存废）文意相悖。反读（受伤+反弹）
-//     留档不采。
+//   D2 词条 555、盖亚篇 实测：逆转照常承受红伤，同时反弹。
 //   【口径 D3——2026-11-10 废除】旧读「按本次登场起算」无据：现行 des 446 原文
 //     「本场战斗自身在场的前10回合」= **战斗累计在场**（kGaiaFieldRoundsKey
 //     soulmark 跨切换保留、ROUND_START 逐轮+1）；登场开启（盘面重开）与战斗累计
 //     在场是两件事，已分离建模（T8371E 差分锁定）。
 //   【口径 D4——2026-11-10 三次订正（旧"阻塞注"作废）】「邪之道：本次在场超过
 //     2回合的精灵」= **攻方**（对手当前宠）**本次登场以来**连续在场 >2 回合
-//     （des 447 原文）。追踪=战斗级 EVENT_SWAP watcher（battleFsm.cpp:1658/1685
-//     **主动中切实际 emit**，首回合房主先登 defer :1648-1660；死亡换宠不 emit，
-//     :640 注）+ ROUND_START 槽变更兜底。旧注「EVENT_SWAP 已声明未 emit、插件
-//     无法观察对手入场、需内核补 emit」**撤回**——那是对 :640 死亡换宠注释的误读。
-//     现实现对手手龄不从盖亚登场重锚（T8377a 锁）；同回合对手中切由 watcher 当场
-//     重锚（T8377b 锁）。残差（如实记档，无内核阻塞）：①对手在盖亚首次登场**前**
-//     已换宠 → 首入场种子取最老估计 entry=0（手龄高估 → 邪道多挡不少挡）；
-//     ②死亡换宠 → 次轮 ROUND_START 兜底重锚（半轮口径，入场部分轮不计）。
+//     （des 447 原文）。实测对手换人后，第三轮来袭
+//     从邪道进天道。追踪换人须包含盖亚在后备时的补位。
 //   【口径 D5】三道抵挡不响应属性直伤（skip_routine_block，J11 记账同款护栏），
 //     只认红伤（isRed）。
 //   【口径 D6——2026-11-10 废除】旧「正交双动作」（2294 翻向 / 本机推道位）被
@@ -64,7 +54,7 @@
 // 固伤/增伤/回血条件翻倍机，无武道子句；五技 229x 全部 4766 独占（monsters.raw_json
 // 现查，4758 不带）——**两形态间无直接联动通道**。真正的机间联动在 4766 自身：
 // 魂 2377 道位机 × J11 姿态机（2292/2293/2294 写 kGaiaStanceKey，本机抵挡回调读
-// 同一槽裁决 抵挡/抵挡+反弹——共享头 gaia_wudao_runtime.h，零新内核通道）。
+// 同一槽裁决 抵挡/承伤并反弹——共享头 gaia_wudao_runtime.h，零新内核通道）。
 // 联动验证走场景 8370 联动腿（2292 改逆转 → 抵挡转反弹；2293 复原 → 回抵挡）。
 //
 // 三查记录（2026-11-10）：①内核 grep 2377 无行为硬编码（effect_info 2377=技能空间
@@ -92,7 +82,7 @@ constexpr int kWatchWiredKey = 990113001;   // plugin_storage：EVENT_SKILL_USED
 // （kOppTrackWiredKey+0 原取 990113002 撞 kWatchWiredKey(…001)+1 → side1 的 rider
 // 永不注册）——段内旗键取**奇偶隔离基距**：watcher 旗 990113001/002、追踪旗
 // 990113003/004，相邻基距至少间隔 side 上限（2）。
-constexpr int kOppTrackWiredKey = 990113003; // plugin_storage：EVENT_SWAP 手龄追踪
+constexpr int kOppTrackWiredKey = 990113003; // plugin_storage：登场追踪
                                             // watcher 已挂旗（战斗级一次，含首入场初始化）
 // tips 字面常量（args 无对应位，D1/D3/D4 口径）：
 constexpr int kBloodWindowRounds = 10;      // 血之道：在场前 10 回合
@@ -166,15 +156,23 @@ void k2377_refresh_opp(BattleContext* ctx, int owner) {
     const int opp = 1 - owner;
     const int cur_slot = ctx->on_stage[opp];
     if (gaia_opp_slot(ctx, owner) != cur_slot) {
-        // 主路径由 EVENT_SWAP watcher 精确重锚；此兜底只接**死亡换宠**（无 emit，
-        // battleFsm.cpp:640 口径）的槽变更——入场轮记为检测轮（半轮口径：死亡换宠
-        // 入场的部分轮不计入手龄，记档）。主动中切时槽相同不会误触发。
+        // 按登场信号登记，未收到信号时才在发现槽变化的回合补记。
         gaia_side_set(ctx, owner, kGaiaOppSlotSideKey, cur_slot);
         gaia_side_set(ctx, owner, kGaiaOppEntrySideKey, ctx->roundCount);
     }
 }
 
 // ── 登场：开启武道（初始血之道）+ 武装抵挡观察者 + 攻击附加 watcher ────────
+bool responds(BattleContext* c, int side, bool crit) {
+    if (!gaia_traj_dao_active(c, side)) return false;
+    switch (gaia_way(c, side)) {
+        case 0: return gaia_soul_int(c, side, kGaiaFieldRoundsKey) <= kBloodWindowRounds;
+        case 1: return stay_rounds(c, gaia_opp_entry_round(c, side)) > kEvilStayThreshold;
+        case 2: return !crit;
+        default: return false;
+    }
+}
+
 EffectResult k2377_enter(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || !g_core || !g_core->pp_restore || !g_core->deal_pink_damage) {
         return EffectResult::kOk;
@@ -193,20 +191,17 @@ EffectResult k2377_enter(BattleContext* ctx, const SoulNodeArgs& a) {
     gaia_pet_set(ctx, owner, kGaiaEntryRoundKey, ctx->roundCount);
     gaia_pet_set(ctx, owner, kGaiaCycleKey, 0);
     // 对手手龄：**不重锚**（des 447 退修点——对手已站 N 轮后我方中切，手龄保留）。
-    // 追踪 = 战斗级 EVENT_SWAP watcher（主动中切有 emit；死亡换宠无 emit 走
-    // ROUND_START 槽变更兜底）。首入场（旗未挂）种子 = **开局轮 0**：开局在场对手
-    // 恒为开局入场（精确）；对手若在我入场前已换宠（引擎无 on_stage_since、swap
-    // 事件先于我 watcher 不存在）→ 取最老估计（邪道多挡不少挡），残差记档。
+    // 主动、驱逐及死亡补位都发 ENTER_STAGE。首次登场前尚未观察到的换人仍用开局轮。
     if (!ctx->plugin_storage.count(kOppTrackWiredKey + owner)) {
         ctx->plugin_storage.emplace(kOppTrackWiredKey + owner, 1);
         gaia_side_set(ctx, owner, kGaiaOppSlotSideKey, ctx->on_stage[1 - owner]);
         gaia_side_set(ctx, owner, kGaiaOppEntrySideKey, 0);   // 开局轮种子（见上注）
         ctx->event_center_.register_watcher(
-            EventType::EVENT_SWAP, owner, ctx->roundCount, /*duration_rounds=*/0,
+            EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
             /*once=*/false,
             [owner](BattleContext* c, const BattleEvent& ev) {
                 if (!c || ev.actor != 1 - owner) {
-                    return;   // 只追踪对手侧中切（emit 时 on_stage 已更新，:1636 注）
+                    return;   // 只追踪对手的入场
                 }
                 gaia_side_set(c, owner, kGaiaOppSlotSideKey, c->on_stage[1 - owner]);
                 gaia_side_set(c, owner, kGaiaOppEntrySideKey, c->roundCount);
@@ -228,6 +223,17 @@ EffectResult k2377_enter(BattleContext* ctx, const SoulNodeArgs& a) {
         *epoch = ctx->pipeline_valid_id[owner];
     }
     const int self = owner;
+    // 盖亚篇 121、163：先手技或挨打都能在本次攻击前衍化，天之道在增伤时判断。
+    ctx->register_damage_effect(
+        DamagePhase::AMP, self, DamageEffectCategory::AMP,
+        [](BattleContext* c, int side) {
+            auto& d = c->resolvedDamage;
+            if (d.attackerId != side || !d.isRed || d.final <= 0 ||
+                !onstage_has_soul_mark(c, side, kMarkId)) return;
+            const int amp = c->getPet(side).soulMark.args.owned_int_args.at(2);
+            const bool heaven = gaia_traj_dao_active(c, side) && gaia_way(c, side) == 2;
+            d.addPct += heaven ? 2 * amp : amp;
+        });
     ctx->register_damage_effect(
         DamagePhase::BLOCK, self, DamageEffectCategory::BLOCK,
         [self](BattleContext* c, int bucket_owner) {
@@ -247,35 +253,16 @@ EffectResult k2377_enter(BattleContext* ctx, const SoulNodeArgs& a) {
             if (d.skip_routine_block) {
                 return;   // 属性直伤不触发抵挡/衍化（D5，J11 记账同款护栏）
             }
-            if (!gaia_traj_dao_active(c, self)) {
-                return;   // 武道被消除（2575 等）→ 抵挡/衍化停止（开启旗缺省 0 与
-                          // 血道 0 值解歧义，2026-11-10 K449 续作）
-            }
-            const int way = gaia_way(c, self);
-            // ── 各道抵挡条件（③④⑤；不中即不触发、照常受伤）──
-            bool trigger = false;
-            if (way == 0) {
-                // 血之道（des 446 现行原文）：「自身抵挡本场战斗自身在场的前10回合
-                // 受到的攻击」——**本场战斗累计在场**（kGaiaFieldRoundsKey，soulmark
-                // 跨切换保留、ROUND_START 逐轮 +1），非本次登场窗。2026-11-10 修正
-                // 旧 D3 误读（原文无「本次登场」字样）。
-                trigger = gaia_soul_int(c, self, kGaiaFieldRoundsKey) <= kBloodWindowRounds;
-            } else if (way == 1) {
-                // 邪之道：攻方（对手当前宠）本次在场超过 2 回合（D4）
-                const int opp_entry = gaia_opp_entry_round(c, self);
-                trigger = stay_rounds(c, opp_entry) > kEvilStayThreshold;
-            } else if (way == 2) {
-                // 天之道：抵挡非致命一击（暴击穿透）
-                trigger = !d.isCrit;
-            }
-            if (!trigger) {
+            if (!responds(c, self, d.isCrit)) return;
+            const int blocked = d.final;
+            if (gaia_stance(c, self) == 1) {
+                g_core->deal_pink_damage(c, 1 - self, blocked, DamageKind::PERCENT_VALUE, self);
+                gaia_wudao_evolve(c, self, g_core->stat_change, g_core->pp_restore);
                 return;
             }
-            // ── ⑥ 逆转轨迹（联动面）：读 J11 姿态槽——逆转档抵挡转反弹（D2）──
-            const int blocked = d.final;   // 挡前快照（反弹额）
-            if (gaia_stance(c, self) == 1 && d.attackerId >= 0 && d.attackerId <= 1) {
-                g_core->deal_pink_damage(c, d.attackerId, blocked,
-                                         DamageKind::PERCENT_VALUE, self);
+            // 首次出招前也可能先被攻击。尚未安装技能侧挡伤监听时直接记账，避免重复。
+            if (gaia_stance(c, self) == 0 && !gaia_pet_int(c, self, kGaiaArmedKey)) {
+                gaia_pet_set(c, self, kGaiaAccountKey, gaia_pet_int(c, self, kGaiaAccountKey) + blocked);
             }
             // 抵挡落地：133 同位全字段清零（下游不读幻影伤害）
             d.base = 0;
@@ -292,6 +279,17 @@ EffectResult k2377_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                                     g_core ? g_core->stat_change : nullptr,
                                     g_core ? g_core->pp_restore : nullptr);
         });
+    // 实测：神罡真正挡住时不进红伤管线，仍按三道条件衍化。
+    // 被穿时由伤害管线处理，不能在两个节点各推进一次。
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_SKILL_ARMOR_RESOLVED, owner, ctx->roundCount, 0, false,
+        [owner](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor == owner && ev.target == 1 - owner && ev.amount == 2301 && ev.blocked &&
+                !c->is_boss_challenge && onstage_has_soul_mark(c, owner, kMarkId) &&
+                responds(c, owner, c->crit_happened[1-owner])) {
+                gaia_wudao_evolve(c, owner, g_core->stat_change, g_core->pp_restore);
+            }
+        }, WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], kMarkId);
     // ③ 攻击附加 watcher（②「自身使用技能时附加对手最大体力1/6的百分比伤害」）：
     //    TEAM 作用域战斗级一次（K341 同款——重复登场不叠加，旗在 plugin_storage）。
     if (!ctx->plugin_storage.count(kWatchWiredKey + owner)) {
@@ -319,10 +317,9 @@ EffectResult k2377_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 }
                 // 使用技能附加：②原文**无条件基础值**（1/6）+「自身处于邪之道时
                 // 效果翻倍」（基础/翻倍拆分，翻倍判 active——同前注）。
-                int rider = opp_max_hp(c, owner) / denom;
-                if (gaia_traj_dao_active(c, owner) && gaia_way(c, owner) == 1) {
-                    rider *= 2;   // 邪之道翻倍（②）
-                }
+                // 盖亚篇 23–24：邪道与血道都是 1/3，只舍一次小数。
+                const bool evil = gaia_traj_dao_active(c, owner) && gaia_way(c, owner) == 1;
+                const int rider = int(1LL * opp_max_hp(c, owner) * (evil ? 2 : 1) / denom);
                 if (rider > 0) {
                     g_core->deal_pink_damage(c, 1 - owner, rider,
                                              DamageKind::PERCENT_VALUE, owner);
@@ -333,8 +330,7 @@ EffectResult k2377_enter(BattleContext* ctx, const SoulNodeArgs& a) {
     return EffectResult::kOk;
 }
 
-// ── 回合开始：攻击伤害 +{2}%（天之道翻倍）重写 AMP 加算通道（J11 2291 同窗法）
-//    + 对手在场追踪刷新（D4）───────────────────────────────────────────────
+// 回合开始只更新在场回合数。
 EffectResult k2377_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -348,18 +344,6 @@ EffectResult k2377_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
     // 逐轮 +1，soulmark 跨切换保留——「换宠不清累计」与「登场盘面重开」两件事。
     gaia_soul_set(ctx, owner, kGaiaFieldRoundsKey,
                   gaia_soul_int(ctx, owner, kGaiaFieldRoundsKey) + 1);
-    // 攻击伤害提升：②原文先给**无条件基础值**（+50%）再「自身处于天之道时效果
-    // 翻倍」——基础/道位翻倍拆分（主会话实锤：消除武道≠消除整个魂印；翻倍判
-    // active，防缺省 way=0 在未开启时冒充血道翻倍）。
-    const HostRow row = host_row(ctx, a, kMarkId);
-    const int amp = db_at(row, 2, 50);   // db[2]=50
-    if (amp <= 0) {
-        return EffectResult::kOk;
-    }
-    ctx->ws.damage_add_pct[owner] += amp;
-    if (gaia_traj_dao_active(ctx, owner) && gaia_way(ctx, owner) == 2) {
-        ctx->ws.damage_add_pct[owner] += amp;   // 天之道翻倍
-    }
     return EffectResult::kOk;
 }
 
@@ -385,10 +369,8 @@ EffectResult k2377_round_end_heal(BattleContext* ctx, const SoulNodeArgs& a) {
     // （基础/翻倍拆分，翻倍判 active——同 round_start 注）。
     const int max_hp = std::max(
         1, ctx->getPet(owner).numericalBase[NumericalPropertyIndex::HP]);
-    int amount = max_hp / denom;
-    if (gaia_traj_dao_active(ctx, owner) && gaia_way(ctx, owner) == 0) {
-        amount *= 2;   // 血之道翻倍（②）
-    }
+    const bool blood = gaia_traj_dao_active(ctx, owner) && gaia_way(ctx, owner) == 0;
+    const int amount = int(1LL * max_hp * (blood ? 2 : 1) / denom);
     if (amount > 0) {
         (void)g_core->heal_amount(ctx, owner, amount);
     }

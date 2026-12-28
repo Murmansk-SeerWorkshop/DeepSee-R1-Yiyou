@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K427 · 瑞亚 4888 补散批 —— 段外载体散号 517/574/1625/2205 四宏
 // （看板 K427，a01-k427 2026-11-07，worktree ~/.agent-workspaces/workspaces/sbs-local/k427，
 //  分支 feat/k427；场景号段 8110-8119，场景 test/scenario/scenario_8110_ruiya_pool.cpp。
@@ -85,12 +86,7 @@
 //       模板无条件限定词；与 1275 的"弱化劈裂条件凭证"**有意不同**：1275 两层是官方
 //       实测合同，574 无官方实测按模板字面全额授予，SOP §三.7 必中语义兜底）+
 //       ws.must_crit=true（"必定打出致命一击"，must_crit 单列通道 crit_rate=0 也必暴）。
-//     · 消费口径 = 1275 官方实测档：真正出手（SELECT_SKILL 且未被控拦下）即耗整束
-//       ——嗑药/切换/被控不武装不消耗（used_skill_this_round 门 + armed roundCount 门
-//       ——自爆当轮不消费：grant 发生在本轮 MOVE_RIGHT 之后，armed 永不等于本轮）。
-//       记档两处保守档：①"下次命中的攻击技能"的 crit 在属性技出手轮不保留（整束
-//       同耗，1275 同款——无 hit-detect 机器可复用，私造即违规）；②攻击 miss 轮
-//       crit 同耗（"下次命中"字面语义要求 miss 保留，留官方对账翻案）。
+//     · 574 前两项在使用技能后消耗，必暴只在命中攻击后消耗（15505）。
 //     · 接线（1275 同款）：MOVE_RIGHT 单态（该态双 side 全跑，battleFsm.cpp:1731）+
 //       FIRST/SECOND AFTER_ACTION 双态（robotId 键控、只有行动方那条跑）+ ENTER_STAGE
 //       TEAM watcher 登场重挂（tick 锚注册者 epoch——1275 场景 781 实测教训：施放者
@@ -137,15 +133,13 @@
 //        （ApplyAnomalyResult；-1=目标已倒整条跳过）
 //   574  1005740000+owner*16+s：s0 传承剩余次数 / s1 本轮武装回合（-1=未武装，
 //        消费时复位）/ s2 接线标记 / s3 本轮 crit 武装位（与 s1 同步复位）/
-//        s4 自爆执行位 / s5 累计消费次数
+//        s4 自爆执行位 / s5 累计消费次数 / s6 必暴剩余次数
 //   1625 1016250000+owner*16+s：s0 阈值（{0} 行参消费钉）/ s1 本次 final 伤害 /
 //        s2 roll 落地（1/0；-1=门闭未掷）/ s3 已消费 bonus（{2} 行参消费钉）
 //   2205 1022050000+owner*16+s：s0 门（0/1）/ s1 写入倍率×1000 / s2 在场宠携带位
 //        （0/1）/ s3 carry 武装标记
 //
 // 遗留记档（不产码）：
-//   - 574 的"下次命中的攻击技能"命中保留语义（miss/属性技轮 crit 不保留）——保守档，
-//     留官方对账翻案（见形态裁决）；翻案改法 = AFTER_ACTION 探针读 hit 台账分束消费。
 //   - 2205 的受击方向不实现（自伤向，见形态裁决③）；额外行动段（EXTRA_ACTION 桶）
 //     不武装 tick——v1 覆盖主行动，留对账。
 //   - 517 载体 33664 枯枝沙尘暴切片缺参（945 吃 1 参后仅剩 2）——官方数据面问题，
@@ -253,15 +247,14 @@ EffectResult k427_574_move_right_tick(BattleContext* ctx, const EffectArgs& args
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    if (storage_int_local(ctx, key574(owner, 0)) <= 0) {
-        return EffectResult::kOk;   // 次数耗尽/未授予
+    bool fast = storage_int_local(ctx, key574(owner, 0)) > 0;
+    bool critical = storage_int_local(ctx, key574(owner, 6)) > 0;
+    if ((!fast && !critical) || !used_skill_this_round(ctx, owner)) return EffectResult::kOk;
+    if (fast) {
+        ctx->ws.guaranteed_first[owner] = std::max(1, ctx->ws.guaranteed_first[owner]);
+        ctx->ws.must_hit_grant[owner] = true;
     }
-    if (!used_skill_this_round(ctx, owner)) {
-        return EffectResult::kOk;   // 嗑药/切换回合：不武装也不消耗
-    }
-    ctx->ws.guaranteed_first[owner] = 1;      // 必先 tier1（"必定先手"）
-    ctx->ws.must_crit[owner] = true;          // 必定暴击（must_crit 单列通道）
-    ctx->ws.must_hit_grant[owner] = true;     // 必定命中（81 必中族 plain 凭证）
+    if (critical) ctx->ws.must_crit[owner] = true;
     set_storage_int_local(ctx, key574(owner, 1), ctx->roundCount);
     set_storage_int_local(ctx, key574(owner, 3), 1);
     return EffectResult::kOk;
@@ -289,6 +282,10 @@ EffectResult k427_574_after_action_tick(BattleContext* ctx, const EffectArgs& ar
     if (!used_skill_this_round(ctx, owner)) {
         return EffectResult::kOk;   // 被控无法出手 → 不消耗
     }
+    const int critical = storage_int_local(ctx, key574(owner, 6));
+    if (critical > 0 && executed_skill_is_attack(ctx, owner) &&
+        ctx->ws.skill_exec_result[owner] != SkillExecResult::SKILL_INVALID)
+        set_storage_int_local(ctx, key574(owner, 6), critical - 1);
     const int charges = storage_int_local(ctx, key574(owner, 0));
     if (charges > 0) {
         set_storage_int_local(ctx, key574(owner, 0), charges - 1);
@@ -346,6 +343,7 @@ EffectResult effect_574_consume_hp_next_voucher(BattleContext* ctx,
     // ② 凭证挂账（可累计：连用两次 = 2 次，字面"下次"逐次成立）。
     const int charges = storage_int_local(ctx, key574(owner, 0), 0);
     set_storage_int_local(ctx, key574(owner, 0), charges + 1);
+    set_storage_int_local(ctx, key574(owner, 6), storage_int_local(ctx, key574(owner, 6)) + 1);
     // ③ 自爆（59/753/1276 直系契约：hp=0 → defeat_pet(HP_CONSUME)，穿残留免死、
     //    actor=对手；已死（反弹/反伤）→ 自爆无从谈起，凭证保留）。
     const int slot = ctx->on_stage[owner];
@@ -523,3 +521,6 @@ SKILL_EFFECT(574, effect_574_consume_hp_next_voucher)
 SKILL_EFFECT(1625, effect_1625_damage_high_stats_up)
 SKILL_EFFECT(2205, effect_2205_restraint_max_when_anomaly)
 CARRY_EFFECT(2205, carry_2205_arm_restraint_tick)
+
+STATE_DISPLAY(1005740006,"传承必暴 P0","int")
+STATE_DISPLAY(1005740022,"传承必暴 P1","int")

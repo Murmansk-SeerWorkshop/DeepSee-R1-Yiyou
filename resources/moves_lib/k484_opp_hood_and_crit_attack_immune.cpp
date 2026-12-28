@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K484 · 对手护罩 + 暴击免疫两族 —— 1939×4 + 2334×4（2026-11-19，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k484，分支 feat/k484，基点 7968ed04
 // 含 K461-K483 主线实现；场景 test/scenario/scenario_8710_k484.cpp，号段 8710-8719）
@@ -255,12 +256,9 @@ EffectResult k484_2334_grant_tick(BattleContext* ctx, const EffectArgs& args) {
     if (self < 0 || self > 1 || opp < 0 || opp > 1 || rounds <= 0) {
         return EffectResult::kOk;
     }
-    ctx->grant_immunity(self, ImmunityType::DAMAGE, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/rounds,
-                        /*source_id=*/2334, /*soul_immunity=*/false,
-                        EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/2334,
-                        /*tier=*/ImmunityTier::Modern);
+    // 词条 318、433、560：免疫攻击在命中效果前判无效，裸免攻被穿不消耗。
+    g_core->seal_skill(ctx, self, 1 - self, 2334, false, true, 0, rounds,
+                       true, -1, EffectScope::ON_STAGE, false, 100, false);
     set_storage_int_local(ctx, audit_key_of(k2334AuditBase, self, 5),
                           storage_int_local(ctx, audit_key_of(k2334AuditBase, self, 5)) + 1);
     set_storage_int_local(ctx, audit_key_of(k2334AuditBase, self, 6), ctx->roundCount);

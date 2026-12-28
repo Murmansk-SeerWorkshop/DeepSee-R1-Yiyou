@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // F6 · 受击响应族 —— 817×34 / 897×32 / 850×29 / 68×33（2026-09-29，worktree ../agents/f6）
 //
 // 家族语义："挨打之后的响应"——四条模板各有独立通道，全部纯插件可达、不改内核：
@@ -5,19 +6,9 @@
 // 817（args_num=1）"{0}回合内受到攻击则对手下回合受到的伤害翻倍"：
 //   - 受击 watcher（EVENT_TAKE_DAMAGE，E12/1188 同款；"受攻击"= damage_kind==NORMAL，
 //     粉伤 tick/真伤/属性直伤不算——E12 口径）；
-//   - 触发 → 对**攻击者**授 NextRounds 1 回合窗口（"下回合"= NextRounds 起点，1010 同款），
-//     ROUND_START tick 把对手的**受伤**翻倍：`ws.damage_reduce_add[attacker]` 首空槽写
-//     **-100**（默认 REDUCE_PCT 回调读 → applyDamageReduction 的 add 钳底恰为 -100
-//     = ×2 整倍；同回合多次受击多窗叠加也在钳底封顶，不会超翻倍——"翻倍"即上限）。
-//   - ⚠️ 口径记档（与协调者指令的工具提示有偏差，按官方语义落）：指令写的是
-//     "对攻击者授 damage_add_pct += 100（1010 tick 同款）"——但 `damage_add_pct[X]` 是
-//     **X 造成伤害**的 AMP 通道（bucket_owner==attackerId 才生效），写攻击者会把官方语义
-//     反转成"对手下回合**造成**的伤害翻倍"（自残 debuff）。官方模板（effect_info）、看板行
-//     （"受击→对手下回合受伤翻倍"）、全部 34 载体的 info 文案（"受到攻击则对手受到的伤害
-//     翻倍"，如嗜血之心 24684/神秘玩偶 26548）三处一致为**对手（=攻击者）受到的伤害翻倍**
-//     → 按 receive-side 通道落地（damage_reduce_add 是减伤槽、负值即受伤放大，
-//     Calculation 的 ±100 钳位天然就是为该用法留的），**窗口 owner 按指令挂在攻击者身上**
-//     （破甲标记随攻击者走：换宠/死亡即失）。
+//   - 触发 → 施放方名下授 NextRounds 1 回合窗口，ROUND_START tick 调 amp_extra：打攻击者的
+//     红伤独立乘 2（《讳迹·米修莉》M5-3「乘算 ×2」），不和攻击者的百分比减伤相加。
+//     没写绑对手的绑施放方自己：对手换下仍在，施放方下场或被断回合即没。
 //   - 实例：重力反转 24362 [3]、嗜血之心 24684 [3]（全库 34 载体）。
 // 897（args_num=2）"未击败对手则令自身下{0}次受到的攻击伤害额外减少{1}%"：
 //   - "未击败"在伤害落地后才可知 → AFTER_ACTION 桥（1218/1307 判据：对手在场 hp>0）。
@@ -58,6 +49,8 @@
 // 场景回归：test/scenario/scenario_660_onhit_family.cpp。
 
 #include "common.h"
+#include "limited_skill.h"
+#include "counted_damage.h"
 
 #include <memory>
 
@@ -82,7 +75,7 @@ int bucket_acting_side(const BattleContext* ctx) {
     }
 }
 
-// ── 817 共用：把"攻击者下回合受伤翻倍"写进对手减伤槽的负值（REDUCE_PCT 默认回调读）──
+// ── 817 共用：攻击者下回合受到的攻击伤害翻倍 ＝ 另一方打它独立乘 2（776、789 同款）──
 EffectResult effect_817_vulnerable_mark_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 1) {
         return EffectResult::kOk;
@@ -91,13 +84,7 @@ EffectResult effect_817_vulnerable_mark_tick(BattleContext* ctx, const EffectArg
     if (marked < 0 || marked > 1) {
         return EffectResult::kOk;
     }
-    int(&slots)[4] = ctx->ws.damage_reduce_add[marked];
-    for (int i = 0; i < 4; ++i) {
-        if (slots[i] == 0) {
-            slots[i] = -100;   // applyDamageReduction add 钳底 -100 = ×2（"翻倍"上限）
-            break;
-        }
-    }
+    amp_extra(ctx, 1 - marked, 100);   // 翻倍独立乘 2，不和对手的减伤相加
     return EffectResult::kOk;
 }
 
@@ -109,49 +96,25 @@ EffectResult effect_817_onhit_vulnerable_window(BattleContext* ctx, const Effect
     const int self = args.int_args[0];
     const int rounds = args.int_args[2];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && rounds > 0, 817, args, "需要 rounds>0");
-    // 受击 watcher：{0} 回合窗口（InRounds 含当回合，462/1188 同款注册法），TEAM 作用域。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
+    // 817 属本次在场，受击窗可被断，后手施放从下一轮开始。
+    limited_skill::during(ctx,self,817,limited_skill::kAttackedEvents,rounds,
         [self](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != self) {
+            if (!limited_skill::attacked(c, ev, self, 817)) {
                 return;
             }
-            // "受攻击" = 红伤（E12 damage_kind 口径；tick/真伤/属性直伤不触发）。
-            if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL) || ev.amount <= 0) {
-                return;
-            }
-            const int actor = ev.actor;
-            if (actor < 0 || actor > 1 || actor == self) {
-                return;   // 自伤不构成"受到攻击"（不给自己发破甲标记）
-            }
-            // 对攻击者授 NextRounds 1 回合窗口（"下回合"= NextRounds 起点）；
-            // 标记 owner=攻击者——换宠/死亡窗口随破甲标记失效。
-            register_next_rounds_effect(c, State::BATTLE_ROUND_START, actor, 817,
-                                        /*rounds=*/1, {actor, 1 - actor},
+            // 对攻击者授 NextRounds 1 回合窗口（"下回合"= NextRounds 起点）。原文没写绑对手，
+            // 按对战约定「没有额外说明的绑施放方自己」：对手换下、被断回合都不影响。
+            register_next_rounds_effect(c, State::BATTLE_ROUND_START, self, 817,
+                                        /*rounds=*/1, {ev.actor, self},
                                         &effect_817_vulnerable_mark_tick);
-        },
-        WatcherScope::TEAM);
+        });
     return EffectResult::kOk;
 }
 
 // ── 897 共用：次数型"受到的攻击伤害额外减少{1}%"（REDUCE_PCT 回调，1984 同公式）──
-// 计数放 shared_ptr（std::function 要求可拷贝，811 先例）。
+// 计数在本次在场内刷新。
 EffectResult effect_897_arm_counted_reduce(BattleContext* ctx, int self, int times, int pct) {
-    auto counts = std::make_shared<int>(times);
-    ctx->register_damage_effect(
-        DamagePhase::REDUCE_PCT, self, DamageEffectCategory::MITIGATE,
-        [self, pct, counts](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner != self || *counts <= 0) {
-                return;
-            }
-            DamageSnapshot& d = c->resolvedDamage;
-            // 只管"自己受到的攻击红伤"（非属性直伤，1984 同判据）。
-            if (d.defenderId != self || !d.isRed || d.isDirect || d.final <= 0) {
-                return;
-            }
-            --*counts;   // 按次消费（final<=0 的空担不消费——没"受到"就不算一次）
-            d.final -= d.final * pct / 100;
-        });
+    counted_damage::reduce<897>(ctx, self, times, pct);
     return EffectResult::kOk;
 }
 
@@ -286,3 +249,6 @@ SKILL_EFFECT(817, effect_817_onhit_vulnerable_window)
 SKILL_EFFECT(897, effect_897_no_kill_counted_reduce)
 SKILL_EFFECT(850, effect_850_chance_immune_window)
 SKILL_EFFECT(68, effect_68_lethal_residue_window)
+
+namespace { constexpr int kCharges897 = counted_damage::key(897); }
+STATE_DISPLAY_FN(kCharges897, "未击败减伤剩余次数", counted_damage::display)

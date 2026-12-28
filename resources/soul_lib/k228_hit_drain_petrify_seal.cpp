@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K228 受击吸强/石化/封属复合族 —— effect 1456（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 1456，2026-10-08）：
@@ -43,6 +44,7 @@
 // 场景回归：test/scenario/scenario_3720_hit_drain_petrify_seal.cpp（号段 3720-3729）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -174,7 +176,7 @@ EffectResult k228_1456_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                     wctx, ev.actor, static_cast<int>(AbnormalStatusId::Petrify),
                     random_anomaly_duration(), owner, row.petrify_pct,
                     ChanceSource::SoulMark);
-                if (r == ApplyAnomalyResult::ROLL_FAILED) {
+                if (!anomaly_triggered(r)) {
                     wctx->plugin_storage[kLedgerSealBase + owner] =
                         wctx->roundCount + row.seal_rounds;
                 }

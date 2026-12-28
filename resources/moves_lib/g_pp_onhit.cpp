@@ -1,13 +1,14 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // G 组 · G6 PP 受击族 —— 780×29（2026-09-29，worktree ../agents/g6）
 //
 // 780（args_num=3）"{0}回合内受到攻击则{1}%令对手随机{2}个技能PP值归零"：
 //   - 直系 = F10 716（f_misc_family.cpp effect_716_pp_zero_window）：受击 watcher
-//    （EVENT_TAKE_DAMAGE + damage_kind==NORMAL 红伤判据 + TEAM scope——817/716 同款）
+//    （limited_skill::during + attacked：施放方下场或被断回合即停，817 同款）
 //     → **roll_percent({1}) 概率门**（与 716 的唯一差异）→ 随机 {2} 个技能槽 pp 归零
 //    （pp_zero_slot 原语 + 部分 Fisher-Yates 抽不重复槽位，716 逐字复用）。
 //   - 官方字面省略"自身"主语，窗口挂在自身上（对手的攻击打过来即触发）；与 716 一样
-//     载体几乎全是属性技（自身不掉血也照样挂窗——"受到攻击"= 挨红伤，属性技对手打不动
+//     载体几乎全是属性技（自身不掉血也照样挂窗——"受到攻击"= 被攻击技能打中，0 伤害也算，属性技对手打不动
 //     自己时本效果本就不触发，符合字面）。唯一攻击技载体 35816 降维光线同 handler。
 //   - 粉伤 tick/真伤/属性直伤不算"受到攻击"（E12 damage_kind 口径，817/716 同判据；
 //     与 scenario_660 T1 同一过滤分支，粉伤对照记档不单测）。
@@ -36,6 +37,7 @@
 // 50% 门 24119 多局种子扫描统计带 + 不受击对照）。
 
 #include "common.h"
+#include "limited_skill.h"
 
 #include <numeric>
 #include <vector>
@@ -58,20 +60,12 @@ EffectResult effect_780_onhit_pp_zero_window(BattleContext* ctx, const EffectArg
     const int count = args.int_args[4];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && rounds > 0 && count > 0, 780, args,
                      "需要 rounds>0 且 count>0");
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, rounds, /*once=*/false,
+    limited_skill::during(ctx, owner, 780, limited_skill::kAttackedEvents, rounds,
         [owner, chance, count](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != owner) {
-                return;
-            }
-            // "受到攻击" = 红伤（E12 口径；粉伤 tick/真伤/属性直伤不算）。
-            if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL) || ev.amount <= 0) {
+            if (!limited_skill::attacked(c, ev, owner, 780)) {
                 return;
             }
             const int attacker = ev.actor;
-            if (attacker < 0 || attacker > 1 || attacker == owner) {
-                return;
-            }
             if (!roll_skill_percent(*c, 780, 0, owner, attacker, chance)) {
                 return;   // {1}% 概率门（与 716 的唯一差异）
             }
@@ -92,8 +86,7 @@ EffectResult effect_780_onhit_pp_zero_window(BattleContext* ctx, const EffectArg
                 (void)g_core->pp_zero_slot(c, attacker, idx[static_cast<std::size_t>(i)],
                                            owner);
             }
-        },
-        WatcherScope::TEAM);   // 跨回合 watcher 必须 TEAM（常识速查 §五）
+        });
     return EffectResult::kOk;
 }
 

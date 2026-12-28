@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+// 规则依据：术语八。弹弱成功后己方弱化重置。
 // 场景 164：斯布林蒂 4600 技能组缺口（三）—— 反馈/镜像/清场族
 //（moves_lib/batch_c_skills.cpp，2026-09-27）
 //
@@ -93,7 +95,7 @@ int main() {
         b.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 0);
         b.drive();
         CHECK_EQ(ctx.ability_levels[1][0], -2, "T2 核心：下降反馈 → 对手攻击-2");
-        CHECK_EQ(ctx.ability_levels[0][0], -2, "T2 反馈成功 → 自身下降保留（不清除）");
+        CHECK_EQ(ctx.ability_levels[0][0], 0, "T2 反馈成功 → 自身下降重置");
         CHECK(ctx.has_active_abnormal_status(1, 8),
               "T2 核心：1447 满血（>1/2）→ 100% 令对手睡眠");
         std::cout << "  [T2] 1192 反馈成功 + 1447 睡眠 通过\n";
@@ -147,14 +149,14 @@ int main() {
         b.start();
         BattleContext& ctx = b.ctx();
         ctx.getPet(0).hp = 30000;           // 低于 1/2
-        ctx.getPet(0).skills[0].power = 0;  // 主伤钳小： foe 掉血 = 固伤 70000 + 红伤(1~2)
+        ctx.getPet(0).skills[0].power = 0;  // 0 威力不造成主伤：foe 掉血 = 固伤 70000
         b.submit_operation(0, BattleFsm::ActionType::SELECT_SKILL, 0);
         b.submit_operation(1, BattleFsm::ActionType::SELECT_SKILL, 0);
         b.drive();
         CHECK_EQ(ctx.getPet(0).hp, 100000, "T5 核心：恢复自身全部体力");
         const int foe_loss = 100000 - ctx.getPet(1).hp;
-        CHECK(foe_loss >= 70000 + 1 && foe_loss <= 70000 + 2,
-              "T5 核心：等量固定伤害 70000 + 主伤 1~2（红伤随机因子）");
+        CHECK_EQ(foe_loss, 70000,
+              "T5 核心：等量固定伤害 70000（0 威力无主伤）");
         std::cout << "  [T5] 1135 回满+等量固伤 通过\n";
     }
 

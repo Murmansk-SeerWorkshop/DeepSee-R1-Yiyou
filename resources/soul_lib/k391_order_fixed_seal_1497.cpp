@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K391 先后手固伤变档+阈值封技族 —— effect 1497（1 宏 / 2 行）
 //（缚影·炼狱魔神 3907 row1174 args[300,400,50,60,300,1] 本体 + row1365
 //  args[300,450,50,65,300,1] 伙伴行——高体变档 400→450 / 60→65% 差异；
@@ -127,7 +128,7 @@ EffectResult k391_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             const int until = flag_of(c, kUntilKeyBase + owner);
             const int stamp = flag_of(c, kStampKeyBase + owner);
             if (stamp > 0 && until > 0 && c->roundCount == until) {
-                d.final = d.final * (100 - stamp) / 100;
+                d.reduce_general(stamp);
             }
         });
     if (seal_threshold > 0) {

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // 场景 153：艾丽娅 3403 技能组（2026-09-27）
 //
@@ -13,6 +14,7 @@
 // 1176 的概率分支（30%/25%）依赖固定 srand 序列——断言写成分支相容：命中倍率分支
 // 看 AMP_EXTRA 槽、未命中分支看附加固伤，两者必居其一且数值自洽。
 #include <cstdlib>
+#include <nlohmann/json.hpp>
 #include <iostream>
 
 #include <abnormal-system/abnormal-types.h>
@@ -95,29 +97,33 @@ int main() {
         std::cout << "  [T1] 羁绊缔结 788+626 通过\n";
     }
 
-    //========== T2 迅捷浮影：606[0] 体力高于对手 → 威力翻倍 ==========
+    // T2 《术语一览·六①》:161–163，606[0] 严格高于才乘二。比较同种子实际扣血，面板威力始终 130。
     {
-        // 对照：双方满体力（相等不算"高于"）→ 威力不变
-        int base_view = -1;
-        {
-            ScenarioBattle b(scenario::make_party(aliya(30908)),
-                             scenario::make_party(foe_pet()));
+        auto hit = [](int foe_hp) {
+            ScenarioBattle b(scenario::make_party(aliya(30908)), scenario::make_party(foe_pet(foe_hp)));
+            b.ctx().seed_rng(20260927);
             b.start();
-            BattleContext& ctx = b.ctx();
-            use0(b, /*foe_slot=*/2);
-            base_view = ctx.ws.skill_power_view[0];
-            CHECK_EQ(base_view, 130, "T2 对照：体力不高于对手 → 威力视图 130");
-        }
-        // 守方残血 → 翻倍 260
-        ScenarioBattle b(scenario::make_party(aliya(30908)),
-                         scenario::make_party(foe_pet()));
+            use0(b, 2);
+            const auto board = nlohmann::json::parse(b.ctx().getFullStateJson());
+            CHECK_EQ(board.at("player0").at("party").at(0).at("skills").at(0).at("power").get<int>(),
+                     130, "T2 迅捷浮影面板威力不变");
+            return foe_hp - board.at("player1").at("party").at(0).at("hp").get<int>();
+        };
+        const int equal = hit(3000), lower = hit(4000), higher = hit(2999);
+        CHECK(equal > 0, "T2 对照必须命中");
+        CHECK_EQ(lower, equal, "T2 体力低于和持平都不加伤");
+        CHECK_EQ(higher, 2 * equal, "T2 体力高于对手，红伤独立乘二");
+        // 原 T2 的 500 残血局再走一次，保留原 4000 上限。另用上面的非致死局检查完整倍率。
+        ScenarioBattle b(scenario::make_party(aliya(30908)), scenario::make_party(foe_pet()));
+        b.ctx().seed_rng(20260927);
         b.start();
-        BattleContext& ctx = b.ctx();
-        ctx.getPet(1).hp = 500;
-        use0(b, /*foe_slot=*/2);
-        CHECK_EQ(ctx.ws.skill_power_view[0], base_view * 2,
-                 "T2 体力高于对手：威力视图翻倍（变威力）");
-        std::cout << "  [T2] 迅捷浮影 606 通过\n";
+        b.ctx().getPet(1).hp = 500;
+        use0(b, 2);
+        auto board = nlohmann::json::parse(b.ctx().getFullStateJson());
+        CHECK_EQ(board.at("player0").at("party").at(0).at("skills").at(0).at("power").get<int>(),
+                 130, "T2 残血时也不改面板威力");
+        CHECK_EQ(board.at("player1").at("party").at(0).at("hp").get<int>(), 0, "T2 残血目标倒下");
+        std::cout << "  [T2] 606 低/等/高 " << lower << "/" << equal << "/" << higher << std::endl;
     }
 
     //========== T3 精灵之助：1039 每回合用技能回 1/3（低血直接回满）==========

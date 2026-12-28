@@ -1,9 +1,18 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef BATTLE_WORKSPACE_H
 #define BATTLE_WORKSPACE_H
 
+#include <algorithm>
+#include <array>
+#include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
+#include <numeric>
 #include <ostream>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include <effects/effect.h>
 #include <effects/pink_damage_pipeline.h>
 #include <entities/numerical-properties.h>
@@ -48,7 +57,78 @@ struct DamageSnapshot {
     // 本笔若是**属性伤害**，记它声明的系别（组件对，如 次元·龙 = {17,15}）；否则 {0,0}。
     // 供"非本系抵挡"一类**系别条件**的 BLOCK 条目作判据。
     int attribute_element[2] = {0, 0};
+
+    // ── 百分比减伤（REDUCE_PCT 阶段；参考资料 glossary/09 §二）─────────────────
+    // 「受到的攻击伤害减少 n%」= 通用减伤，相加后限在 ±100%；
+    // 「额外减少 n%」= 非通用减伤，与通用减伤及彼此独立累乘。
+    // 全部合成一个比例后只取整一次，舍的是减去的那部分；易伤舍的是加上的那部分。
+    void begin_reduction();
+    void reduce_general(int pct);
+    void reduce_extra(int pct);
+    void reduce_extra_fraction(int paid, int total);
+
+private:
+    void rebase_reduction();
+    void apply_reduction();
+    int reduce_from_ = 0;      // 参与合成的原值
+    int reduced_ = 0;          // 上次合成的结果；final 被别处改过就从新值起算
+    int64_t general_pct_ = 0;
+    int64_t extra_num_ = 1;
+    int64_t extra_den_ = 1;
 };
+
+// 插件只链接头文件里的内联函数（主程序不导出符号），所以实现放在这里。
+inline void DamageSnapshot::begin_reduction() {
+    reduce_from_ = reduced_ = final;
+    general_pct_ = 0;
+    extra_num_ = extra_den_ = 1;
+}
+
+inline void DamageSnapshot::rebase_reduction() {
+    if (final != reduced_) {
+        begin_reduction();
+    }
+}
+
+inline void DamageSnapshot::reduce_general(int pct) {
+    rebase_reduction();
+    general_pct_ += pct;
+    apply_reduction();
+}
+
+inline void DamageSnapshot::reduce_extra(int pct) {
+    reduce_extra_fraction(std::clamp(pct, -100, 100), 100);
+}
+
+// 辛等按实际支付点数分担。不要先转成整数百分比，也不要在其余减伤前扣一次整数。
+inline void DamageSnapshot::reduce_extra_fraction(int paid, int total) {
+    if (total <= 0 || paid < -total || paid > total)
+        throw std::invalid_argument("额外减伤分数超出范围");
+    rebase_reduction();
+    int64_t num = static_cast<int64_t>(total) - paid, den = total;
+    const auto common = std::gcd(num, den);
+    num /= common;
+    den /= common;
+    const auto cross_num = std::gcd(num, extra_den_);
+    const auto cross_den = std::gcd(den, extra_num_);
+    if (__builtin_mul_overflow(extra_num_ / cross_den, num / cross_num, &extra_num_)
+        || __builtin_mul_overflow(extra_den_ / cross_num, den / cross_den, &extra_den_)) {
+        throw std::overflow_error("额外减伤连乘超出范围");
+    }
+    apply_reduction();
+}
+
+inline void DamageSnapshot::apply_reduction() {
+    const __int128 num =
+        static_cast<__int128>(100 - std::clamp<int64_t>(general_pct_, -100, 100)) * extra_num_;
+    const __int128 den = static_cast<__int128>(100) * extra_den_;
+    const __int128 value =
+        (reduce_from_ * num + (num < den ? den - 1 : 0)) / den;
+    if (value > std::numeric_limits<int>::max()) {
+        throw std::overflow_error("百分比减伤后超出 int 范围");
+    }
+    reduced_ = final = reduce_from_ <= 0 || num == 0 ? 0 : static_cast<int>(value);
+}
 
 /**
  * SkillView - 技能视图槽（带"变威力"触发标记）。**威力**与**连击次数**共用这一个类型。
@@ -76,15 +156,16 @@ struct DamageSnapshot {
 struct SkillView {
     int value = -1;
     bool rewritten = false;
+    double fraction = 0.0;   // 打底时 value 装不下的小数（烧伤减半 85→42.5），只给伤害公式用
 
     // 效果侧写入（`ws.skill_power_view[owner] = x` / `+= x`）→ 自动打"变威力"标记
-    SkillView& operator=(int v) { value = v; rewritten = true; return *this; }
+    SkillView& operator=(int v) { value = v; fraction = 0.0; rewritten = true; return *this; }
     SkillView& operator+=(int v) { value += v; rewritten = true; return *this; }
     // 读点零改动（`int v = ws.skill_power_view[i]` / `== n` / `<< view`）
     operator int() const { return value; }
 
     // 引擎物化打底（resolve_skill_execution 写 skill.power）：**不是**效果改写，不打标记
-    void materialize(int v) { value = v; }
+    void materialize(int v, double rest = 0.0) { value = v; fraction = rest; }
     // 收尾消费：重算之后清标记（每次技能执行在 resolve_skill_execution 末尾也会清一次，防泄漏）
     void consume() { rewritten = false; }
 };
@@ -115,6 +196,7 @@ struct SkillReplaceSource {
     bool active = false;
     int source_owner = 0;  // 替换技能所在方（0/1；跨精灵替换：艾欧丽娅=施放方）
     int slot = -1;         // 替换槽位（0..4）
+    int party_slot = -1;   // 再现记录可指向已换下的来源精灵。未指定则仍取当前在场者。
 };
 
 /**
@@ -298,6 +380,46 @@ public:
     float damage_add_pct[2]{};        // 通用增伤·加算百分比（AMP 阶段求和后一次性施加）
     int   damage_add_flat[2]{};       // 通用增伤·固定值
     int   damage_add_extra_mul[2][4]{}; // **非通用增伤·乘算**（AMP_EXTRA 阶段逐槽 final*(100+v)/100）
+    // 回合类效果在回合开始写进伤害、暴击、闪避、命中各槽的量，按效果归属方记账。
+    // 断回合时撤回：被消除的「下N回合伤害翻倍」等，当回合剩下的出手也不再享受。
+    static constexpr std::size_t kRoundSlotCount = 48;
+    std::array<double, kRoundSlotCount> round_granted[2]{};
+
+    template <typename Visit>
+    void visit_round_slots(Visit visit) {
+        std::size_t n = 0;
+        for (int side = 0; side < 2; ++side) {
+            visit(n++, round_pp_multiplier[side]);
+            visit(n++, damage_add_pct[side]);
+            visit(n++, damage_add_flat[side]);
+            visit(n++, dodge_rate[side]);
+            visit(n++, hit_rate_mod[side]);
+            visit(n++, crit_rate_add[side]);
+            visit(n++, must_crit[side]);
+            visit(n++, attribute_must_miss[side]);
+            for (int i = 0; i < 4; ++i) {
+                visit(n++, damage_add_extra_mul[side][i]);
+                visit(n++, damage_reduce_flat[side][i]);
+                visit(n++, damage_reduce_add[side][i]);
+                visit(n++, damage_reduce_mul[side][i]);
+            }
+        }
+    }
+    // 记账：执行前调一次、执行后再调一次，差值就是这个效果写进去的量。
+    void count_round_slots(int owner, int sign) {
+        visit_round_slots([&](std::size_t n, const auto& slot) {
+            round_granted[owner][n] += sign * static_cast<double>(slot);
+        });
+    }
+    void revoke_round_slots(int owner) {
+        visit_round_slots([&](std::size_t n, auto& slot) {
+            const double granted = std::exchange(round_granted[owner][n], 0.0);
+            if (granted == 0.0) return;
+            using Slot = std::remove_reference_t<decltype(slot)>;
+            if constexpr (std::is_same_v<Slot, bool>) slot = false;
+            else slot = static_cast<Slot>(slot - granted);
+        });
+    }
     // **保底伤害**（"造成的伤害不少于{0}"，effect 447 族）：FLOOR 阶段把红伤抬到至少此值。
     // 攻击技能的效果体在 SKILL_EFFECT 时点**赋值**（覆盖语义——额外行动二次出手时按当次技能重算），
     // 管线跑完即无人再读；打盔/miss 不跑管线，天然不触发（与"打盔不消耗点数减伤"同理由）。
@@ -306,6 +428,14 @@ public:
     //    （见 effect_set_damage_amp 的套路：注册成 BATTLE_ROUND_START 回合桶效果）。
     numerical_properties battle_attrs[2];        // 本回合视角的数值属性，受到效果修正但不改变真实属性
     int  view_levels[2][6]{};         // 本回合能力提升/下降等级，受到视强为弱、示弱为强效果修正，但是不会改变真实能力上升/下降等级
+    // 初始伤害公式用的能力等级：技能命中后，命中效果升降的等级不影响当次初伤；
+    // 「无视能力提升」一类只改写 view_levels 的效果照常生效；变威力重算按当时的等级算
+    // （《时点一览》5.1「技能命中时」、《术语一览·六》变威力特点②）。
+    // write_ability_level 在窗口内记下改动前的等级和改动后的值：公式发现 view_levels 还是那个
+    // 改动后的值，就换回改动前的。第一次公式用后关窗。
+    int  hit_levels[2][6]{};
+    int  hit_levels_after[2][6]{};
+    bool hit_levels_set = false;
                                     // 槽位 0..5（**5=命中**，2026-09-18 口径更正；宽度须与
                                     // BattleContext::kAbilityLevelSlotCount 一致）。命中只作用于精度公式，
                                     // 不是 NumericalPropertyIndex 的一项——battle_attrs 的第 6 项是**体力**。
@@ -378,6 +508,13 @@ public:
     SkillResolutionFlags skill_resolution_flags[2] = {{false, false}, {false, false}};
     bool skill_resolution_ready[2]{};
     int skill_pp_cost_multiplier[2] = {{1}, {1}};
+    // 440 在自然扣费时才生效，断回合可以撤销，不抹去魂印等其他来源。
+    int round_pp_multiplier[2]{1,1};
+    // 1963 七层仅转化由技能恢复的体力。换下任一方即停止。
+    struct SkillHealConversion {
+        int denominator = 0;
+        int source_epoch = 0, target_epoch = 0;
+    } skill_heal_conversion[2]{};
     bool skill_pp_cost_consumed[2]{};
 
     //========== 攻击穿透凭证（本次攻击临时物化，每回合 reset 自动清）==========
@@ -411,6 +548,8 @@ public:
     // deal_damage 吸收时每点盾等效抵挡 (100+pct)/100 点伤害；ws 每回合 reset，
     // 由混地魂印程序按层数重写（damage_add_pct 同套路）。
     int shield_absorb_bonus_pct[2]{};
+    // 本轮各精灵的护盾实际挡下的攻击伤害，含护盾承伤加成，不含主动耗盾。
+    int shield_damage_absorbed[2][6]{};
     // 先制失效区（火电 2479"对手体力低于X%则所有技能先制效果失效"）：下标 = 被失效方。
     // 与束缚(28)同语义（battleFsm 先制结算点清零先制），但它是**非异常**条件区，
     // 由技能效果按条件重写；束缚失效不受它影响（各自独立清零一次，幂等）。
@@ -528,6 +667,8 @@ public:
     //    不得读它**（判"选中的技能"用 moves_lib/common.h 的 selected_skill_is_attack；
     //    执行期/回合末判"用出去的类型"用 executed_skill_is_attack）。
     int skill_type_view[2]{};
+    // 只影响攻击伤害公式，不覆盖面板、能力等级或其它效果读取的单项值。
+    bool sum_attack_values[2]{};
 
     // 克制倍率视图：>=0 直接用作本次攻击克制倍率（"不会出现微弱"钳到1、
     // "不计算克制"设1、固定倍率直写）；<0 未设置 → 按 skill_element_view vs
@@ -603,6 +744,8 @@ public:
     bool hit_invalid_zero_damage[2]{};
 
     //========== 缓存计算值 ==========
+    // 已经写入面板、但不吃能力等级倍率的临时加值（执行者）。不含静态种族或配装。
+    int flat_after_level[2][5]{};
     int cached_speed[2]{};            // 考虑异常后的速度
     int cached_crit_damage[2] = {200, 200};      // 暴击伤害倍率(默认200)
 
@@ -614,6 +757,12 @@ public:
     // 取值点传入（速度比较/攻击方取值不受影响）。
     int getTempAbilityValue(int owner, NumericalPropertyIndex i,
                             bool pierce_boost = false) const {
+        return static_cast<int>(getTempAbilityExact(owner, i, pierce_boost));
+    }
+    // 不取整的能力值：伤害公式用（等级系数带出的半点要留到公式里，
+    // seer-fight-lab engine.mjs attackStat/defenseStat）。其余读数照旧用上面的整数。
+    double getTempAbilityExact(int owner, NumericalPropertyIndex i,
+                               bool pierce_boost = false) const {
         if (owner < 0 || owner >= 2) {
             throw std::out_of_range("Owner index out of range");
         }
@@ -638,8 +787,10 @@ public:
         if (i == NumericalPropertyIndex::HP) {
             return battle_attrs[owner][NumericalPropertyIndex::HP];
         }
+        const int flat = flat_after_level[owner][index];
+        const double base = static_cast<double>(battle_attrs[owner][i]) - flat;
         if (level_eff >= 0) {
-            return static_cast<int>(battle_attrs[owner][i] * ((level_eff + 2) / 2.0));
+            return base * ((level_eff + 2) / 2.0) + flat;
         }
         // 负等级：官方 2/(2-|level|)，展开即 2/(2-level)。
         // ⚠️ 原写法是 2/(2+level)：-1 会算成 ×2（应当 ×0.67，方向还反了），
@@ -647,7 +798,7 @@ public:
         // ⚠️ 原先这里还有一段 `if (index == 5 && level[index] < 0)` 返回 85/70/55/45/35/25 的
         //    "命中等级为负时的特殊处理"——那是**命中率档位表**，误放在了按属性索引取值的函数里。
         //    2026-09-18 已搬到 abnormal-types.h 的 `hit_level_accuracy_pct()`（精度公式用它）。
-        return static_cast<int>(battle_attrs[owner][i] * (2.0 / (2 - level_eff)));
+        return base * (2.0 / (2 - level_eff)) + flat;
     }
 };
 

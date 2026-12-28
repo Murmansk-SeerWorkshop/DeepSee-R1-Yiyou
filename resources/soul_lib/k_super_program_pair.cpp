@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K14 超级形态重程序对 —— effect 2441/2442（2 宏 4 行；行≠宏：基础+超级同 id，
 // 按 monster_id 分流——4825/4829 卡布达、4826/4830 鲨鱼辣椒）
 //
@@ -305,7 +306,7 @@ EffectResult soulmark_2442_arm(BattleContext* ctx, const EffectArgs& args) {
                 return;
             }
             const int mult = kinds_hit_count(c, bucket_owner) >= 2 && !kind_already_hit(c, bucket_owner, kKindRed) ? 2 : 1;
-            d.final = d.final * (100 - pct * mult) / 100;
+            d.reduce_general(pct * mult);
             mark_kind_hit(c, bucket_owner, kKindRed);
         });
     // 粉伤（固定/百分比两类）：REDUCE_EXTRA 百分比免减
@@ -403,14 +404,7 @@ EffectResult soulmark_4830_round_end(BattleContext* ctx, const EffectArgs& args)
             amount += (cur_end - ctx->roundCount) * 100;
         }
     }
-    if (g_core && g_core->deal_pink_damage && g_core->heal_amount) {
-        const ElfPet& opp = ctx->getPet(foe);
-        const int deal = std::min(amount, std::max(opp.hp, 0));
-        if (deal > 0) {
-            g_core->deal_pink_damage(ctx, foe, deal, DamageKind::FIXED, owner);
-            g_core->heal_amount(ctx, owner, deal);
-        }
-    }
+    (void)g_core->drain_hp_amount(ctx, owner, foe, amount);
     return EffectResult::kOk;
 }
 

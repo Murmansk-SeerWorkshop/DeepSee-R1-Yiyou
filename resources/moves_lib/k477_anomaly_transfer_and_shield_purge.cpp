@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K477 · 异常转移+消盾接伤两族 —— 2165×5 + 1791×5（2026-11-18，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k477，分支 feat/k477；场景
 // test/scenario/scenario_8640_k477.cpp，号段 8640-8649）
@@ -238,20 +239,10 @@ EffectResult effect_2165_transfer_anomalies_drain(BattleContext* ctx, const Effe
     set_storage_int_local(ctx, audit_key_of(k2165AuditBase, self, 11), first_code);
 
     // ④ 逐项吸取（1214 直系：FIXED 粉伤管线打对手 + heal_amount 等量回自身）。
-    //    管线超杀钳制=吸取钳制面；对手 hp<=0 后剩余项不再吸（canonical drain 守卫）。
     int drained_declared = 0;
     if (drain > 0) {
         for (int i = 0; i < landed; ++i) {
-            if (ctx->getPet(opp).hp <= 0) {
-                break;
-            }
-            if (g_core->deal_pink_damage) {
-                (void)g_core->deal_pink_damage(ctx, opp, drain, DamageKind::FIXED,
-                                               /*actor=*/self);
-            }
-            if (g_core->heal_amount) {
-                (void)g_core->heal_amount(ctx, self, drain);
-            }
+            (void)g_core->drain_hp_amount(ctx, self, opp, drain);
             drained_declared += drain;
         }
     }

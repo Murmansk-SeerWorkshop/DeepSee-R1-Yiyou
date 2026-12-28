@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J39 · 条件护盾族二 —— 3 宏/59 载体（2026-10-02，worktree ../agents/j39）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -24,7 +25,7 @@
 // 无声明 ③moves_lib 并集（全 worktree）无既有注册——真缺口。
 // 场景回归：test/scenario/scenario_1240_cond_shield2.cpp（号段 1240-1249）。
 
-#include "common.h"
+#include "add07_shields.h"
 
 namespace {
 
@@ -107,6 +108,7 @@ EffectResult effect_1013_boost_kinds_shield(BattleContext* ctx, const EffectArgs
     }
     ctx->getPet(owner).shield_bank_.add(/*priority=*/0, groups * points, /*source_id=*/1013,
                                         /*duration=*/0);
+    self_shield::expire_on_leave(ctx, owner, 1013, 1013);
     return EffectResult::kOk;
 }
 

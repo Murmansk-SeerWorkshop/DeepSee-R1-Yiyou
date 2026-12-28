@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J13 · 下降反馈族 —— 2 宏/52 载体（2026-10-02，worktree ../agents/j13）
 //
 // 家族语义（effect_info 模板即权威）：全部"将自身的能力下降状态（双倍）反馈给对手"。
@@ -9,7 +10,7 @@
 //     自身无下降 → 无反馈，1030 的"{0}"自然不申报。
 //   - 反馈 = 逐槽 stat_drop 深度镜像：813 每槽压 2×|深度|（"双倍"），1030 压 1×|深度|。
 //     弱化原语查免弱/附加禁令（actor=属主如实声明），钳 -6 由原语负责（部分生效仍算 SUCCESS）。
-//   - 自身下降**不清除**（官方文本无"清除"子句，只"反馈"）。
+//   - 813 依术语八:102-106，反馈落地即重置，全部失败时保留。
 //   - 1030"反馈成功" = ≥1 槽 stat_drop 落地 SUCCESS（对手免弱全 IMMUNE / 全在 -6 AT_FLOOR
 //     → 反馈未落地 → 后缀不申报）。与 1978"未触发=未落地"（免疫/抗性都算未触发）同哲学。
 //   - {0} 异常码申报制：apply_anomaly_checked 现代通道 100%（2558 同款；异常码全集 ≤43，
@@ -27,7 +28,7 @@
 //
 // 场景回归：test/scenario/scenario_980_stat_drop_reflect.cpp（号段 980-989）。
 
-#include "common.h"
+#include "feedback_reset.h"
 
 namespace {
 
@@ -44,13 +45,15 @@ EffectResult effect_813_reflect_drops_double(BattleContext* ctx, const EffectArg
     if (!g_core || !g_core->stat_drop) {
         return EffectResult::kOk;
     }
+    bool landed = false;
     for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
         const int depth = ctx->ability_levels[owner][i];
         if (depth < 0) {
             // 双倍深度镜像；弱化原语查免弱（IMMUNE 整槽不动），-6 钳制在原语内。
-            (void)g_core->stat_drop(ctx, opp, i, -2 * depth, owner);
+            landed |= g_core->stat_drop(ctx, opp, i, -2 * depth, owner) == StatDropResult::SUCCESS;
         }
     }
+    if (landed) finish_drop_feedback(ctx, owner, true);
     return EffectResult::kOk;
 }
 

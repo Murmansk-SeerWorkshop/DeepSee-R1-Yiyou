@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K1 挡伤/减伤/免致命族 —— effect 3/150/254/260/280/317/329/337/766（9 宏 / 21 宠 19 行）
 //
 // 行清单（tools/soul_effects_dump.py 3 150 254 260 280 317 329 337 766，2026-10-01）：
@@ -147,7 +148,7 @@ void arm_percent_mitigate(BattleContext* ctx, const EffectArgs& args, int mark_i
             if (!onstage_has_soul_mark(c, bucket_owner, mark_id)) {
                 return;
             }
-            d.final = d.final * (100 - pct) / 100;
+            d.reduce_general(pct);
         });
     if (include_pink) {
         // "受到**所有**伤害减少X%"：粉伤走 REDUCE_EXTRA（百分比免减，乘法，与抗性连乘）。

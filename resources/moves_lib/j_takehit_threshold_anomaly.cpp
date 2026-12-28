@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J303 · 受击阈值异常/固伤兜底窗族 —— 1612×7（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -30,6 +31,8 @@
 // 场景回归：test/scenario/scenario_6360_takehit_threshold_anomaly.cpp（号段 6360-6369）。
 
 #include "common.h"
+#include "limited_skill.h"
+#include "add09_carrier.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -49,20 +52,21 @@ void j303_on_take_damage(BattleContext* c, const BattleEvent& ev, int self, int 
     if (!c || c->roundCount < start || c->roundCount >= expire) {
         return;   // 窗口自卡（NextRounds，起点折算后显式判）
     }
-    if (ev.target != self || ev.amount <= 0 || ev.amount >= threshold) {
-        return;   // 门：自己受到的伤害**严格低于**阈值
+    if (ev.target != self || ev.amount <= 0) {
+        return;   // 只处理打在自己身上的伤害
     }
+    limited_skill::responded(c, self, 1612);
     const int trig = any_int_or(c->plugin_storage[kTriggersAuditBase + self]) + 1;
     j303_set_storage(c, kTriggersAuditBase + self, trig);
 
     bool triggered = false;
     int result_code = -2;   // -2 = 未申报（pct<=0 / 非法码）
-    if (pct > 0 && is_valid_abnormal_status_id(anomaly) && g_core
+    if (ev.amount < threshold && pct > 0 && is_valid_abnormal_status_id(anomaly) && g_core
         && g_core->apply_anomaly_checked) {
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             c, 1 - self, anomaly, random_anomaly_duration(), self, pct, ChanceSource::Skill);
         result_code = static_cast<int>(r);
-        triggered = (r != ApplyAnomalyResult::ROLL_FAILED);
+        triggered = (anomaly_triggered(r));
     }
     j303_set_storage(c, kResultAuditBase + self, result_code);
     if (triggered) {
@@ -99,15 +103,18 @@ EffectResult effect_1612_takehit_threshold_anomaly(BattleContext* ctx, const Eff
     EFFECT_ARG_GUARD(pct >= 0 && fallback >= 0, 1612, args, "需要 pct/固伤 ≥ 0");
     const int start = ctx->round_effect_start_round(self, rounds, EffectWindowKind::NextRounds);
     const int expire = start + rounds;
-    // 事件中心不防未来锚点 → 锚当前回合、时长跨到窗末，lambda 自卡窗口（676 同款）。
-    const int duration = (start - ctx->roundCount) + rounds;
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, duration, /*once=*/false,
-        [self, threshold, pct, anomaly, fallback, start, expire](BattleContext* c,
-                                                                const BattleEvent& ev) {
+    limited_skill::otherwise(ctx, self, 1612, rounds, {fallback},
+        [](BattleContext* c, int owner, int foe, const int* p) {
+            if (p[0] > 0) g_core->fixed_damage(c, foe, p[0]);
+        }, EffectWindowKind::NextRounds);
+    const int epoch = ctx->round_effect_valid_id[self];
+    limited_skill::watch(ctx, self, 1612, EventType::EVENT_TAKE_DAMAGE,
+        WatcherScope::ON_STAGE, expire - ctx->roundCount,
+        [=](BattleContext* c, const BattleEvent& ev) {
+            if (epoch != c->round_effect_valid_id[self]) return true;
             j303_on_take_damage(c, ev, self, threshold, pct, anomaly, fallback, start, expire);
-        },
-        WatcherScope::TEAM);
+            return false;
+        });
     return EffectResult::kOk;
 }
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef DAMAGE_PIPELINE_H
 #define DAMAGE_PIPELINE_H
 
@@ -24,11 +25,12 @@ class BattleContext;
  *   · 时点链（L345）：「犀牛魂印—通用增伤—693增伤—保底伤害—护盾（从先到后）」
  *   · 减伤区固定顺序（L402）：「分出增伤区、减伤区，不再进行相互穿插。减伤顺序将固定为：
  *     点数减伤——百分比减伤——伤害锁定——伤害免疫」
- *   辅以 L254「坚硬是靠前的减伤，乘法计算，**时点早于保底伤害**」→ 保底在减伤之后。
+ *   辅以 L254「坚硬是靠前的减伤，乘法计算，**时点早于保底伤害**」。新保底在坚硬之后、常规减伤之前（《时点一览》5.1 第10项、星澜 M3-1）。
  *
  * 2026-09-15 新增通用特性阶段（new_se stat=1，见 effects/trait_state.h）：
- *   · `REDUCE_TRAIT`（AMP_EXTRA 与 REDUCE_FLAT 之间）：坚硬——非通用减伤区、乘法、早于保底
- *     （L254）；只免红伤。
+ *   · `REDUCE_TRAIT`（全链第一位，2026-12-26 改）：衰弱增伤 → 坚硬，各自独立乘、舍算，
+ *     早于受高伤检测和增伤区（《时点一览》5.1 第4、5、8、9项）；只作用于红伤。
+ *   · `AMP_TRAIT`（受高伤检测之后、通用增伤之前）：精神、强袭，乘算、结果舍算（同上第9项）。
  *   · （瞬杀不在管线里：0-5 星统一为"红伤落地后 force_hp_to_zero 归零秒杀"，
  *     钩位在 finish_attack_damage；曾短暂存在的 TRAIT_REPLACE 红伤拉高阶段已随
  *     游戏口径更新移除——2026-09-16，需要"特性早期改伤害"时再加回。）
@@ -44,16 +46,22 @@ class BattleContext;
  */
 enum class DamagePhase {
     GUARD_DETECT,  // 犀牛魂印：受高伤检测/挡伤/回满——**看到的必须是未增伤的值**（时点链第一位）
-    AMP,           // 通用增伤（加法）——"造成攻击伤害提升X%"一族
-    AMP_EXTRA,     // 非通用增伤（乘法）——"**额外**提升X%"一族（693；精神（特攻门控）也在此阶段）
-    REDUCE_TRAIT,  // 通用特性·坚硬：靠前的**乘法**减伤——非通用减伤区、早于保底（L254）、只免红伤
+    AMP,           // 通用增伤（加法）——"造成攻击伤害提升X%"一族；回调把百分点记进 addPct，相加后取整一次
+    AMP_EXTRA,     // 非通用增伤（乘法）——"**额外**提升X%"一族（693、狂暴）
+    REDUCE_TRAIT,  // 衰弱增伤、通用特性·坚硬：全链最前的独立乘算、只作用于红伤
     REDUCE_FLAT,   // 点数减伤——"减伤N点"
     REDUCE_PCT,    // 百分比减伤——加算槽求和(钳 ±100) + 乘算槽连乘
-    FLOOR,         // 保底伤害（最低伤害）——减伤之后、锁伤之前
+    FLOOR,         // 保底伤害（最低伤害）——坚硬之后、常规减伤之前
     CAP,           // 伤害锁定（最高伤害）——最后再拦一次；**697 凭证可穿**
     BLOCK,         // 挡伤/免伤归零（防御：次数免伤、"免疫下1次攻击伤害"、概率挡伤）
     DETECT,        // 受击检测/触发（反伤、附伤）
     FINAL_CORRECT, // 最终修正（归零/不可击穿的锁伤）
+    REDUCE_END,    // 减伤收尾（执行位在 REDUCE_PCT 与 CAP 之间）——按减伤前后的差额补回、限减伤幅度
+    AMP_TRAIT,     // 通用特性·精神/强袭：乘算舍算，排在通用增伤之前（次序见 kOrder）
+    LEGACY_REDUCE, // §5.1 第 11 项，16 年的独立乘法减伤
+    EXTRA_REDUCE,  // 第 13 项，常规减伤后的额外减伤
+    LATE_AMP,      // 第 14 项，断回合后的额外增伤
+    COUNTER_REWRITE, // 第 19 项，克制等覆盖锁伤和无法造成伤害，不穿规范挡伤
 };
 
 /**
@@ -108,7 +116,7 @@ struct DamageEffect {
  */
 class DamagePipeline {
 public:
-    static constexpr int kPhaseCount = 11;
+    static constexpr int kPhaseCount = static_cast<int>(DamagePhase::COUNTER_REWRITE) + 1;
 
     DamagePipeline() = default;
     DamagePipeline(const DamagePipeline&) = delete;
@@ -174,14 +182,20 @@ public:
 
     // ⚠️ **顺序即机制**：改这里就是改机制（见 DamagePhase 的长注释）。改一行即可，不用动回调。
     static constexpr DamagePhase kOrder[kPhaseCount] = {
+        DamagePhase::REDUCE_TRAIT,   // 衰弱增伤 → 坚硬（独立乘算）
         DamagePhase::GUARD_DETECT,   // 犀牛魂印（看未增伤的值）
+        DamagePhase::AMP_TRAIT,      // 精神、强袭（独立乘算）
         DamagePhase::AMP,            // 通用增伤（加法）
-        DamagePhase::AMP_EXTRA,      // 非通用增伤（乘法）——693；精神（特攻门控）也在此阶段
-        DamagePhase::REDUCE_TRAIT,   // 通用特性·坚硬（乘法减伤，早于减伤区/保底）
-        DamagePhase::REDUCE_FLAT,    // 点数减伤
+        DamagePhase::AMP_EXTRA,      // 非通用增伤（乘法）——693、狂暴
+        DamagePhase::FLOOR,          // 新保底（坚硬之后、常规减伤之前）
+        DamagePhase::LEGACY_REDUCE, // 重生、王哈
+        DamagePhase::REDUCE_FLAT,    // 原有点减
         DamagePhase::REDUCE_PCT,     // 百分比减伤
-        DamagePhase::FLOOR,          // 保底伤害
+        DamagePhase::EXTRA_REDUCE,  // 1984
+        DamagePhase::LATE_AMP,      // 1179
+        DamagePhase::REDUCE_END,     // 减伤收尾（补回/限幅）
         DamagePhase::CAP,            // 伤害锁定（末位再拦一次，697 凭证可穿）
+        DamagePhase::COUNTER_REWRITE,
         DamagePhase::BLOCK,          // 伤害免疫/挡伤归零
         DamagePhase::DETECT,         // 受击检测/触发（反伤、附伤）
         DamagePhase::FINAL_CORRECT,  // 最终修正（不可击穿）

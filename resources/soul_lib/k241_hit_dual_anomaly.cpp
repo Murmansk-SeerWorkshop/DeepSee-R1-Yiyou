@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K241 · 受击双概率异常族 —— effect 804（1 宏 1 行）
 //                                                            （2026-10-13，夜跑 k-prod-6，worktree ../agents/k241）
 //
@@ -24,6 +25,7 @@
 // 场景回归：test/scenario/scenario_3850_hit_dual_anomaly_804.cpp（号段 3850-3859）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -35,13 +37,6 @@ constexpr int kMark = 804;
 constexpr int kWiredKeyBase = 991441000;      // +owner：watcher 已挂旗标
 constexpr int kIceAuditBase = 991442000;      // +owner：冰封申报%（审计槽，只读）
 constexpr int kParaAuditBase = 991443000;     // +owner：麻痹申报%（审计槽；未尝试=-1）
-
-bool anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::CONVERTED;
-}
 
 // ── 宿主行参数（"行≠宏"，K226 同款私副本）────────────────────────────────────
 
@@ -120,7 +115,7 @@ EffectResult soulmark_804_arm(BattleContext* ctx, const EffectArgs& args) {
             wctx->plugin_storage[kIceAuditBase + owner] = ice_pct;
             bool ice_landed = false;
             if (g_core && g_core->apply_anomaly_checked) {
-                ice_landed = anomaly_landed(g_core->apply_anomaly_checked(
+                ice_landed = anomaly_triggered(g_core->apply_anomaly_checked(
                     wctx, opp, static_cast<int>(AbnormalStatusId::Icebound),
                     random_anomaly_duration(), owner, ice_pct, ChanceSource::SoulMark));
             }

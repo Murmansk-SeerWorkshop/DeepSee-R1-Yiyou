@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 板 J259 · 未满体力下回合减伤族 —— 1584×8（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 1584，args_num=1）：
@@ -16,7 +17,7 @@
 //     当回合伤害落地后的探针。
 //   - 门过 → register_next_rounds_effect(ROUND_START, rounds=1)（NextRounds 窗界：
 //     R+1 起算、不含施放当回合），tick 向 ws.damage_reduce_add[owner] 首空槽写 +{0}
-//     （加算减伤百分比：正值=减伤，calculation.h applyDamageReduction 钳 ±100，
+//     （加算减伤百分比：正值=减伤，DamageSnapshot::reduce_general 钳 ±100，
 //     4 槽跨槽求和）。红伤专用通道——粉伤走独立管线，天然不受影响。
 //   - 门闭（满血）不注册；审计槽 996584100+owner 记门结果（1=门过/0=门闭）。
 //   - {0}=0 在位即消费（红线7）：pct>=0，显式 0 仍注册窗、写 0 等价空槽。

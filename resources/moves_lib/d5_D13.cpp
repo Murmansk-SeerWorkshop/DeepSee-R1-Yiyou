@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D 组批产 · D13（2026-09-28，night-3；工单：docs_local/docs/05-任务清单/技能组批产工单.md）
 //
 //   薇尔诗 4000 第五技 向未来的祈愿 38423 缺失效果：
@@ -27,6 +28,7 @@
 //     6 槽 stat_drop 各 -1（原语内查免弱/钳制）；landed==0（全被免弱挡下）→
 //     grant_switch_lock 2 回合（RuleCenter 锁切票，battleFsm 主动切换校验处消费）。
 
+#include "foe_bound.h"
 #include "common.h"
 
 #include <memory>
@@ -69,24 +71,24 @@ EffectResult effect_2500_optimal_element(BattleContext* ctx, const EffectArgs& a
 // ── 1922 消回合成功 → {n}回合内对手属性技能命中效果失效 ──────────────────────────
 EffectResult effect_1922_break_rounds_hit_invalid(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3 || !g_core
-        || !g_core->break_round_effects || !g_core->seal_skill) {
+        || !g_core->break_round_effects) {
         return EffectResult::kOk;
     }
     const int owner = args.int_args[0];
     const int opp = args.int_args[1];
     const int rounds = args.int_args[2];
-    if (owner < 0 || owner > 1 || opp < 0 || opp > 1 || rounds <= 0) {
+    if (owner < 0 || owner > 1 || opp != 1 - owner || rounds <= 0) {
         return EffectResult::kOk;
     }
     if (g_core->break_round_effects(ctx, opp) != BreakResult::SUCCESS) {
         return EffectResult::kOk;
     }
-    // 781 同款：hit_invalid=true = "命中效果失效"（照常命中、效果不注册、不走无效补偿）。
-    (void)g_core->seal_skill(ctx, owner, opp, /*effect_id=*/1922, /*attribute=*/true,
-                             /*attack=*/false, /*count=*/1, /*duration_rounds=*/rounds,
-                             /*penetrable=*/true, /*source_slot=*/-1, EffectScope::ON_STAGE,
-                             /*hit_invalid=*/true, /*chance_pct=*/100,
-                             /*consumed_when_pierced=*/false);
+    // 781 同款"命中效果失效"（照常命中、效果不注册、不走无效补偿）。绑对手：薇尔诗换下后仍在。
+    const int start = ctx->round_effect_start_round(owner, rounds);
+    // 先断后挂：清理旧桶会回扣回合数，用受术方载体单独保留新窗口的可断资格。
+    ctx->rule_center_.grant_carrier(opp, 1922, rounds, start, EffectScope::ON_STAGE,
+                                    ctx->round_effect_valid_id[opp]);
+    foe_bound::seal(ctx, owner, 1922, SealKind::SEAL_ATTRIBUTE_HIT, rounds, true, start);
     return EffectResult::kOk;
 }
 
@@ -159,7 +161,6 @@ EffectResult effect_2351_undeathed_bridge(BattleContext* ctx, const EffectArgs& 
         return EffectResult::kOk;
     }
     if (ctx->getPet(opp).hp <= 0) {
-        std::fprintf(stderr, "[2351dbg] bridge: foe dead rc=%d\n", ctx->roundCount);
         return EffectResult::kOk;   // 击败了对手 → 两支都不给
     }
     int landed = 0;
@@ -172,7 +173,7 @@ EffectResult effect_2351_undeathed_bridge(BattleContext* ctx, const EffectArgs& 
     if (landed == 0) {
         // 未触发（全未落地：免弱挡 / 已 -6 钳底）→ 对手 {switch_rounds} 回合内无法主动切换
         ctx->rule_center_.grant_switch_lock(self, 2351, opp, switch_rounds,
-                                            ctx->roundCount);
+                                            ctx->round_effect_start_round(self, switch_rounds));
     }
     return EffectResult::kOk;
 }

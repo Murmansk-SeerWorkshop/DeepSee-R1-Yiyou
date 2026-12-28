@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J87 · 盾破反噬/暴击吸取族 —— 1387×15 / 1659×15（2026-10-03，worktree ../agents/j87）
 //
@@ -15,7 +16,7 @@
 //     rng.next()%(hi-lo+1)+lo）；暴击分叉读 crit_happened[自身]（query_usage ①.5
 //     掷定、SKILL_EFFECT 时点已可读——J18/J55 同旗）：
 //     未暴 → fixed_damage(amount)（吃护盾的红伤系固伤）；
-//     暴 → 吸取（canglan drain 形：fixed_damage 落点 + 按实际扣血 heal_amount 回），
+//     暴 → 吸取（canglan drain 形：fixed_damage 落点 + 按应吸的量 heal_amount 回），
 //     点数用同一段 rand 区间 [{2},{3}]。
 //
 // 载体切片（unity 库 json_each 精确匹配 15/15=30；顺序切分 side_effect.arg_count
@@ -31,6 +32,7 @@
 // 场景回归：test/scenario/scenario_1770_shield_break_fixed.cpp（1770 号段，一文件两宏）。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -69,7 +71,7 @@ EffectResult effect_1387_shield_break_fixed(BattleContext* ctx, const EffectArgs
                 (void)g_core->fixed_damage(c, opp, fixed);
             }
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[self]);  // 离场清盾罩，旧反馈同步失效
     return EffectResult::kOk;
 }
 
@@ -95,16 +97,11 @@ EffectResult effect_1659_rand_fixed_or_drain(BattleContext* ctx, const EffectArg
     const int amount = choose_skill_range(*ctx, 1659, 0, owner, opp, fix_lo, fix_hi,
                                           ChanceSingleton::SkipDraw);
     if (ctx->crit_happened[owner]) {
-        // "转变为吸取"：同法落点 + 按实际扣血回（沧岚 581 drain 形）。
+        // "转变为吸取"。
         // 点数：吸低-吸高再掷一段（模板独立区间）。
         const int drain = choose_skill_range(*ctx, 1659, 1, owner, opp, drain_lo, drain_hi,
                                              ChanceSingleton::SkipDraw);
-        const int before = ctx->getPet(opp).hp;
-        (void)g_core->fixed_damage(ctx, opp, drain);
-        const int dealt = before - ctx->getPet(opp).hp;
-        if (dealt > 0) {
-            (void)g_core->heal_amount(ctx, owner, dealt);
-        }
+        (void)absorb_hp::take(ctx, owner, opp, drain, DamageKind::FIXED);
         return EffectResult::kOk;
     }
     (void)g_core->fixed_damage(ctx, opp, amount);

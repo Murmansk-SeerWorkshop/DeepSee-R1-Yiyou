@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J106 · 属性和粉伤族 —— 1186×14 / 1163×13（2026-10-03，worktree ../agents/j106）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对）：
@@ -11,26 +12,21 @@
 //     1186=[3,30]）。
 // 1163（args_num=3）"附加自身特攻值与速度值总和{0}%的百分比伤害，每次使用增加{1}%，
 //   最高{2}%"：
-//   - 无窗直通（SKILL_EFFECT）：面板和（SPECIAL_ATTACK+SPEED 视图值）×pct% →
-//     PERCENT_VALUE 粉伤打对手；pct = {0} + 连用次数×{1}，clamp {2}
-//     （plugin_storage 计数 994 键段锚 owner——每次使用 +1，无重置子句按总数记档）。
+//   - Fight Lab 总账 M4-A：按在场累计使用次数取档，粉伤只看面板。
 //   - 实例：灿烂极光 37306 [1163]|[20,10,40]（特130 纯链）。
 //
 // 动工前置三查（2026-10-03）：①内核 grep 1186/1163 无硬编码 ②effect_meta 无分类牵连
 //   ③moves_lib 全 worktree 并集无注册——真缺口。切片：side_effect 表 arg_count
 //   1186=2/1163=3 与 effect_info.args_num 一致；27 载体切片自洽。
-// 存储键段：1163 连用计数 990116300+owner（grep 全库无撞）。
 // 先例：J30 676（j_round_heal_pink.cpp 全套：SKILL_USED watcher/NextRounds 自卡窗/
 //   视图槽面板读法）、f_bonus_damage（面板数值槽口径）、J52 1328（连用计数）。
 // 场景回归：test/scenario/scenario_2000_panel_pink.cpp（2000 号段）。
 
-#include "common.h"
+#include "ramp_uses.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
-
-constexpr int kCounter1163Base = 990116300;   // +owner：1163 连用计数
 
 // 676/1186 共用的 EVENT_SKILL_USED watcher 体（J30 原形：NextRounds 自卡窗）。
 void j106_on_skill_used(BattleContext* c, const BattleEvent& ev, int owner, int pct,
@@ -97,17 +93,10 @@ EffectResult effect_1163_panel_pink_growing(BattleContext* ctx, const EffectArgs
     if (!g_core || !g_core->deal_pink_damage) {
         return EffectResult::kOk;
     }
-    // 连用计数（每次使用 +1；本条应用第 uses 次的 pct = base + (uses-1)×inc，clamp cap）。
-    const int key = kCounter1163Base + self;
-    const int uses = any_int_or(ctx->plugin_storage[key]) + 1;
-    ctx->plugin_storage[key] = uses;
-    int pct = base + (uses - 1) * inc;
-    if (pct > cap) {
-        pct = cap;
-    }
-    // "特攻值与速度值总和"：视图槽（含能力等级，2501 同口径）。
-    const int sum = ctx->ws.getTempAbilityValue(self, NumericalPropertyIndex::SPECIAL_ATTACK)
-        + ctx->ws.getTempAbilityValue(self, NumericalPropertyIndex::SPEED);
+    const int uses = any_int_or(ctx->getPet(self).on_stage_storage[1163]);
+    const int pct = std::min(cap, base + std::max(0, uses - 1) * inc);
+    const auto& panel = ctx->getPet(self).numericalBase;
+    const int sum = panel[NumericalPropertyIndex::SPECIAL_ATTACK] + panel[NumericalPropertyIndex::SPEED];
     const int pink = sum * pct / 100;
     if (pink > 0) {
         (void)g_core->deal_pink_damage(ctx, target, pink, DamageKind::PERCENT_VALUE, self);
@@ -116,4 +105,5 @@ EffectResult effect_1163_panel_pink_growing(BattleContext* ctx, const EffectArgs
 }
 
 SKILL_EFFECT(1186, effect_1186_def_pink_window)
+CARRY_EFFECT(1163, watch_ramp_uses)
 SKILL_EFFECT(1163, effect_1163_panel_pink_growing)

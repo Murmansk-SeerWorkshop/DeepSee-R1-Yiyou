@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J52 · 计数输出族 —— 3 宏/54 载体（2026-10-03，worktree ../agents/j52）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -68,8 +69,7 @@ EffectResult effect_1328_ramp_multiplier(BattleContext* ctx, const EffectArgs& a
     const bool proc = roll_skill_percent(*ctx, 1328, 0, owner, args.int_args[1], chance);
     ctx->plugin_storage[k1328ProcAuditBase + owner] = proc ? 1 : 0;
     if (proc) {
-        // {1}倍 = +({1}-1)×100 加算百分点（damage_add_pct 是加算通道，×3 → +200）
-        ctx->ws.damage_add_pct[owner] += static_cast<float>((mult - 1) * 100);
+        amp_extra(ctx, owner, (mult - 1) * 100);   // {1}倍是乘算
     }
     return EffectResult::kOk;
 }

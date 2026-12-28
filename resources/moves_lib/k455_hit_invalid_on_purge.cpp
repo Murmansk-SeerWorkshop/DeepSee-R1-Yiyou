@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K455 · 回合类被消除转命中失效窗 —— 1786×6（2026-11-11，worktree ~/.agent-workspaces/workspaces/sbs-local/k455）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -50,11 +51,8 @@
 //     custom_effect_overrides 1786=0 行（本单 SQL 现查）→ 默认 InRounds 档。
 //   - 窗 scope=ON_STAGE + watcher_valid_id[self]：自身换宠 epoch 作废（离场清窗、回场
 //     需重施放再武装）——本仓普通效果下场失效建模（K454 1389 ② 2026-11-10 定案口径）。
-//     ⚠️ 与 1886 的 WatcherScope::TEAM **刻意不同**（1886 落地早于定案，存量不强制迁移）。
-//   - ③层票：挂 self（bearer），scope=ON_STAGE + source_slot=-1（1637 同款）→ 自身换宠清
-//     （clear_on_stage 对 source_slot=-1 全槽匹配）；对手换宠不影响；**非回合类**
-//     （remaining_rounds=0）→ 断回合不清（clear_round_type is_round_type 门）、不随 tick 递减
-//     ——"下{1}次"无回合界，消费即耗（consume 后 counts=0 当场注销）。
+//   - 萨特篇 260：监测绑自身，触发后次数限制绑对手。攻击命中失效在防御方消费，
+//     票用 TEAM 保留，实际失效取决于攻击方登场和回合版本。
 //   - 覆盖键刷新：grant_hit_invalid 同 (target,1786,HIT_INVALID_ATTACK,kEffectsOnly) 刷新
 //     剩余次数为 {1}、不叠加（rule_center.h:797 刷新路径）——重复触发按通道约定刷新
 //     （1637/seal_skill"覆盖键刷新不叠加"同款；官方 {1} 恒 1，刷新 vs 叠加仅"未消费
@@ -77,6 +75,7 @@
 // 场景回归：test/scenario/scenario_8420_k455.cpp（号段 8420-8429）。
 
 #include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -93,6 +92,27 @@ inline int audit_key(int owner, int slot) { return k1786AuditBase + owner * 16 +
 int k1786_stor(const BattleContext* ctx, int key) {
     const auto it = ctx->plugin_storage.find(key);
     return it == ctx->plugin_storage.end() ? 0 : any_int_or(it->second);
+}
+
+// ③层没有单票撤销接口。只在 1786 位于下一张可消费位置时撤掉它，
+// 排在前面的其它失效票由原来那次攻击照常消费。每次出招前都重新核对。
+// 同侧重触发覆盖相同的两个时点，不叠次数，也不会拿旧版本误删新票。
+EffectResult expire_1786(BattleContext* c, const EffectArgs& a) {
+    const auto* p = a.int_args;
+    const int attacker = p[0], defender = 1 - attacker;
+    if (c->watcher_valid_id[attacker] == p[1] && c->round_effect_valid_id[attacker] == p[2])
+        return EffectResult::kOk;
+    for (const auto& t : c->rule_center_.entries()) {
+        if (t.category != RuleCategory::HIT_INVALID_ATTACK || t.target != defender) continue;
+        if (t.is_round_type() && c->roundCount < t.register_round - int(t.covers_previous)) continue;
+        if (t.source_effect_id == 1786) {
+            const int count = t.remaining_counts;
+            for (int i = 0; i < count; ++i)
+                c->rule_center_.consume_hit_invalid(defender, false, c->roundCount);
+        }
+        break;
+    }
+    return EffectResult::kOk;
 }
 
 // ── 1786 —— {0}回合内若自身回合类效果被消除则对手下{1}次使用的攻击技能命中效果失效 ──
@@ -130,12 +150,31 @@ EffectResult effect_1786_hit_invalid_on_purge(BattleContext* ctx, const EffectAr
     // ③层授予（触发回调内）：方向=挂 self（防御方），对手打来的攻击在 ②.5 消费。
     // 覆盖键 (self,1786,HIT_INVALID_ATTACK,kEffectsOnly) 刷新不叠加（通道内建）。
     const auto grant_charge = [self, count](BattleContext* c) {
-        if (!c || !g_core || !g_core->hit_effect_invalid) {
+        if (!c) {
             return;
         }
-        g_core->hit_effect_invalid(c, /*target=*/self, HitInvalidMode::kEffectsOnly,
-                                   /*count=*/count, /*is_attribute_skill=*/false,
-                                   /*source_id=*/1786);
+        c->rule_center_.grant_hit_invalid(self, -1, 1786, int(HitInvalidMode::kEffectsOnly),
+                                           count, false, EffectScope::TEAM);
+        const int foe = 1 - self;
+        const std::vector<int> version{foe, c->watcher_valid_id[foe], c->round_effect_valid_id[foe]};
+        for (auto type : {EventType::EVENT_BREAK, EventType::EVENT_ENTER_STAGE}) {
+            limited_skill::watch(c, foe, 1786, type, WatcherScope::TEAM, 0,
+                [version](BattleContext* b, const BattleEvent&) {
+                    const int t = version[0];
+                    if (b->watcher_valid_id[t] == version[1] && b->round_effect_valid_id[t] == version[2])
+                        return false;
+                    expire_1786(b, EffectArgs(version));
+                    return true;
+                });
+        }
+        // 如果前面还有别的失效票，等原来那张被正常消费后再清。
+        for (auto st : {State::BATTLE_FIRST_BEFORE_SKILL_HIT, State::BATTLE_SECOND_BEFORE_SKILL_HIT}) {
+            Effect e(1786, 0, foe, -1, EffectArgs(version), expire_1786);
+            auto node = std::make_unique<ContinuousEffect>(e, st, foe, -1, c->roundCount);
+            node->source_id_ = 1786;
+            node->scope_ = EffectScope::TEAM;
+            c->register_skill_effect(st, foe, std::move(node));
+        }
         c->plugin_storage[audit_key(self, 2)] = c->roundCount;          // 最近触发轮次
         c->plugin_storage[audit_key(self, 3)] =
             c->rule_center_.hit_invalid_remaining(self, /*skill_kind=*/0);  // 授予面实证

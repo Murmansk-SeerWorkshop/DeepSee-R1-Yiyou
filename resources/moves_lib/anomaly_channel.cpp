@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 异常施加双通道族：古早"命中后{0}%令对方XX"(10-16，主动毒通道)
 // / 古代纯免(48) / 现代弹控(191) / 现代参数化施加(2189)。
 //
@@ -47,11 +48,18 @@ EffectResult effect_48_ancient_pure_immunity(BattleContext* ctx, const EffectArg
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
+    // 词条313：技能授予的未命名回合免疫可被断。古代层只决定能拦哪些异常。
+    const int epoch = ctx->round_effect_valid_id[owner];
+    register_round_effect(ctx, State::BATTLE_ROUND_START, owner, 48, rounds, {owner},
+        [](BattleContext*, const EffectArgs&) { return EffectResult::kOk; });
     ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
                         /*anomaly_mask=*/0, /*duration_rounds=*/rounds,
                         /*source_id=*/48, /*soul_immunity=*/false, EffectScope::ON_STAGE,
                         /*counts=*/0, /*source_effect_id=*/48,
-                        /*tier=*/ImmunityTier::Ancient);
+                        /*tier=*/ImmunityTier::Ancient,
+                        [owner, epoch](const BattleContext* c, int) {
+                            return c->round_effect_valid_id[owner] == epoch;
+                        });
     return EffectResult::kOk;
 }
 
@@ -67,13 +75,20 @@ EffectResult effect_191_modern_reflect(BattleContext* ctx, const EffectArgs& arg
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
+    // effect_des 313: the immunity and reflection are the same dispellable window.
+    // The reflect rule is already removed by a round break. Bind immunity to its epoch too.
+    const int epoch = ctx->round_effect_valid_id[owner];
     ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
                         /*anomaly_mask=*/0, /*duration_rounds=*/rounds,
                         /*source_id=*/191, /*soul_immunity=*/false, EffectScope::ON_STAGE,
                         /*counts=*/0, /*source_effect_id=*/191,
-                        /*tier=*/ImmunityTier::Modern);
+                        /*tier=*/ImmunityTier::Modern,
+                        [owner, epoch](const BattleContext* c, int) {
+                            return c->round_effect_valid_id[owner] == epoch;
+                        });
     ctx->rule_center_.grant_reflect(owner, /*source_slot=*/-1, /*source_effect_id=*/191,
-                                    /*target=*/owner, /*rounds=*/rounds);
+                                    /*target=*/owner, rounds, EffectScope::ON_STAGE, 0,
+                                    ctx->round_effect_start_round(owner, rounds));
     return EffectResult::kOk;
 }
 

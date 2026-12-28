@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J27 · 条件强化输出族 —— 845×21 / 709×21 / 808×22（2026-10-02，worktree ../agents/j27）
 //
 // 家族语义（effect_info 官方模板），三条都围绕"自身能力提升状态/体力条件"放大输出：
@@ -108,8 +109,9 @@ EffectResult effect_709_kill_double_boosts(BattleContext* ctx, const EffectArgs&
     const int self = args.int_args[0];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1, 709, args, "owner 越界");
     const std::vector<int> payload{self, 1 - self};
+    // 击败转移等先在 AFTER_ACTION 完成，再翻倍当前正等级（赵云篇 M2-2/4）。
     for (const State st :
-         {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
+         {State::BATTLE_FIRST_ACTION_END, State::BATTLE_SECOND_ACTION_END}) {
         Effect probe(709, 0, self, -1, EffectArgs(payload), &j27_709_kill_double_probe);
         auto ce = std::make_unique<ContinuousEffect>(probe, st, self, /*duration=*/1,
                                                      ctx->roundCount);

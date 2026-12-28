@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J296 · 双概率异常/护盾兜底族 —— 1582×7（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -31,6 +32,7 @@
 // 场景回归：test/scenario/scenario_6290_double_prob_shield.cpp（号段 6290-6299）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -45,8 +47,6 @@ void j296_set_storage(BattleContext* ctx, int key, int value) {
     ctx->plugin_storage[key] = value;
 }
 
-// 一段申报制施加。返回 true = "触发了"（任何非 ROLL_FAILED 档，含被免疫/抗性/反弹——
-// 它们属于"触发了但被挡"，不是"未触发"）；false = 未触发（ROLL_FAILED / 未申报）。
 // 同时把原始结果码写审计槽（未调用记 -1）。
 bool j296_try_anomaly(BattleContext* ctx, int actor, int target, int pct, int anomaly,
                       int audit_key) {
@@ -58,7 +58,7 @@ bool j296_try_anomaly(BattleContext* ctx, int actor, int target, int pct, int an
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, target, anomaly, random_anomaly_duration(), actor, pct, ChanceSource::Skill);
     j296_set_storage(ctx, audit_key, static_cast<int>(r));
-    return r != ApplyAnomalyResult::ROLL_FAILED;
+    return anomaly_triggered(r);
 }
 
 }  // namespace

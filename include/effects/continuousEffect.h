@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef CONTINUOUS_EFFECT_H
 #define CONTINUOUS_EFFECT_H
 
@@ -113,10 +114,13 @@ public:
 
     // 来源标识：技能/魂印 ID。>0 时同源去重（同 key 覆盖旧效果）；0 = 不参与去重。
     int source_id_ = 0;
+    int soul_host_slot_ = -1; // 原生魂印节点的实际主体，场下结算时与在场者不同
     // 作用域：ON_STAGE（切换作废）/ TEAM（切换保留，不可被清回合类作废）
     EffectScope scope_ = EffectScope::ON_STAGE;
     // 回合限一次：执行一次后由 TimedBucket::execute_at 移除（下回合重注册重新生效）。
     bool once_ = false;
+    // 正占着时点桶的回合计数。断回合会把计数整体归零，之后清理这条时不能再退一次。
+    bool counted_ = false;
     // 效果类别（GENERIC / ROUND / SKILL_EXEC）
     EffectKind kind_ = EffectKind::GENERIC;
 

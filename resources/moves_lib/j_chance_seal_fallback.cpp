@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J271 · 每回合概率封属兜底族 —— 2 宏/12 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -31,6 +32,7 @@
 // 场景回归：test/scenario/scenario_6020_chance_seal_fallback.cpp（号段 6020-6029）。
 
 #include "common.h"
+#include "counted_damage.h"
 
 #include <memory>
 
@@ -129,20 +131,7 @@ void j271_1622_round(BattleContext* ctx, int self, int opp, int p1, int times, i
     if (times <= 0 || pct <= 0) {
         return;
     }
-    auto remaining = std::make_shared<int>(times);
-    ctx->register_damage_effect(
-        DamagePhase::REDUCE_PCT, self, DamageEffectCategory::MITIGATE,
-        [remaining, pct, self](BattleContext* c, int) {
-            if (*remaining <= 0) {
-                return;
-            }
-            DamageSnapshot& d = c->resolvedDamage;
-            if (d.defenderId != self || !d.isRed || d.final <= 0) {
-                return;
-            }
-            d.final = d.final * (100 - pct) / 100;
-            --*remaining;
-        });
+    counted_damage::reduce<1622>(ctx, self, times, pct);
 }
 
 EffectResult j271_1622_tick(BattleContext* ctx, const EffectArgs& args) {
@@ -182,3 +171,6 @@ EffectResult effect_1622_chance_seal_or_reduce(BattleContext* ctx, const EffectA
 
 SKILL_EFFECT(1458, effect_1458_chance_seal_or_anomaly)
 SKILL_EFFECT(1622, effect_1622_chance_seal_or_reduce)
+
+namespace { constexpr int kCharges1622 = counted_damage::key(1622); }
+STATE_DISPLAY_FN(kCharges1622, "封属未触发减伤剩余次数", counted_damage::display)

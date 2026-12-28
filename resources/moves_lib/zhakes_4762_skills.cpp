@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 湮灭之主·咤克斯 4762 技能组（2026-09-26）
 //
 // 技能与效果分解（moves 表 mon_id=4762，本文件只写**尚未注册**的效果；
@@ -21,6 +22,10 @@
 //   帖子描述第五技"按剩余 PP 获得等量魔王咒怨 / 必定秒杀"——现行 DB（2026-09-19 更新）
 //   37913 的效果清单（881/1232/2296/2105/2017）无此子句，按"最终以数据库为准"实现。
 #include "common.h"
+#include "add09_carrier.h"
+#include "use_window.h"
+#include "limited_skill.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -87,11 +92,11 @@ EffectResult effect_skill_803(BattleContext* ctx, const EffectArgs& args) {
     if (self < 0 || self > 1 || target < 0 || target > 1 || cap_value <= 0) {
         return EffectResult::kOk;
     }
-    if (roll_skill_percent(*ctx, 803, 0, self, target, chance)) {
-        if (g_core && g_core->apply_anomaly) {
-            g_core->apply_anomaly(ctx, target, anomaly, random_anomaly_duration(), self);
-        }
-        return EffectResult::kOk;
+    if (roll_skill_percent(*ctx, 803, 0, self, target, chance)
+        && g_core && g_core->apply_anomaly) {
+        const auto r = g_core->apply_anomaly(ctx, target, anomaly, random_anomaly_duration(), self);
+        // 与1187同口径，免疫、抵抗或转化都没有让指定异常落地。
+        if (anomaly_triggered(r)) return EffectResult::kOk;
     }
     heal_max_hp_fraction(ctx, self, heal_denom);
     const int start = ctx->round_effect_start_round(self, cap_rounds, EffectWindowKind::InRounds);
@@ -130,7 +135,7 @@ EffectResult effect_skill_803(BattleContext* ctx, const EffectArgs& args) {
 // 翻倍 = 两次 drain_hp 两段独立结算，1303 先例）。真伤附加条件查 PINK_DAMAGE 免疫票
 //（⚠️ 引擎免粉票不分固定/百分比，"免疫粉"即视为命中本条件——细分待官方口径）。
 EffectResult effect_1647_drain_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4 || !g_core || !g_core->drain_hp) {
+    if (!ctx || !args.int_args || args.int_count < 5 || !g_core) {
         return EffectResult::kOk;
     }
     const int self = args.int_args[0];
@@ -140,16 +145,13 @@ EffectResult effect_1647_drain_tick(BattleContext* ctx, const EffectArgs& args) 
     if (!used_skill_this_round(ctx, self) || denom <= 0) {
         return EffectResult::kOk;
     }
-    const bool low = ctx->getPet(self).hp < max_hp_of(ctx, self) / 2;
-    g_core->drain_hp(ctx, /*actor=*/self, /*target=*/target, denom);
-    if (low) {
-        g_core->drain_hp(ctx, self, target, denom);   // "吸取效果翻倍"
-    }
-    if (true_dmg > 0
-        && ctx->is_immune(target, ImmunityType::PINK_DAMAGE, ctx->currentState)) {
-        if (g_core->deal_true_damage) {
-            g_core->deal_true_damage(ctx, target, true_dmg, self);
-        }
+    // 低血线按行参 1/{2} 判；"吸取效果翻倍"是一次吸取翻倍，不拆成两段。
+    const bool low = 1LL * ctx->getPet(self).hp * args.int_args[4] < max_hp_of(ctx, self);
+    // meta-batch2b.mjs:245–248：先放大分子，最后才取整。
+    const int amount = static_cast<int>((low ? 2LL : 1LL) * max_hp_of(ctx, target) / denom);
+    const auto taken = absorb_hp::take(ctx, self, target, amount, DamageKind::PERCENT_VALUE);
+    if (true_dmg > 0 && taken.immune && ctx->getPet(target).hp > 0 && g_core->deal_true_damage) {
+        g_core->deal_true_damage(ctx, target, true_dmg, self);
     }
     return EffectResult::kOk;
 }
@@ -167,8 +169,7 @@ EffectResult effect_skill_1647(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     for (State st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 1647, rounds, {self, target, denom, true_dmg},
-                              &effect_1647_drain_tick);
+        register_cast_window<effect_1647_drain_tick>(ctx, st, self, 1647, rounds, {self, target, denom, true_dmg, args.int_args[4]});
     }
     return EffectResult::kOk;
 }
@@ -220,6 +221,8 @@ EffectResult effect_skill_2296(BattleContext* ctx, const EffectArgs& args) {
     };
     for (const NumericalPropertyIndex idx : kStats) {
         pet.numericalBase[idx] = std::max(1, pet.numericalBase[idx] - cut);
+        // 客户端当前面板独立保存，场下目标换上时也要显示扣减。
+        pet.numericalProperties[idx] = std::max(1, pet.numericalProperties[idx] - cut);
     }
     if (best_slot == ctx->on_stage[target]) {
         // 在场目标：本回合视图立即生效（下一回合 sync 重基自动延续本体值）。
@@ -231,101 +234,29 @@ EffectResult effect_skill_2296(BattleContext* ctx, const EffectArgs& args) {
 }
 
 // ── 2017 击败对手则对方下只出战精灵首回合先制效果失效 ─────────────────────
-// 两段式：① 击败检测节点挂 BATTLE_OPPONENT_DEFEAT_STATUS（"击败对手时"官方时点，
-// execute(-1) 双侧都跑；find_defeated_foe_slot 归因）→ 置 pending；
-// ② ROUND_START 常驻小节点消费 pending：首个回合开始 → ws.priority_nullified[对方]=true
-//（该 ws 槽由 handle_BattleFirstMoveRight 统一清先制——与束缚(28)同语义）。
-// 为什么不直接在登场事件里写 ws：换宠/替换登场多发生在 CHOOSE~行动期，写入会被
-// 随后的 ROUND_START reset 冲掉 → 必须"回合开始时再写"（进入者的首回合 = 置位后
-// 首个 ROUND_START，两种登场路径都成立）。
-constexpr int k2017ArmKey = 20170001;     // plugin_storage：击败检测置位（插件自约定）
-constexpr int k2017EnteredKey = 20170101; // plugin_storage：对手已有精灵登场过
-
-EffectResult effect_2017_round_start_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
-        return EffectResult::kOk;
-    }
-    const int self = args.int_args[0];
-    const int target = args.int_args[1];
-    if (self < 0 || self > 1 || target < 0 || target > 1) {
-        return EffectResult::kOk;
-    }
-    auto armed_it = ctx->plugin_storage.find(k2017ArmKey + self);
-    auto entered_it = ctx->plugin_storage.find(k2017EnteredKey + self);
-    if (armed_it == ctx->plugin_storage.end()
-        || entered_it == ctx->plugin_storage.end()) {
-        return EffectResult::kOk;
-    }
-    const bool* armed = std::any_cast<bool>(&armed_it->second);
-    const bool* entered = std::any_cast<bool>(&entered_it->second);
-    if (!armed || !entered || !*armed || !*entered) {
-        return EffectResult::kOk;
-    }
-    // "下只出战精灵"= 置位后**首个登场的对方精灵**，其首回合 = 该登场后的首个
-    // ROUND_START（换宠执行点无论在 CHOOSE 还是行动期，都先于下一个回合开始）。
-    ctx->ws.priority_nullified[target] = true;
-    ctx->plugin_storage[k2017ArmKey + self] = false;      // 消费（"下只"一次）
-    ctx->plugin_storage[k2017EnteredKey + self] = false;
-    return EffectResult::kOk;
-}
-
-EffectResult effect_2017_defeat_probe(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2) {
-        return EffectResult::kOk;
-    }
-    const int self = args.int_args[0];
-    if (self < 0 || self > 1) {
-        return EffectResult::kOk;
-    }
-    // 击杀归因（与 soul_lib find_defeated_foe_slot 同款：对手在场宠倒地 + 最后一击是本方
-    // ——last_damage_actor 是死亡漏斗同款真相源）。此处内联：moves_lib 不含 soul_lib 头。
-    const int foe = 1 - self;
-    const int foe_slot = ctx->on_stage[foe];
-    if (ctx->seerRobot[foe].elfPets[foe_slot].hp > 0
-        || ctx->last_damage_actor[foe][foe_slot] != self) {
-        return EffectResult::kOk;   // 本回合没有"本方击败对手"
-    }
-    ctx->plugin_storage[k2017ArmKey + self] = true;
-    // 击败瞬间清登场标记：对手**当前**这只已倒地，此前的登场记录不算"下只"——
-    // 只认置位之后的首个 EVENT_ENTER_STAGE。
-    ctx->plugin_storage[k2017EnteredKey + self] = false;
-    return EffectResult::kOk;
-}
-
+// 只有这次出手击败对手，才等待对方下一只登场。死亡补位在该轮结束之前。
 EffectResult effect_skill_2017(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2) {
-        return EffectResult::kOk;
+    if (!ctx || !args.int_args || args.int_count < 2) return EffectResult::kOk;
+    const int self = args.int_args[0], target = args.int_args[1];
+    if (self < 0 || self > 1 || target != 1 - self) return EffectResult::kOk;
+    // 同一技能的前置吸取也可能已击败目标。补位发生在下一回合选招之前。
+    auto suppress = [self, target](BattleContext* b) {
+        register_next_rounds_effect(b, State::BATTLE_FIRST_MOVE_RIGHT, self, 2017, 1,
+            {target}, [](BattleContext* battle, const EffectArgs& a) {
+                battle->ws.priority_nullified[a.int_args[0]] = true;
+                return EffectResult::kOk;
+            });
+    };
+    if (ctx->getPet(target).hp <= 0) {
+        suppress(ctx);
+    } else {
+        limited_skill::watch(ctx, self, 2017, EventType::EVENT_DEATH, WatcherScope::ON_STAGE, 1,
+            [self, target, suppress](BattleContext* c, const BattleEvent& death) {
+                if (death.actor != self || death.target != target) return false;
+                suppress(c);
+                return true;
+            });
     }
-    const int self = args.int_args[0];
-    const int target = args.int_args[1];
-    if (self < 0 || self > 1 || target < 0 || target > 1) {
-        return EffectResult::kOk;
-    }
-    // ① 击败检测：本回合一次性（duration=1、起点=本回合；击败时点在 SKILL_EFFECT 之后
-    //    同回合到达，执行未过期；下一回合起 expired 清理）。
-    {
-        Effect e(2017, 0, self, 1, EffectArgs(std::vector<int>{self, target}),
-                 &effect_2017_defeat_probe);
-        auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_OPPONENT_DEFEAT_STATUS,
-                                                     self, 1, ctx->roundCount);
-        ce->source_id_ = 2017;
-        ctx->register_skill_effect(State::BATTLE_OPPONENT_DEFEAT_STATUS, self, std::move(ce));
-    }
-    // ② 登场标记 watcher：对方任一精灵登场即置 entered（回调自筛 actor，投递无过滤）。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_ENTER_STAGE, self, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
-        [self, target](BattleContext* wctx, const BattleEvent& ev) {
-            if (!wctx || ev.actor != target) {
-                return;
-            }
-            wctx->plugin_storage[k2017EnteredKey + self] = true;
-        },
-        WatcherScope::TEAM);
-    // ③ 消费节点：挂到战斗结束（切换即随 ON_STAGE epoch 作废——官方对"施放者退场后
-    //    击败收益是否还在"无实证，v1 绑定施放者在场）。
-    register_round_effect(ctx, State::BATTLE_ROUND_START, self, 2017, 999,
-                          {self, target}, &effect_2017_round_start_tick);
     return EffectResult::kOk;
 }
 

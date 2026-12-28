@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K366 概率异常+低伤免疫阈值族 —— effect 1210（1 宏 3 行）
 //
 // 行清单（tools/soul_effects_dump.py 1210，2026-10-24）：
@@ -240,7 +241,7 @@ EffectResult k1210_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                     return;
                 }
                 c->plugin_storage.erase(it);   // "下1次"：一次性消费
-                d.final = d.final * (100 - reduce_pct) / 100;
+                d.reduce_general(reduce_pct);
             });
     }
     return EffectResult::kOk;

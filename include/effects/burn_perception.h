@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef BURN_PERCEPTION_H
 #define BURN_PERCEPTION_H
 
@@ -78,6 +79,18 @@ inline bool has_virtual_burn(const BattleContext* ctx, int side) {
     const int slot = ctx->on_stage[side];
     if (slot < 0 || slot > 5) {
         return false;
+    }
+    // 武心婵 2115 的免弱为确定效果。蓝鳞用 roll 记录一次实际拦截，
+    // 纯查询跳过该回调，直接读两种有效鳞片，不能为判烧伤而消耗鳞片。
+    const auto& pet = ctx->seerRobot[side].elfPets[slot];
+    if (pet.soulMark.id == 2115) {
+        auto held = [](const auto& state, int key) {
+            auto it = state.find(key);
+            const int* value = it == state.end() ? nullptr : std::any_cast<int>(&it->second);
+            return value && *value > 0;
+        };
+        if (held(pet.soulmark_storage, 4503) || held(pet.on_stage_storage, 4504))
+            return true;
     }
     return ctx->is_immune(side, ImmunityType::STAT_DROP, ctx->currentState);
 }

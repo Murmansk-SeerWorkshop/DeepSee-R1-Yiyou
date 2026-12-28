@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // 场景 8440 —— K457 先手/后手掷点封控姊妹对（1459/1799，
 // resources/moves_lib/k457_chance_first_second_seal_fallback.cpp）
@@ -26,8 +27,7 @@
 //     （R2 对手不出属性技 R3 照样过期落地）；1799 次数票 {2}=1 响应即减、不出手不消耗
 //     （R2 跳过 R3 照样拦、R4 才落地）——双向各立一杀点（M4/M5）。
 //   - 审计槽（键式见插件头注）：slot0=主支结果/1=回退武装/2=末次回合/3={2}回显/
-//     4=ApplyAnomalyResult 码/8=累计执行/9=跳过原因。门关（先/后手不符）时全部缺席
-//     （=-1 读数）——先/后手分岔的负测面。
+//     4=ApplyAnomalyResult 码/8=累计执行/9=跳过原因。1459 后手不附异常，仍补封属。
 //   - ⚠️ 预检外真实语义记档（2026-11-12 实证）：33137 无情利爪链首 1224=「消除对手
 //     回合类效果」——镜像同构块若双侧都出载体，后手侧链首 1224 会把先手侧刚武装的
 //     SEAL_ATTRIBUTE 回合票洗掉（SEAL 回合型票随断回合清，场景 109 C2 口径；内核
@@ -223,7 +223,7 @@ int main() {
     // ══ T8440.a 1459 先手掷中（37660 [100,1,2] Poison）：异常落地、不回退（负测）、
     //    {2} 回显、申报 100% 零抽（门后首抽=伤害 variance）══
     // rand 记账（seed 13：91,90,26…）：R1 载体 100% 不掷（零抽）、特攻 variance=91；
-    //   R1 末 Poison tick（固定 1/8，零抽）；R2 鸣叫落地零抽、tick 再扣 1/8。
+    //   R2 自方行动开始 Poison tick（固定 1/8，零抽）、鸣叫落地零抽。
     {
         ScenarioBattle b(make_party(carrier_pet(1, "印主a", kJuDu, 300, 1, kMaxHp)),
                          make_party(foe_pet(2, "对手", {kMingJiao, kPaiDa, kPaiDa, kPaiDa, kPaiDa},
@@ -232,26 +232,27 @@ int main() {
         b.ctx().seed_rng(13);   // 本块 rand 定标（记账见块注）
         BattleContext& ctx = b.ctx();
         run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::NONE, 0);
+        CHECK(ctx.has_active_abnormal_status(1, kPoison),
+              "T8440.a 对手中毒（{1}=1 异常码消费，M-异常硬码杀点面）");
         CHECK_EQ(slot(ctx, k1459Base, 0, 0), 1, "T8440.a 主支落地（slot0=1）");
         CHECK_EQ(slot(ctx, k1459Base, 0, 1), 0,
                  "T8440.a 掷中 → 不回退（slot1=0，M2 杀点）");
         CHECK_EQ(slot(ctx, k1459Base, 0, 2), 0, "T8440.a 末次执行回合=0（R1）");
         CHECK_EQ(slot(ctx, k1459Base, 0, 4), kSuccess, "T8440.a ApplyAnomalyResult=SUCCESS");
         CHECK_EQ(slot(ctx, k1459Base, 0, 8), 1, "T8440.a 执行计数=1");
-        CHECK(ctx.has_active_abnormal_status(1, kPoison),
-              "T8440.a 对手中毒（{1}=1 异常码消费，M-异常硬码杀点面）");
         CHECK(!ctx.has_active_abnormal_status(1, kBlind),
               "T8440.a 未误挂 Blind（异常码行参非硬编码面）");
         {
             const int foe_hp = ctx.getPet(1).hp;
-            // 99999 - 载体红伤(2, atk1 公式带) - tick(12499 = max/8 整除) = 87498；
-            // 用区间断言锁"恰好一次 1/8 tick"（红伤带不进断言，坑集 §2 口径）。
-            CHECK(foe_hp <= kMaxHp - kMaxHp / 8 && foe_hp > kMaxHp - 2 * (kMaxHp / 8),
-                  "T8440.a R1 末 Poison tick 恰好一次 1/8（异常真实落地旁证，实测 " +
+            // 官方异常词条：异常携带者在对手行动开始时扣血，晚于它才中的当回合不扣
+            CHECK(foe_hp < kMaxHp && foe_hp > kMaxHp - kMaxHp / 8,
+                  "T8440.a R1 只掉红伤（实测 " +
                       std::to_string(foe_hp) + "）");
         }
         // R2：对手鸣叫（属性技）落地 → 印主攻 -1 = 无 SEAL_ATTRIBUTE 回退票（M2 杀点）
         run_round(b, BattleFsm::ActionType::NONE, 0, BattleFsm::ActionType::SELECT_SKILL, 0);
+        CHECK(ctx.getPet(1).hp <= kMaxHp - kMaxHp / 8 && ctx.getPet(1).hp > kMaxHp - 2 * (kMaxHp / 8),
+              "T8440.a R2 Poison tick 恰好一次 1/8（异常真实落地旁证）");
         CHECK_EQ(slot(ctx, k1459Base, 0, 8), 1, "T8440.a R2 无重复执行（一次性掷点）");
         CHECK_EQ(ctx.ability_levels[0][0], -1,
                  "T8440.a 掷中不回退：R2 鸣叫落地攻 -1（若误发回退票则被拦=红）");
@@ -300,22 +301,24 @@ int main() {
     }
 
     // ══ T8440.c 1459 后手门负测（36066 [100,20,2] prio0，速度 100<400 → 后手）：
-    //    门关 → 零执行、零掷点（100% 申报也不落地）、零异常零票（M1 杀点）══
+    // 未先手，仍封两轮属性技能。
     {
         ScenarioBattle b(make_party(carrier_pet(1, "印主c", kQiYe, 100, 1, kMaxHp)),
-                         make_party(foe_pet(2, "对手", {kPaiDa, kPaiDa, kPaiDa, kPaiDa, kPaiDa},
+                         make_party(foe_pet(2, "对手", {kMingJiao, kPaiDa, kPaiDa, kPaiDa, kPaiDa},
                                             400, 200, kMaxHp)));
         b.start();
         b.ctx().seed_rng(8);
         BattleContext& ctx = b.ctx();
         run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::SELECT_SKILL, 0);
-        CHECK_EQ(slot(ctx, k1459Base, 0, 0), -1, "T8440.c 门关：主支槽缺席");
-        CHECK_EQ(slot(ctx, k1459Base, 0, 1), -1, "T8440.c 门关：回退槽缺席");
-        CHECK_EQ(slot(ctx, k1459Base, 0, 8), -1,
-                 "T8440.c 门关：执行计数缺席（后手零执行，M1 杀点）");
+        CHECK_EQ(slot(ctx,k1459Base,0,0),0,"后手主支未中");
+        CHECK_EQ(slot(ctx,k1459Base,0,1),1,"后手补封属性");
+        CHECK_EQ(slot(ctx,k1459Base,0,8),1,"只结算一次");
         CHECK(!ctx.has_active_abnormal_status(1, kBlind),
               "T8440.c 后手 → 无 Blind（100% 也救不了门）");
-        std::cout << "  [T8440.c] 1459 后手门负测 通过\n";
+        for(int r : {2,3,4}) {
+            run_round(b,BattleFsm::ActionType::NONE,0,BattleFsm::ActionType::SELECT_SKILL,0);
+            CHECK_EQ(ctx.ability_levels[0][0], r==4 ? -2 : -1, "后手从次轮起封两轮，第四轮鸣叫生效");
+        }
     }
 
     // ══ T8440.d 1459 免疫交互（36066 [100,20,2] + 对手 9 回合全异常免疫）：
@@ -390,12 +393,7 @@ int main() {
         std::cout << "  [T8440.e] 1459 镜像+授即生效交互 通过\n";
     }
 
-    // ══ T8440.f 1459 同速（双侧 36463，速度同 300）：平局随机先手（seed 定向），
-    //    恰一侧武装、另一侧门关（"同速两侧行为"面）；R2 双方出鸣叫——持票侧的票拦住
-    //    对手的鸣叫、持票侧自身鸣叫落地；R3 窗过期补刀 ══
-    // rand 记账（seed 13：91,90,26,19,8,42…）：R1 平局抽=91（%2=1 → Robot1=side0 先手）；
-    //   side0 roll=90(≥80 歪) → side0 武装；side0 variance=26；side1 variance=19（门关）；
-    //   R2 平局抽=8（再掷）+鸣叫零抽；R3 平局抽=42。
+    // 同速先手掷歪、后手未先动，双方分别封对方的属性招。
     {
         ScenarioBattle b(make_party(foe_pet(1, "印主f0", {kMiLan, kMingJiao, kPaiDa, kPaiDa, kPaiDa},
                                             300, 1, kMaxHp)),
@@ -404,33 +402,24 @@ int main() {
         b.start();
         b.ctx().seed_rng(13);
         BattleContext& ctx = b.ctx();
-        // R1：双侧都出载体（后手侧门关零执行；36463 链首 1155=自伤20%粉、无消除兄弟）
+        // 双方都使用攻击技。
         run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::SELECT_SKILL, 0);
-        const int armed0 = slot(ctx, k1459Base, 0, 8, -1) != -1 ? 1 : 0;
-        const int armed1 = slot(ctx, k1459Base, 1, 8, -1) != -1 ? 1 : 0;
-        CHECK_EQ(armed0 + armed1, 1,
-                 "T8440.f 同速平局：恰先手一侧执行（后手侧门关，M1 对称杀点面）");
-        const int armed_side = armed0 == 1 ? 0 : 1;
-        const int other = 1 - armed_side;
-        CHECK_EQ(slot(ctx, k1459Base, armed_side, 1), 1, "T8440.f 先手侧回退票武装");
-        CHECK_EQ(slot(ctx, k1459Base, armed_side, 0), 0, "T8440.f 先手侧掷歪（90≥80）");
-        // R2：双侧出鸣叫——对手的鸣叫被持票侧票拦、持票侧自身鸣叫落地（无票）
+        const int armed_side=0,other=1;
+        for(int side:{0,1}) {
+            CHECK_EQ(slot(ctx,k1459Base,side,8),1,"同速双方各结算一次");
+            CHECK_EQ(slot(ctx,k1459Base,side,1),1,"双方补封");
+            CHECK_EQ(slot(ctx,k1459Base,side,0),0,"双方未附异常");
+        }
         run_round(b, BattleFsm::ActionType::SELECT_SKILL, 1, BattleFsm::ActionType::SELECT_SKILL, 1);
         CHECK_EQ(ctx.ws.skill_exec_result[other], SkillExecResult::SKILL_INVALID,
                  "T8440.f R2 对手侧鸣叫被拦（持票侧票覆盖 R2）");
-        CHECK(ctx.ws.skill_exec_result[armed_side] != SkillExecResult::SKILL_INVALID,
-              "T8440.f R2 持票侧鸣叫落地（票只封对手）");
-        CHECK_EQ(ctx.ability_levels[other][0], -1,
-                 "T8440.f R2 对手侧攻 -1（持票侧鸣叫落地的目标面）");
-        CHECK_EQ(ctx.ability_levels[armed_side][0], 0,
-                 "T8440.f R2 持票侧攻不变（对手鸣叫被拦）");
-        // R3：对手侧再出鸣叫——窗过期 → 落地（持票侧攻 -1）
-        run_round(b, other == 0 ? BattleFsm::ActionType::SELECT_SKILL : BattleFsm::ActionType::NONE, 1,
-                  other == 1 ? BattleFsm::ActionType::SELECT_SKILL : BattleFsm::ActionType::NONE, 1);
-        CHECK_EQ(ctx.ability_levels[armed_side][0], -1,
-                 "T8440.f R3 窗过期鸣叫落地（持票侧攻 -1）");
-        std::cout << "  [T8440.f] 1459 同速恰一侧武装+对向拦截面 通过 (armed=side"
-                  << armed_side << ")\n";
+        CHECK_EQ(ctx.ws.skill_exec_result[armed_side],SkillExecResult::SKILL_INVALID,"后手封先手");
+        for(int side:{0,1}) CHECK_EQ(ctx.ability_levels[side][0],0,"第二轮均未降攻");
+        for(int r : {3,4}) {
+            run_round(b,BattleFsm::ActionType::SELECT_SKILL,1,BattleFsm::ActionType::SELECT_SKILL,1);
+            CHECK_EQ(ctx.ability_levels[0][0],r==3?-1:-2,"先手所给封属先到期");
+            CHECK_EQ(ctx.ability_levels[1][0],r==3?0:-1,"后手所给封属晚一轮到期");
+        }
     }
 
     // ══ T8440.g 1799 后手掷中（37141 [100,28,1] Bind）：后手门开、异常落地、不回退
@@ -581,12 +570,7 @@ int main() {
         std::cout << "  [T8440.k] 1459 70% 载体回退票 通过\n";
     }
 
-    // ══ T8440.l 1799 同速镜像（双侧 36718，速度同 300）：平局 side0 先手 → side1
-    //    以后手身份执行并武装（side1 侧审计槽**内容**断言——M9 键位杀点面：owner×8
-    //    步长会把 side1 的写键落到 side0 读段）；R2 side0 拍打被 side1 票拦（镜像交互）══
-    // rand 记账（seed 9：63,94,75,34…）：R1 平局抽=63（%2=1 → Robot1=side0 先手）；
-    //   side0 载体 variance=94（门关）；side1 roll=75(≥50 歪) → side1 武装、variance=34；
-    //   R2 side0 拍打被拦零抽。
+    // 1799 镜像：社区总账 Wave D 第253行四场实机，先手不封攻，后手仍可出手。
     {
         ScenarioBattle b(make_party(foe_pet(1, "印主l0", {kHuaFu, kPaiDa, kPaiDa, kPaiDa, kPaiDa},
                                             300, 1, kMaxHp)),
@@ -596,18 +580,19 @@ int main() {
         b.ctx().seed_rng(9);
         BattleContext& ctx = b.ctx();
         run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::SELECT_SKILL, 0);
-        CHECK_EQ(slot(ctx, k1799Base, 1, 0), 0, "T8440.l side1 后手执行：掷歪（75≥50）");
-        CHECK_EQ(slot(ctx, k1799Base, 1, 1), 1,
-                 "T8440.l side1 回退票武装（side1 槽内容断言，M9 杀点面）");
-        CHECK_EQ(slot(ctx, k1799Base, 1, 3), 1, "T8440.l side1 {2}=1 回显");
-        CHECK_EQ(slot(ctx, k1799Base, 1, 4), kRollFailed, "T8440.l side1 ROLL_FAILED 档");
+        CHECK(ctx.getPet(0).hp < kMaxHp, "T8440.l 先手受到后手攻击");
+        CHECK(ctx.getPet(1).hp < kMaxHp, "T8440.l 先手攻击命中");
+        const bool asleep = ctx.has_active_abnormal_status(0, kSleep);
+        CHECK_EQ(slot(ctx, k1799Base, 1, 0), int(asleep), "T8440.l 后手按睡眠落地分支");
+        CHECK_EQ(slot(ctx, k1799Base, 1, 1), int(!asleep), "T8440.l 睡眠未生效才封攻");
+        CHECK_EQ(slot(ctx, k1799Base, 1, 3), asleep ? -1 : 1, "T8440.l 仅回退时挂一次");
+        CHECK_EQ(slot(ctx, k1799Base, 1, 4), asleep ? int(ApplyAnomalyResult::SUCCESS) : kRollFailed, "T8440.l 后手实掷");
         CHECK_EQ(slot(ctx, k1799Base, 0, 8), -1,
                  "T8440.l side0 先手门关（同速镜像不对称面）");
-        // R2：side0 拍打被 side1 的次数票拦（先手方 R1 已出手、票盖后续使用的镜像交互）
+        // 后手掷歪时，下一轮先手方的拍打应被封。
         run_round(b, BattleFsm::ActionType::SELECT_SKILL, 1, BattleFsm::ActionType::SELECT_SKILL, 0);
-        CHECK_EQ(ctx.ws.skill_exec_result[0], SkillExecResult::SKILL_INVALID,
-                 "T8440.l R2 side0 拍打被 side1 票拦（镜像授即盖后续）");
-        std::cout << "  [T8440.l] 1799 同速镜像 side1 执行+票拦 通过\n";
+        CHECK_EQ(ctx.ws.skill_exec_result[0] == SkillExecResult::SKILL_INVALID, !asleep, "T8440.l R2 只在未睡时封攻");
+        std::cout << "  [T8440.l] 1799 同速镜像后手判定 通过\n";
     }
 
     std::cout << "scenario_8440 PASS (K457 先手/后手掷点封控姊妹对)" << std::endl;

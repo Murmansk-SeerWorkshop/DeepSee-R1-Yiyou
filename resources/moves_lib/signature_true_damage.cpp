@@ -1,7 +1,10 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 精灵专属粉转真协调：库坦 1737 / 启灵元神 1531 / 圣谕邪魇 2077（场景 052）。
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；移动零改动，行为由全量场景回归守护。）
 #include "common.h"
+#include "use_window.h"
+#include "../add05_rules.h"
 
 namespace {
 
@@ -80,10 +83,17 @@ EffectResult effect_1531_tick(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || target < 0 || target > 1 || amount <= 0) {
         return EffectResult::kOk;
     }
+    // 29188 的第三参数为 1，技能说明为最大体力百分比真伤。
+    if (args.int_count>=4 && args.int_args[3]==1) {
+        g_core->deal_true_damage(ctx,target,max_hp_of(ctx,owner)*amount/100,owner);
+        return EffectResult::kOk;
+    }
     if (g_core && g_core->deal_pink_damage) {
         g_core->deal_pink_damage(ctx, target, amount, DamageKind::FIXED, owner);
     }
     const PinkDamageResolved& r = ctx->resolvedPink;
+    // 仅神之束缚有额外神罚。
+    if (args.int_count < 5 || !args.int_args[4]) return EffectResult::kOk;
     if (r.target == target && r.final <= 0 && r.absorbed == 0
         && g_core && g_core->deal_true_damage) {
         g_core->deal_true_damage(ctx, target, r.raw, owner);
@@ -102,11 +112,14 @@ EffectResult effect_1531_round_fixed_with_true(BattleContext* ctx, const EffectA
     if (owner < 0 || owner > 1 || target < 0 || target > 1 || rounds <= 0 || amount <= 0) {
         return EffectResult::kOk;
     }
+    const int pos = ctx->executing_skill_slot(owner);
+    // moves.info 27020 神之束缚独有“若对手免疫则会额外承受真实伤害的神罚”。
+    const bool punish = pos >= 0 && pos < 5 && ctx->getPet(owner).skills[pos].id == 27020;
     // 先出手/后出手各挂一格：同回合只有一格会以 owner 为 mover 执行 → 只附加一次。
     register_round_effect(ctx, State::BATTLE_FIRST_SKILL_EFFECT, owner, kShenshenFixedTicks,
-                          rounds, {owner, target, amount}, &effect_1531_tick);
+                          rounds, {owner, target, amount, args.int_args[4], int(punish)}, &effect_1531_tick);
     register_round_effect(ctx, State::BATTLE_SECOND_SKILL_EFFECT, owner, kShenshenFixedTicks,
-                          rounds, {owner, target, amount}, &effect_1531_tick);
+                          rounds, {owner, target, amount, args.int_args[4], int(punish)}, &effect_1531_tick);
     return EffectResult::kOk;
 }
 
@@ -141,17 +154,10 @@ EffectResult effect_2077_drain(BattleContext* ctx, const EffectArgs& args) {
     if (!g_core || !g_core->deal_pink_damage) {
         return EffectResult::kOk;
     }
-    g_core->deal_pink_damage(ctx, target, drain, DamageKind::FIXED, owner);
-    // 吸取：**按实际造成的伤害**回血（`final` = 结算到本体的量）
-    const PinkDamageResolved& r = ctx->resolvedPink;
-    const int dealt = (r.target == target) ? std::max(0, r.raw - r.final - r.absorbed) : 0;
-    if (dealt > 0 && g_core->heal_amount) {
-        g_core->heal_amount(ctx, owner, dealt);
-    }
-    // ★ 转真判定：**实际结算到本体的量**低于 180 → 补 {3} 点真伤
-    const int settled = (r.target == target) ? std::max(0, r.final) : 0;
-    if (settled < kShenmingLowThreshold && true_amount > 0 && g_core->deal_true_damage) {
+    // 2077 按应吸的量恢复，低于阈值时同形态的印记与真伤一起结算。
+    if (add05::absorb(ctx, owner, drain) < kShenmingLowThreshold) {
         g_core->deal_true_damage(ctx, target, true_amount, owner);
+        add05::layer(ctx, owner, add05::value(ctx, owner, add05::form));
     }
     return EffectResult::kOk;
 }
@@ -170,10 +176,9 @@ EffectResult effect_2077_round_drain(BattleContext* ctx, const EffectArgs& args)
         return EffectResult::kOk;
     }
     const std::vector<int> tick_args{owner, target, drain, denom, true_amount};
-    register_round_effect(ctx, State::BATTLE_FIRST_SKILL_EFFECT, owner, kShenmingDrainTicks,
-                          rounds, tick_args, &effect_2077_drain);
-    register_round_effect(ctx, State::BATTLE_SECOND_SKILL_EFFECT, owner, kShenmingDrainTicks,
-                          rounds, tick_args, &effect_2077_drain);
+    // 圣谕邪魇 M3-3、实测：后手也从施放当次算起，共五回合。
+    for (State state : {State::BATTLE_FIRST_SKILL_EFFECT, State::BATTLE_SECOND_SKILL_EFFECT})
+        register_cast_window<effect_2077_drain>(ctx, state, owner, kShenmingDrainTicks, rounds, tick_args);
     return EffectResult::kOk;
 }
 

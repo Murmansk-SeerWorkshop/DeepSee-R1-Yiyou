@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // E 组批产 · E4 减伤/免疫窗口族（2026-09-29；工单：docs_local/docs/05-任务清单/E组批量效果工单.md）
 //
 //   5 效果一个家族模板、各一个 SKILL_EFFECT：
@@ -30,7 +31,7 @@
 
 namespace {
 
-constexpr int kReduceHalfPct = 50;   // 减半 = 乘算减伤槽写 50（applyDamageReduction ×(1-50/100)）
+constexpr int kReduceHalfPct = 50;   // 减半 = 乘算减伤槽写 50（reduce_extra ×(1-50/100)）
 
 // 对方本回合选中的技能下标（-1 = 没选技能）——batch_b_selected_skill_index 同件。
 // roundChoice 在选择期写入、跨 ROUND_START 保留。

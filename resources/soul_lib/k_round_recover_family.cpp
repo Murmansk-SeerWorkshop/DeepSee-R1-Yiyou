@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K10 回合恢复/反弹/双节点族 —— effect 637/693/227/217（4 宏 6 行）
 //
 // 行清单（tools/soul_effects_dump.py 637 693 227 217，2026-10-04）：
@@ -17,7 +18,7 @@
 //       （每回合 reset → 命中时点消费，battleWorkspace.h must_crit 套路）
 //   217 1 行（1731/1732 哈迪尔/哈迪斯 args空）「出战时，若首回合受到致命伤害则保留
 //       1点体力」→ EVENT_TAKE_DAMAGE watcher + hp==0 → hp=1（undying_1067 同族，
-//       首回合门 roundCount==0 + 每场一次 consumed 旗标）
+//       本次出战首个回合开始时登记一回合）
 //
 // 三查记录（2026-10-04）：①内核无四 id 硬编码；②effect_info 同 id 为技能空间模板；
 // ③registry 无四 id，未合并分支无实现。
@@ -59,14 +60,6 @@ int db_at(const HostRow& row, int idx, int fallback) {
         return (*row.db)[idx];
     }
     return fallback;
-}
-
-bool armed_once(BattleContext* ctx, int owner, int key) {
-    if (ctx->plugin_storage.count(key)) {
-        return true;
-    }
-    ctx->plugin_storage.emplace(key, 1);
-    return false;
 }
 
 // arm 幂等守卫（K5/K8 int 槽版，先 find 后 insert）。
@@ -143,7 +136,7 @@ EffectResult soulmark_637_arm(BattleContext* ctx, const EffectArgs& args) {
                                          DamageKind::FIXED, owner);
             }
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], 637);
     return EffectResult::kOk;
 }
 
@@ -246,46 +239,23 @@ EffectResult soulmark_227_round_start(BattleContext* ctx, const EffectArgs& args
 
 // ── 217：首回合受致命伤保留 1 点体力 ───────────────────────────────────────
 
-struct FirstRoundGuard {
-    bool consumed = false;
-};
-
+// 死亡补位发生在上轮结算期间。以本人首次参加的回合开始为锚点。
+STATE_DISPLAY(21707, "本次出战已消耗首回合保护", "bool")
 EffectResult soulmark_217_arm(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx) {
-        return EffectResult::kOk;
-    }
     const int owner = resolve_owner_from_args(ctx, args);
-    if (owner < 0 || owner > 1) {
+    if (owner < 0 || owner > 1 ||
+        !ctx->getPet(owner).on_stage_storage.emplace(21707, false).second)
         return EffectResult::kOk;
-    }
-    if (armed_once(ctx, owner, 217 * 100 + 7)) {
-        return EffectResult::kOk;   // watcher 只 arm 一次（TEAM 永久，1067 同款）
-    }
     ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
-        [owner](BattleContext* wctx, const BattleEvent& ev) {
-            if (!wctx || ev.target != owner || ev.actor < 0 || ev.actor > 1) {
-                return;
-            }
-            ElfPet& self = wctx->getPet(owner);
-            auto& storage = self.soulmark_storage;
-            auto it = storage.find(217 * 100 + 1);
-            if (it == storage.end()) {
-                it = storage.emplace(217 * 100 + 1, FirstRoundGuard{}).first;
-            }
-            FirstRoundGuard* guard = std::any_cast<FirstRoundGuard>(&it->second);
-            if (!guard || guard->consumed) {
-                return;
-            }
-            // "首回合"：round 1 的 roundCount==0（回合完成时才递增）。
-            if (wctx->roundCount != 0 || self.hp > 0 || !is_attack_damage_event(ev)) {
-                return;
-            }
-            guard->consumed = true;
-            self.hp = 1;
-        },
-        WatcherScope::TEAM);
+        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, 1, false,
+        [owner](BattleContext* b, const BattleEvent& ev) {
+            if (ev.target != owner || ev.actor != 1-owner ||
+                !is_attack_damage_event(ev) || b->getPet(owner).hp > 0) return;
+            auto& consumed = b->getPet(owner).on_stage_storage.at(21707);
+            if (std::any_cast<bool>(consumed)) return;
+            consumed = true;
+            b->getPet(owner).hp = 1;
+        }, WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], 217);
     return EffectResult::kOk;
 }
 
@@ -300,5 +270,4 @@ SOUL_PROGRAM(693, {SoulMarkNodeRef(State::BATTLE_FIRST_SKILL_EFFECT, &soulmark_6
 SOUL_PROGRAM(227, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_227_enter,
                    /*once=*/false, /*early=*/true),
                    SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_227_round_start)});
-SOUL_PROGRAM(217, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_217_arm,
-                   /*once=*/false, /*early=*/true)});
+SOUL_PROGRAM(217, {SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_217_arm)});

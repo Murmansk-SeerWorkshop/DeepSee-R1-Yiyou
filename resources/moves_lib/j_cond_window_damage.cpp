@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J313 · 降态/异常回合末固伤窗族 + 受击降攻族 —— 2 宏/14 载体（2026-10-23）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -15,7 +16,7 @@
 //     真的触发"，无随机）。
 //     ⚠️ 模板"每回合"未写"每回合结束后"（1731 写了）——落 ROUND_END tick 与 1731 同款，
 //     记档：同一回合内先满足条件则回合末即结算。
-//   - 189 = 535 直系（J24 · j_round_window2.cpp）：EVENT_TAKE_DAMAGE watcher（TEAM scope、
+//   - 189 = 535 直系（J24 · j_round_window2.cpp）：limited_skill::during 受击窗（施放方下场或被断即停、
 //     InRounds {0} 含当回合）；"受攻击"判据同 535：ev.target==self && NORMAL 红伤 &&
 //     ev.amount>0 && ev.actor != self（自伤不算）；每次受击都触发（模板无"每回合一次"限定）。
 //     落点 stat_drop(攻击方, 槽0 物攻, 1, self) + stat_drop(攻击方, 槽1 特攻, 1, self)
@@ -38,6 +39,7 @@
 // 场景回归：test/scenario/scenario_6460_cond_window_damage.cpp（号段 6460-6469）。
 
 #include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
@@ -112,24 +114,15 @@ EffectResult effect_189_onhit_attacker_stat_drop(BattleContext* ctx, const Effec
     if (!g_core || !g_core->stat_drop) {
         return EffectResult::kOk;
     }
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
+    limited_skill::during(ctx, self, 189, limited_skill::kAttackedEvents, rounds,
         [self](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != self || !g_core || !g_core->stat_drop) {
-                return;
-            }
-            // "受到攻击" = 红伤（535/817 同判据；自伤不算、粉伤不算）。
-            if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL) || ev.amount <= 0) {
-                return;
-            }
-            if (ev.actor < 0 || ev.actor > 1 || ev.actor == self) {
+            if (!limited_skill::attacked(c, ev, self, 189)) {
                 return;
             }
             // 弱化攻击方：物攻槽 0 / 特攻槽 1（actor 如实声明 = 施术者 self）。
             (void)g_core->stat_drop(c, ev.actor, 0, 1, self);
             (void)g_core->stat_drop(c, ev.actor, 1, 1, self);
-        },
-        WatcherScope::TEAM);
+        });
     return EffectResult::kOk;
 }
 

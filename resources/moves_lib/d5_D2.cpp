@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D2 · 重生之翼 2987 第五技「正义天启歌 19103」缺失效果 863（夜跑 night-2，2026-09-28）
 //
 // 863 官方模板（effect_info，args_num=1）："后出手则下{0}回合令对手使用的攻击技能无效"；
@@ -33,7 +34,7 @@ EffectResult effect_863_second_mover_seal_attack(BattleContext* ctx, const Effec
     const int start = ctx->roundCount + 1;
     ctx->rule_center_.grant_seal(
         owner, /*source_slot=*/-1, /*source_effect_id=*/863, target, SealKind::SEAL_ATTACK,
-        /*counts=*/0, /*rounds=*/rounds + 1, /*penetrable=*/true, EffectScope::ON_STAGE,
+        /*counts=*/0, /*rounds=*/rounds + 1, /*penetrable=*/false, EffectScope::ON_STAGE,
         [start](BattleContext* c, int, int, bool) {
             return c && c->roundCount >= start;
         },

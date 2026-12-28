@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef MOVES_LIB_COMMON_H
 #define MOVES_LIB_COMMON_H
 
@@ -17,6 +18,7 @@
 #include <memory>
 #include <vector>
 #include <any>
+#include "../damage_amp.h"
 
 // ── storage 安全读取（2026-10-02 全库 any_cast 治理）─────────────────────────
 // 抛式 std::any_cast<int>(any) 在类型不符时直接炸进程（fuzz any_cast_fault 家族，
@@ -114,6 +116,12 @@ inline bool executed_skill_this_round(const BattleContext* ctx, int owner) {
         return false;
     }
     return ctx->skill_use_seq[owner] > ctx->ws.skill_use_seq_round_start[owner];
+}
+
+// 时点一览 §4：先手方没真正出手时，对手不算后出手。
+inline bool acted_second(const BattleContext* ctx, int owner) {
+    return ctx && owner >= 0 && owner <= 1 && ctx->is_second_mover(owner)
+        && executed_skill_this_round(ctx, 1 - owner);
 }
 
 // "本次成功执行的技能是否**攻击技**"（执行期/行动末/回合末/事件回调语境）：
@@ -310,13 +318,7 @@ inline EffectResult effect_set_damage_amp_extra(BattleContext* ctx, const Effect
     if (owner < 0 || owner > 1 || pct == 0) {
         return EffectResult::kOk;
     }
-    int(&slots)[4] = ctx->ws.damage_add_extra_mul[owner];
-    for (int i = 0; i < 4; ++i) {
-        if (slots[i] == 0) {
-            slots[i] = pct;
-            break;
-        }
-    }
+    amp_extra(ctx, owner, pct);
     return EffectResult::kOk;
 }
 

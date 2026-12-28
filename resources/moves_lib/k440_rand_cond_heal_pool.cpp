@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K440 · 探索七批自选三族 —— 75「命中时有30%概率令对手麻痹、睡眠或害怕」×6 +
 // 737「{0}%使对手{1}，若没有触发，则回合结束时减少对手1/{2}最大体力」×6 +
 // 734「若对手不处于能力提升或下降状态时则恢复{0}点体力」×6
@@ -134,6 +135,7 @@
 //       9 跳过原因
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -179,14 +181,6 @@ void k440_register_after_action(BattleContext* ctx, int owner, int effect_id, in
          {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
         register_round_effect(ctx, st, owner, effect_id, rounds, payload, fn);
     }
-}
-
-// apply 单异常的四档落地账（battle_primitives.h:28-37；K439 1498 landed 口径同源）。
-bool k440_anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS ||
-           r == ApplyAnomalyResult::REPLACED_EXISTING ||
-           r == ApplyAnomalyResult::DURATION_EXTENDED ||
-           r == ApplyAnomalyResult::CONVERTED;
 }
 
 }  // namespace
@@ -304,7 +298,7 @@ EffectResult effect_737_anomaly_roundend_fallback(BattleContext* ctx, const Effe
     // 全覆盖；0 麻痹是合法码位——592 载体 16149 先例，K433 记档）。
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), owner, pct, ChanceSource::Skill);
-    const bool landed = k440_anomaly_landed(r);
+    const bool landed = anomaly_triggered(r);
     set_storage_int_local(ctx, audit_key(k737AuditBase, owner, 3), landed ? 1 : 0);
     if (landed) {
         // 触发档：兜底不 armed（显式清账，可断）。

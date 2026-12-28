@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J237 · 状态门双倍伤害族 —— 1 宏/8 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -8,8 +9,8 @@
 //   - 判定 = 对手指定异常槽 end_round 未到期。`has_active_abnormal_status` 是内核
 //     非 inline 符号、插件不可直调（core_api.h 注释 / 击杀线教训 #4）→ 用公开的
 //     `abnormal_status_end_round` 数组自判（effect_batch8.cpp 同式）。
-//   - 落点 = `ws.damage_add_pct[owner] += 100`（"双倍" = 通用增伤 +100%，890 同通道；
-//     SKILL_EFFECT 时点写入，AMP 阶段读取）。
+//   - 落点 = `amp_extra(ctx, owner, 100)`（"双倍" = 非通用增伤，独立 ×2，890 同通道；
+//     SKILL_EFFECT 时点写入，AMP_EXTRA 阶段读取）。
 //   - **多实例去重**：16165 秘魂斩链上是 [193,193,193]|[1,2,5]（三个独立条件）。
 //     三个实例都命中时会叠成 ×4——官方语义是"若对手处于中毒/烧伤/冻伤状态，则必定
 //     造成双倍伤害"的单次翻倍。用 `skill_use_seq[owner]`（每次技能执行 +1、只增不减）
@@ -81,7 +82,7 @@ EffectResult effect_193_status_double(BattleContext* ctx, const EffectArgs& args
         return EffectResult::kOk;   // 本次技能已翻倍过
     }
     set_storage_int(ctx, key, seq);
-    ctx->ws.damage_add_pct[owner] += 100.0f;   // "双倍"= 通用增伤 +100%（890 同通道）
+    amp_extra(ctx, owner, 100);
     return EffectResult::kOk;
 }
 

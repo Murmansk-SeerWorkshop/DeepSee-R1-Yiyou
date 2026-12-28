@@ -1,9 +1,10 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J11 · 武道衍化姿态机族 —— 盖亚 4766/4758 专属（2026-10-01，worktree ../agents/j11）
 //
 // 官方机制（4399 魂印原文/盘点 §3.2）：盖亚自带"衍化轨迹"，**正转/逆转两档**，
 // 技能切档并按档位改效果。本文件只落 **技能侧 7 宏**（+同 helper 顺带 779）：
 //
-//   2294（args_num=0）"衍化自身的武道"        → 姿态取反（正转↔逆转）+ 衍化强化
+//   2294（args_num=0）"衍化自身的武道"        → 沿当前方向推进一道 + 衍化强化
 //   2292（1 参）"改为逆转并把正转期间抵挡的
 //             伤害以固伤反馈，上限自身最大
 //             体力的{0}%"                    → 姿态=逆转 + 读账反爆 + 清账
@@ -16,7 +17,7 @@
 //             先制+2"                        → 选择期条件先制
 //   2300（2 参）"攻击伤害被限制时{0}%令
 //             对手{1}"                        → ATTACK_BLOCKED watcher + 申报
-//   2301（1 参）"{0}回合内自身免疫对手的攻击" → DAMAGE 免疫窗（570 票系窗口型）
+//   2301（1 参）"{0}回合内自身免疫对手的攻击" → 免攻击窗口（570 票系窗口型）
 //   779（0 参）"若对手处于能力提升状态则
 //             先制+2"（37911 链上，盘点与 2298
 //             并列同缺口）                    → 选择期条件先制（与 2298 同路由）
@@ -44,10 +45,8 @@
 //   MOVE_RIGHT 桶）**：天生先制同族——点击即判定、先手权比较前生效、被控回合照跑
 //   （2026-10-02 改版：原"用技后注册 MOVE_RIGHT 节点"首回合吃不到加成，引擎本有
 //   选择期路由正位，用户指正后迁入；效果来源=技能同源去重，直接写先制等级）。
-// · 2291 逆转窗 = ws.damage_add_pct[opp] 负值（AMP 加算通道，负=减伤；ws 每回合
-//   reset → 当回合直写 + ROUND_START tick 重写，1111 兜底窗口同款）。
-// · 2293 的"复原"不算衍化（不消费强化次数）；2292 改轨迹**算**衍化（消费）——
-//   官方语序"下 N 次**衍化**时"，改轨迹/取反均为衍化，记档。
+// · 2291 逆转按盖亚篇 M1-6 绑定自己，独立乘算减伤。
+// · 2292、2293 只改方向，均不消耗衍化次数。
 //
 // 前置三查（2026-10-01）：①内核 grep 2291/2292/2293/2294/2298/2300/2301/779 无行为
 //   硬编码（挡伤票据定档 §一 曾记 2292"缺武道衍化状态机"跳过）②effect_meta 无该批
@@ -56,14 +55,17 @@
 //   2300=[100,6]，与盘点口径一致）；2301 无 379xx 载体、由第五技 29045 战·神罡不灭
 //   携带。全族载体 5 技（盖亚专属，无皮肤污染）。
 // 先例：816/2360（BLOCK 相位金额）、994（storage 记账/同键替换）、843/499（MOVE_RIGHT
-//   先制 tick）、1111（ws 重写窗口）、1449（HEAL_BLOCK 票）、570/2096（DAMAGE 免疫窗）、
+//   先制 tick）、1111（ws 重写窗口）、1449（HEAL_BLOCK 票）、570/2096（免攻击窗口）、
 //   1293（watcher 自删换绑）、J3（申报制 apply_anomaly_checked）。
 // 场景回归：test/scenario/scenario_963_gaia_stance.cpp（960-969 号段）；
 // 下场语义/三道轮回联动：test/scenario/scenario_8370_gaia_wudao_2377.cpp（8370 号段）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include "../gaia_wudao_runtime.h"
+#include "add02_heal.h"
+#include "round_guard.h"
 
 #include <memory>
 
@@ -194,31 +196,17 @@ EffectResult effect_2293_reset(BattleContext* ctx, const EffectArgs& args) {
     const int times = args.int_args[2];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && times > 0, 2293, args, "需要 次数>0");
     j11_ensure_accounting(ctx, self);
-    // 复原自身的武道衍化轨迹：方向回正转 + **轨迹重启**（位置回起点、道位回血道、
-    // 衍化关闭态解除——des 449「无后继→衍化关闭」的逆操作）；不算衍化，不消费次数。
+    // 盖亚篇 M3-1、参考 2293：复原的是方向，不退回血道。
+    // 正转序的索引就是当前道位；本次不衍化、不消费次数。
     gaia_pet_set(ctx, self, kGaiaStanceKey, 0);
-    gaia_pet_set(ctx, self, kGaiaTrajPosKey, 0);
-    gaia_pet_set(ctx, self, kGaiaWayKey, 0);
+    gaia_pet_set(ctx, self, kGaiaTrajPosKey, gaia_way(ctx, self));
     gaia_pet_set(ctx, self, kGaiaEvolveKey, times);
-    return EffectResult::kOk;
-}
-
-// 2291 逆转窗 tick：每回合把对手攻击伤害 -{2}% 重写回 AMP 加算通道（ws 每回合 reset）。
-EffectResult j11_invert_amp_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
-        return EffectResult::kOk;
-    }
-    const int opp = args.int_args[1];
-    const int pct = args.int_args[2];
-    if (opp < 0 || opp > 1 || pct >= 0) {
-        return EffectResult::kOk;
-    }
-    ctx->ws.damage_add_pct[opp] += pct;
     return EffectResult::kOk;
 }
 
 // ── 2291 —— 正转：{0}回合对手无法通过技能恢复体力；逆转：{1}回合对手攻击伤害-{2}% ──
 EffectResult effect_2291_stance_conditional(BattleContext* ctx, const EffectArgs& args) {
+    if (args.int_count == 1) return EffectResult::kOk; // round_guard 的回合标记
     EFFECT_ARG_GUARD(ctx != nullptr, 2291, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 5, 2291, args,
                      "2291 布局=[owner,target,正转回合,逆转回合,逆转减伤%]");
@@ -230,20 +218,12 @@ EffectResult effect_2291_stance_conditional(BattleContext* ctx, const EffectArgs
     EFFECT_ARG_GUARD(self >= 0 && self <= 1, 2291, args, "需要 owner ∈ {0,1}");
     j11_ensure_accounting(ctx, self);
     if (j11_stance(ctx, self) == 0) {
-        // 正转：HEAL_BLOCK 票挂对手（1449 同款，InRounds {0} 回合）
-        ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(), /*anomaly_mask=*/0,
-                            /*duration_rounds=*/rounds_forward, /*source_id=*/2291,
-                            /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                            /*counts=*/0, /*source_effect_id=*/2291);
+        // 2291 只封技能回血，药剂、魂印与套装仍可回复。
+        skill_heal::block(ctx, self, 2291, rounds_forward, 0);
         return EffectResult::kOk;
     }
-    // 逆转：对手攻击伤害 -{2}%（当回合直写 + {1} 回合 ROUND_START 重写，1111 窗口法）
-    if (rounds_reverse > 0 && pct_reverse > 0) {
-        ctx->ws.damage_add_pct[opp] -= pct_reverse;
-        register_round_effect(ctx, State::BATTLE_ROUND_START, self, 2291, rounds_reverse,
-                              {self, opp, -pct_reverse}, &j11_invert_amp_tick);
-    }
-    return EffectResult::kOk;
+    return round_guard::apply<2291>(ctx, EffectArgs(std::vector<int>{self, opp, rounds_reverse, pct_reverse}),
+                                    &effect_2291_stance_conditional);
 }
 
 // ── 2298 —— 自身不处于能力提升状态时先制+2 ──
@@ -292,35 +272,29 @@ EffectResult effect_2300_limited_punish(BattleContext* ctx, const EffectArgs& ar
     const int chance = args.int_args[2];
     const int anomaly = args.int_args[3];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1, 2300, args, "需要 owner ∈ {0,1}");
-    // 常驻 watcher：同键换绑（1293 自删思路——storage 存旧句柄，重复用技不叠加）。
-    const int handle_key = kWatcher2300 + self;
-    // 句柄槽留 plugin_storage（TEAM watcher 切换保留——迁槽特例，见共享头注）。
-    const auto hit = ctx->plugin_storage.find(handle_key);
-    const int old = hit == ctx->plugin_storage.end() ? 0 : gaia_int_or(hit->second);
-    if (old > 0) {
-        ctx->event_center_.remove_watcher(old);
-    }
-    const int watcher_id = ctx->event_center_.register_watcher(
-        EventType::EVENT_ATTACK_BLOCKED, self, ctx->roundCount, /*rounds=*/0, /*once=*/false,
-        [self, chance, anomaly](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.actor != self) {
-                return;   // 只关心"自己的攻击被拦下"（含锁伤/归零/免疫各档）
-            }
-            const int target = ev.target;
-            if (target < 0 || target > 1 || target == self || !g_core
-                || !g_core->apply_anomaly_checked || chance <= 0
-                || !is_valid_abnormal_status_id(anomaly)) {
-                return;
-            }
-            (void)g_core->apply_anomaly_checked(c, target, anomaly, random_anomaly_duration(),
-                                                self, chance, ChanceSource::Skill);
-        },
-        WatcherScope::TEAM);
-    ctx->plugin_storage[handle_key] = watcher_id;
+    // 2300 限伤不要求伤害归零。只比较本次出招在锁伤阶段前后的值。
+    // 先在减伤收尾记本段，再在 BLOCK 开头读取。不能留一个跨轮、跨精灵的常驻监听。
+    const int round = ctx->roundCount;
+    ctx->register_damage_effect(DamagePhase::REDUCE_END, self, DamageEffectCategory::AMP,
+        [self, round](BattleContext* b, int) {
+            const auto& d = b->resolvedDamage;
+            if (b->roundCount == round && d.attackerId == self && d.isRed)
+                gaia_pet_set(b, self, kWatcher2300, d.final);
+        }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
+    ctx->register_damage_effect(DamagePhase::BLOCK, self, DamageEffectCategory::AMP,
+        [self, round, chance, anomaly](BattleContext* b, int) {
+            const auto& d = b->resolvedDamage;
+            if (b->roundCount != round || d.attackerId != self || !d.isRed) return;
+            const int before = gaia_pet_int(b, self, kWatcher2300);
+            gaia_pet_set(b, self, kWatcher2300, 0);
+            if (d.final > 0 && d.final < before)
+                g_core->apply_anomaly_checked(b, 1-self, anomaly, random_anomaly_duration(),
+                                              self, chance, ChanceSource::Skill);
+        }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
     return EffectResult::kOk;
 }
 
-// ── 2301 —— {0}回合内自身免疫对手的攻击（DAMAGE 免疫窗，570 票系窗口型）──
+// ── 2301 —— {0}回合内自身免疫对手的攻击（免攻击窗口，570 票系窗口型）──
 EffectResult effect_2301_attack_immune_window(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 2301, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 2301, args,
@@ -329,10 +303,9 @@ EffectResult effect_2301_attack_immune_window(BattleContext* ctx, const EffectAr
     const int rounds = args.int_args[2];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && rounds > 0, 2301, args, "需要 回合>0");
     j11_ensure_accounting(ctx, self);
-    ctx->grant_immunity(self, ImmunityType::DAMAGE, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/rounds, /*source_id=*/2301,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/2301);
+    // 词条 318、433、560：免疫攻击在命中效果前判无效，裸免攻被穿不消耗。
+    g_core->seal_skill(ctx, self, 1 - self, 2301, false, true, 0, rounds,
+                       true, -1, EffectScope::ON_STAGE, false, 100, false);
     return EffectResult::kOk;
 }
 
@@ -367,11 +340,7 @@ EffectResult effect_2301_attack_immune_window(BattleContext* ctx, const EffectAr
 // 触发：「消除对手的武道」= 清对手在场宠轨迹旗 + 胜之道旗（2377 抵挡观察器以开启旗
 //   为门 → 消除后抵挡/衍化停止）+ 「令对手衰弱{0}回合」= apply_anomaly 现代通道
 //   全检查链（Weakness=11，弱化类，explicit {0} 回合；2086 apply_anomaly 直系）。
-// 未触发：「对手{1}回合内无法行动」= effect 39 族引擎旗（suppress_extra_action，
-//   主流程与额外行动一并跳过、回合完成自动清）+ 下 {1} 回合 ROUND_START tick 重锁
-//   （NextRounds 窗、条目属对手方——目标换宠即失效，2088「对手切换失效」同族口径
-//   记档）。⚠️ 官方现行 BUG「盖亚没有武道时也能触发2回合湮灭效果」（corpus idx488
-//   「等修复吧」）**不复刻**——按模板未触发分支语义落地。
+// 起始回合按先后手计算，无法行动只覆盖剩余的轮数。
 EffectResult j2575_lock_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 1) {
         return EffectResult::kOk;
@@ -394,67 +363,38 @@ EffectResult effect_2575_wudao_purge_weakness(BattleContext* ctx, const EffectAr
     const int lock_rounds = args.int_args[3];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && opp >= 0 && opp <= 1 && self != opp,
                      2575, args, "需要 owner/target ∈ {0,1} 且异侧");
-    if (!gaia_side_has_wudao(ctx, self)) {
-        // 未触发：对手 {1} 回合内无法行动（当回合即锁 + 下 {1} 回合重锁）。
-        if (lock_rounds > 0) {
-            ctx->suppress_extra_action(opp);
-            register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, opp, 2575,
-                                        lock_rounds, {opp}, &j2575_lock_tick);
-        }
-        return EffectResult::kOk;
+    // 词条 319：武道未能消掉或衰弱未落地，都进入无法行动分支。
+    if(gaia_side_has_wudao(ctx,self)){
+        bool had=gaia_side_has_wudao(ctx,opp);
+        gaia_pet_set(ctx,opp,kGaiaActiveKey,0);
+        gaia_pet_set(ctx,opp,kGaiaShengKey,0);
+        gaia_side_set(ctx,opp,kGaiaBuWuKey,0);
+        auto r=g_core->apply_anomaly(ctx,opp,int(AbnormalStatusId::Weakness),weak_rounds,self);
+        if(had&&anomaly_triggered(r))return EffectResult::kOk;
     }
-    // 触发：消除对手的武道 + 衰弱 {0} 回合（现代通道全检查链）。
-    gaia_pet_set(ctx, opp, kGaiaActiveKey, 0);
-    gaia_pet_set(ctx, opp, kGaiaShengKey, 0);
-    if (weak_rounds > 0 && g_core && g_core->apply_anomaly) {
-        (void)g_core->apply_anomaly(ctx, opp,
-                                    static_cast<int>(AbnormalStatusId::Weakness),
-                                    weak_rounds, self);
-    }
+    int n=lock_rounds;
+    if(acting_side_is_first(ctx)&&n>0){ctx->suppress_extra_action(opp);--n;}
+    if(n>0)register_next_rounds_effect(ctx,State::BATTLE_ROUND_START,opp,2575,n,{opp},j2575_lock_tick);
     return EffectResult::kOk;
 }
 
-// ── 2574 —— {0}回合内，双方的在场精灵无法成为场下精灵的效果目标 ──
-// 场地盾：两侧各记过期轮（plugin_storage +side，**场地级跨换宠**——盾属场地不属
-// 精灵）。roundCount < 过期轮 = 活跃（r0 授予、{0}=3 → r0/r1/r2 活跃、r3 过期，
-// 与票 tick 窗同构）。消费面 = 场下精灵效果对在场目标施加前的共享查询
-// gaia_bench_target_locked（runtime 头；soul 2547 ①率通道阻塞未实现，查询面先行
-// 落地供后续挂接）。
-// tick：逐轮重写双方 stamp（绝对轮戳——条目死亡（施放方换宠 epoch 作废/被断回合/
-// 到期）后戳冻结 ≤ roundCount → gaia_bench_target_locked 自假，离场/断回合/到期
-// 三路语义由普通 N 回合窗条目生命周期自动承载）。
-// args=[grant_round_1based, N]：当前轮号 ≤ grant+N-1（守窗轮）→ 重写戳=当轮号；
-// 当前轮号 = grant+N（首失守轮，NextRounds 第 N 拍恰落在它的 ROUND_START）→ 清零
-// （失守轮当场查询即假，不等下一轮）。条目死亡（离场/断回合）→ 停写冻结 → 查询自假。
-EffectResult j2574_shield_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 2) {
-        return EffectResult::kOk;
-    }
-    const int grant = args.int_args[0];
-    const int n = args.int_args[1];
-    const int cur = ctx->roundCount + 1;          // 当轮绝对轮号（roundCount 滞后一轮）
-    const int stamp = (cur <= grant + n - 1) ? cur : 0;
-    gaia_side_set(ctx, 0, kGaiaShield2574Key, stamp);
-    gaia_side_set(ctx, 1, kGaiaShield2574Key, stamp);
+// 2574 双方在场精灵均受场地保护，换宠继承。仅写本轮戳，过期自然失效。
+EffectResult j2574_shield_tick(BattleContext* c,const EffectArgs&){
+    for(int s:{0,1})gaia_side_set(c,s,kGaiaShield2574Key,c->roundCount+1);
     return EffectResult::kOk;
 }
-
-EffectResult effect_2574_bench_target_shield(BattleContext* ctx, const EffectArgs& args) {
-    EFFECT_ARG_GUARD(ctx != nullptr, 2574, args, "需要 ctx");
-    EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 2574, args,
-                     "2574 布局=[owner,target,回合]");
+EffectResult effect_2574_bench_target_shield(BattleContext* ctx,const EffectArgs& args){
+    EFFECT_ARG_GUARD(args.int_args && args.int_count>=3,2574,args,"owner,target,回合");
     const int self = args.int_args[0];
     const int rounds = args.int_args[2];
     EFFECT_ARG_GUARD(self >= 0 && self <= 1 && rounds > 0, 2574, args, "需要 回合>0");
-    // 2291 同款普通窗：当回合直写 stamp + NextRounds {0} 轮 ROUND_START tick 重写
-    // （条目属施放方）。消费面（2026-11-10 三次修正）：首个真实消费者已接线 =
-    // j_defeat_family.cpp 349 支援回血门（行为正负例 T8374d）；其余场下→场上入口
-    // 未接（覆盖矩阵见 K449 完成报告），**不称条款完整**。
-    const int grant = ctx->roundCount + 1;        // 当轮绝对轮号（滞后一轮 +1 归位）
-    gaia_side_set(ctx, 0, kGaiaShield2574Key, grant);
-    gaia_side_set(ctx, 1, kGaiaShield2574Key, grant);
-    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, self, 2574, rounds,
-                                {grant, rounds}, &j2574_shield_tick);
+    auto start=ctx->round_effect_start_round(self,rounds);
+    if(start==ctx->roundCount)j2574_shield_tick(ctx,args);
+    Effect e(2574,0,self,rounds,EffectArgs(std::vector<int>{self}),j2574_shield_tick);
+    auto window=std::make_unique<ContinuousEffect>(e,State::BATTLE_ROUND_START,self,rounds,start);
+    window->scope_=EffectScope::TEAM;
+    window->source_id_=2574;
+    ctx->register_skill_effect(State::BATTLE_ROUND_START,self,std::move(window));
     return EffectResult::kOk;
 }
 

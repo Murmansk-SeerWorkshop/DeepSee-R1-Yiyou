@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K295 受伤减免+害怕门威力族 —— effect 613（1 宏 / 1 行）
 //
 // 行清单（tools/soul_effects_dump.py 613，2026-10-21）：
@@ -18,7 +19,7 @@
 //      占位）。本单实现与场景**两边都对**（K257 起的夜跑口径）。
 //
 //   ①「受到的伤害减少20%」= ws.damage_reduce_add[owner]（**加算减伤百分比**，
-//      REDUCE_PCT 阶段消费：Calculation::applyDamageReduction 把 4 槽**求和**后
+//      REDUCE_PCT 阶段消费：DamageSnapshot::reduce_general 把 4 槽**求和**后
 //      final×(1-sum/100)）→ 填**首个空槽**（diwang_3512 死亡传承同款写法：4 槽是
 //      并列加算项，求和等价，填第一个空槽即可）。
 //      时点 = BATTLE_ROUND_START（ws 每回合 reset → 每回合重写；diwang 同款）。
@@ -92,7 +93,7 @@ int db_at(const HostRow& row, int idx, int fallback) {
 }
 
 // ① ROUND_START：每回合重写减伤槽（ws 每回合 reset → 必须每回合重写）。
-//   4 槽是**并列加算项**（applyDamageReduction 求和），填首个空槽（diwang 同款）。
+//   4 槽是**并列加算项**（reduce_general 求和），填首个空槽（diwang 同款）。
 EffectResult k295_613_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx) {
         return EffectResult::kOk;

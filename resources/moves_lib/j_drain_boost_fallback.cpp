@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J213 · 吸强兜底吸血族 —— 1 宏/9 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -5,12 +6,8 @@
 //
 // 实现口径（J120 1127 同门，语序判据直系）：
 //   - 吸取 = transfer_stat_boosts(opp→self)（85/1287/1062 共用原语；被免消除强化挡下返回 0）。
-//   - 条件子句按 1127 已定版口径**在吸取之后判**"对手不处于能力提升状态"（J120 记档：
-//     "吸取成功后对手正等级已整体搬到自身 → 条件恒真，官方文本语序如此"）。本族不另立
-//     新语义——同形模板必须走同一判据，否则 1127/1928 两族行为分叉。
-//     ⇒ 实际效果：吸取照常；只要不是"有强化但被免消除挡下"，兜底吸血都落。
-//   - 兜底 = drain_hp(owner, opp, {0})：内核读对手 numericalBase[HP] 算 max_hp/{0}，
-//     目标吃 FIXED 固定伤害、自身 heal_impl 回等量（1062 同通道；不手搓双原语）。
+//   - “若对手不处于能力提升状态”读吸取之前的状态，有提升则吸强，没有才吸血。
+//     与 1726 保持一致。百分比吸取走公共 drain_hp。
 //   - {0} 在位即消费：分母必须 >0（0 = 非法分母，不是可关闸的 pct 档，此处不适用红线7
 //     的"显式 0"语义——模板是 1/{0} 的除数）。
 //
@@ -52,10 +49,10 @@ EffectResult effect_1928_drain_boost_or_drain_hp(BattleContext* ctx, const Effec
     if (!g_core || !g_core->transfer_stat_boosts || !g_core->drain_hp) {
         return EffectResult::kOk;
     }
-    (void)g_core->transfer_stat_boosts(ctx, /*from=*/opp, /*to=*/owner);
-    // 1127 同门判据：吸取后判"对手不处于能力提升状态"（正等级已搬到自身 → 条件恒真）。
     if (j213_has_no_stat_boost(ctx, opp)) {
-        (void)g_core->drain_hp(ctx, /*actor=*/owner, /*target=*/opp, denom);
+        (void)g_core->drain_hp(ctx, owner, opp, denom);
+    } else {
+        (void)g_core->transfer_stat_boosts(ctx, opp, owner);
     }
     return EffectResult::kOk;
 }

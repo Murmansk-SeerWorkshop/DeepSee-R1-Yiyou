@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J93 · 动态概率/后手吸取族 —— 1365×15 / 1189×14（2026-10-03，worktree ../agents/j93）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -27,20 +28,13 @@
 // 场景回归：test/scenario/scenario_1820_dyn_chance_drain.cpp（1820 号段，一文件两宏）。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
 // 定点吸取（J68/J4 同款本文件自备份）。
 void j93_drain_points(BattleContext* ctx, int owner, int opp, int points) {
-    if (!g_core || !g_core->fixed_damage || !g_core->heal_amount || !ctx) {
-        return;
-    }
-    const int before = ctx->getPet(opp).hp;
-    (void)g_core->fixed_damage(ctx, opp, points);
-    const int dealt = before - ctx->getPet(opp).hp;
-    if (dealt > 0) {
-        (void)g_core->heal_amount(ctx, owner, dealt);
-    }
+    (void)absorb_hp::take(ctx, owner, opp, points, DamageKind::FIXED);
 }
 
 // ── 1365 —— 命中后{0}%令对手{1}，自身每损失{2}%的体力概率提升{3}% ──

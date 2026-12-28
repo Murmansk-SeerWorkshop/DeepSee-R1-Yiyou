@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K411 受击免疫/登场封属族 —— effect 1480/1528（2 宏 / 4 行）
 //（看板 K411「受击免疫/登场封属族 2026-11-04」，a01-k411，worktree ../agents/k411；
 //  号段 7710-7719）
@@ -40,12 +41,7 @@
 //     免疫落地笔 amount=0 不置旗 → 「未受到攻击伤害」支自洽（自身+1）。
 //     战阶末：旗在→对手六槽 stat_drop（1210 drop_all_six 同原语，查免弱）；
 //     旗不在→自身六槽 stat_change（自增益不查免弱）。旗每回合 ROUND_END 消费。
-//   ④ 1528 封属 = 登场一次性窗（非 1470① 每回合重授——「2回合内」固定窗）：
-//     seal_skill(attribute=true, count=0 不限次数, duration=db[0]=2, 固定句柄
-//     effect_id=kMarkId 重复授予=刷新, penetrable=true, ON_STAGE, hit_invalid=
-//     false)。tick_rounds 在回合末（battleFsm:2169）→ 登场授 rounds=2 覆盖登场
-//     当回合+下回合，恰「2回合内」。「对手当前在场精灵」按 1843/1470① 先例落
-//     **侧别**票（引擎票面无个体维度；换宠延续性不建模，记档）。
+//   ④ 1528 封属只约束登场时的对手，目标下场即清，墨影先走不解除。
 //   ⑤ 1528 月照增伤 = roster/species 查询（ElfPet::id==3866 遍历己方六格，通道
 //     点名可达）→ 侧别账本叠层（墨影每次登场+1 层，上限 db[2]/db[1]=5 层）；
 //     AMP 票实时读账本（203 AMP 同位），回调内 getPet(attackerId).id==3866 判
@@ -57,9 +53,7 @@
 //     先制：FMR 桶 memset 后写 ws.preemptive_level[owner]+=db[4]，消费即清旗
 //     （K394 ⑤/K399 1264 直系）；必暴：ROUND_START 直接 ws.must_crit[owner]=true
 //     （ws 每回合 reset → 天然当回合有效，227 先例；db[5] 按概率 roll，100 恒真）。
-//     吸取：DETECT 票伤害时点读高体旗 → 对手掉 db[6] FIXED 粉伤 + 自身恢复
-//     **实际**扣除量（heal_amount 走原语吃封回血钳制；「吸取」= deal+heal 实量
-//     口径，K228 heal_drain 同源；CoreApi 未暴露 drain_hp_amount → 组合落法）。
+//     吸取：高体旗只检查命中，不以红伤落血为前提。
 //   ⑦ 概率/账本全走行参（args 驱动），兜底 tips 字面；0 档=关闸直读不回落（K396
 //     纪律）。
 //
@@ -95,6 +89,8 @@
 // 场景回归：test/scenario/scenario_7710_immune_entry_seal.cpp（号段 7710-7719）。
 
 #include "common.h"
+#include "../absorb.h"
+#include "../moves_lib/foe_bound.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -407,7 +403,7 @@ EffectResult k1528_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 d.final = d.final * (100 + cur_pct) / 100;
             });
 
-        // 吸取 DETECT 票：高体旗开 → 攻击命中后吸取 db[6]（deal FIXED + heal 实量）。
+        // 吸取 DETECT 票：高体旗开 → 攻击命中后吸取 db[6]。
         ctx->register_default_damage_effect(
             DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
             [owner, drain_amount](BattleContext* c, int bucket_owner) {
@@ -419,8 +415,12 @@ EffectResult k1528_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                     return;
                 }
                 const DamageSnapshot& d = c->resolvedDamage;
-                if (d.attackerId != owner || !d.isRed || d.final <= 0) {
-                    return;   // 只随自己的攻击红伤附加（1264 同门）
+                // 1197/1436 限攻击命中。属性技也经过 DETECT，不能吸取；
+                // 攻击命中后才被转成回血的零红伤仍算（15757）。
+                if (d.attackerId != owner || !d.isRed ||
+                    c->ws.skill_type_view[owner] == static_cast<int>(SkillType::Attribute) ||
+                    c->ws.skill_exec_result[owner] != SkillExecResult::HIT) {
+                    return;
                 }
                 if (!onstage_has_soul_mark(c, owner, kMark1528)) {
                     return;
@@ -432,15 +432,7 @@ EffectResult k1528_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 if (c->getPet(opp).hp <= 0) {
                     return;
                 }
-                // 「吸取对手300点体力」：对手掉 amount、自身恢复**实际**扣除量
-                // （heal 原语吃封回血钳制；K228 实量口径）。
-                const int foe_hp_before = c->getPet(opp).hp;
-                (void)g_core->deal_pink_damage(c, opp, drain_amount, DamageKind::FIXED,
-                                               owner);
-                const int drained = foe_hp_before - c->getPet(opp).hp;
-                if (drained > 0) {
-                    (void)g_core->heal_amount(c, owner, drained);
-                }
+                (void)absorb_hp::take(c, owner, opp, drain_amount, DamageKind::FIXED);
             });
     }
 
@@ -452,18 +444,8 @@ EffectResult k1528_arm(BattleContext* ctx, const SoulNodeArgs& a) {
     const int amp_step2 = db_at(row, 1, 10);
     const int amp_cap = db_at(row, 2, 50);      // db[2]，兜底 tips 字面 50
 
-    // ② 封属窗：属性技失效 = SEAL_ATTRIBUTE（K311/K399-1470① 口径）；count=0
-    //    不限次数、duration=db[0] 固定窗、固定句柄=刷新、tick 回合末 → 覆盖登场
-    //    当回合+下回合（记档④）。
-    if (seal_rounds > 0) {
-        (void)g_core->seal_skill(ctx, /*source=*/owner, /*target=*/1 - owner,
-                                 /*effect_id=*/kMark1528,
-                                 /*attribute=*/true, /*attack=*/false,
-                                 /*count=*/0, /*duration_rounds=*/seal_rounds,
-                                 /*penetrable=*/true, /*source_slot=*/-1,
-                                 EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                                 /*chance_pct=*/100, /*consumed_when_pierced=*/false);
-    }
+    // 1436 指定“对手当前在场精灵”。本轮立即生效，窗口跟随原目标。
+    foe_bound::seal(ctx, owner, kMark1528, SealKind::SEAL_ATTRIBUTE, seal_rounds, true, ctx->roundCount);
 
     // ③ 月照星魂叠层：己方 roster 有 3866 才叠（无对象空转，记档⑤）；上限
     //    amp_cap/amp_step 层（db 驱动；50/10=5 层封顶）。零步/零上限 = 关闸不叠。
@@ -513,12 +495,13 @@ EffectResult k1528_fmr(BattleContext* ctx, const SoulNodeArgs& a) {
         return EffectResult::kOk;
     }
     const int owner = a.owner;
-    if (flag_of(ctx, k1528LowFlag + owner) == 1) {
+    const int slot = ctx->roundChoice[owner][1];
+    if (flag_of(ctx, k1528LowFlag + owner) == 1 && ctx->roundChoice[owner][0] == 1 &&
+        slot >= 0 && slot < 5 && ctx->getPet(owner).skills[slot].type != SkillType::Attribute) {
         const HostRow row = host_row(ctx, a, kMark1528);
         const int pl = db_at(row, 4, 1);   // db[4]，兜底 tips 字面 1
         if (pl > 0) {
-            ctx->ws.preemptive_level[owner] += pl;   // 「攻击技能」——引擎先制无类型
-                                                     // 维度，全局加（1843 同款近似）
+            ctx->ws.preemptive_level[owner] += pl;
         }
     }
     clear_flag(ctx, k1528LowFlag + owner);

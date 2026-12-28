@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <cstdint>
 #include <entities/pet_factory.h>
 
@@ -248,7 +249,6 @@ BattleCreateRequest decode_battle_create_request(const std::vector<char>& payloa
 }
 
 bool PetFactory::initialize_runtime_data(const std::string& db_path) {
-    std::cout << "Initializing official data store with " << db_path << std::endl;
     if (!official_data::OfficialDataStore::instance().initialize(db_path)) {
         std::cerr << "Failed to initialize official data store" << std::endl;
         std::cerr << "Error: " << official_data::OfficialDataStore::instance().repository().last_error() << std::endl;
@@ -316,6 +316,44 @@ ElfPet PetFactory::create_empty_pet() {
                    Skills{Skills::EmptyPetTag{}}});
 }
 
+namespace {
+
+// 神谕波次精灵按开关选魂印行（前=神谕前、后=神谕后）；其余精灵取最高版本行。
+const official_data::SoulMarkDisplayRecord& pick_soul_display(
+    const official_data::MonsterRecord& monster,
+    const std::vector<official_data::SoulMarkDisplayRecord>& displays,
+    bool oracle_on) {
+    const bool oracle_versions = !monster.oracle_moves.empty() && displays.size() >= 2;
+    return oracle_versions && !oracle_on ? displays.front() : displays.back();
+}
+
+// 觉醒形态换种族值：monsters 表只有觉醒前的数。对齐 seer-fight-lab
+// simulator/stat-presets.mjs 的 resolveAwakenedMonster：用觉醒魂印才换。
+// 有神谕新技的精灵关掉神谕开关 = 未觉醒，保留原种族值。
+void apply_awakened_race(const official_data::OfficialDataRepository& repo,
+                         official_data::MonsterRecord& monster, bool oracle_on) {
+    if (!oracle_on && !monster.oracle_moves.empty()) {
+        return;
+    }
+    const auto displays = repo.load_soul_mark_displays_by_monster(monster.id);
+    if (displays.empty()) {
+        return;
+    }
+    const auto race = repo.load_awakened_race(
+        monster.id, pick_soul_display(monster, displays, oracle_on).icon_id);
+    if (!race) {
+        return;
+    }
+    monster.atk = (*race)[0];
+    monster.sp_atk = (*race)[1];
+    monster.def = (*race)[2];
+    monster.sp_def = (*race)[3];
+    monster.spd = (*race)[4];
+    monster.hp = (*race)[5];
+}
+
+}  // namespace
+
 ElfPet PetFactory::create_pet(const BattlePetMessage& message) {
     // 空位（2026-09-26 上场少于 6 支持）：pet_id<0 = 队伍空槽（0 是合法测试宠 id）。
     if (message.pet_id < 0) {
@@ -326,13 +364,25 @@ ElfPet PetFactory::create_pet(const BattlePetMessage& message) {
         throw std::runtime_error("failed to initialize official data store");
     }
 
-    const std::optional<official_data::MonsterRecord> monster = store.repository().load_monster(message.pet_id);
+    std::optional<official_data::MonsterRecord> monster = store.repository().load_monster(message.pet_id);
     if (!monster) {
         throw std::runtime_error("failed to load monster with id: " + std::to_string(message.pet_id));
     }
+    apply_awakened_race(store.repository(), *monster, message.oracle_on);
 
     const CultivateConfig& cultivate = message.cultivate_cfg;
-    const numerical_properties numerical_base = create_numerical_base(*monster, message.numerical_base, cultivate);
+    auto soul = create_soul_mark_for_pet(*monster, message.oracle_on, message.disabled_effects);
+    auto numerical_base = create_numerical_base(*monster, message.numerical_base, cultivate);
+    // 1272 只复制学习力、刻印两项速度。直传面板已含加成，不能再加一次。
+    if (cultivate.cultivate && soul.id == 1272) {
+        int hp_bonus = cultivate.ev[4] / 4;
+        for (int id : cultivate.inscriptions) {
+            if (id <= 0) continue;
+            const auto mark = store.repository().load_mintmark(id).value();
+            hp_bonus += (mark.type == 3 ? mark.stat_max : mark.stat_arg)[4];
+        }
+        numerical_base[NumericalPropertyIndex::HP] += hp_bonus;
+    }
     const int hp = numerical_base[NumericalPropertyIndex::HP];
     const std::array<int, 2> element = {monster->type, monster->secondary_type};
 
@@ -342,7 +392,7 @@ ElfPet PetFactory::create_pet(const BattlePetMessage& message) {
         element,
         monster->soul_mark_id,
         map_gender(monster->gender),
-        create_soul_mark_for_pet(*monster, message.oracle_on, message.disabled_effects),
+        std::move(soul),
         create_common_trait_for_pet(message.common_trait_id),
         numerical_base,
         hp,
@@ -487,12 +537,22 @@ std::array<Skills, 5> PetFactory::create_skills_for_pet(
             }
         }
     }
+    // 3488, effect_info 2545 / DES 544–545. The carried pair fixes the
+    // form for the battle. Load the real fifth skill before its effects are built.
+    int fifth = chosen_skill_ids[4];
+    if (monster.id == 3488 && fifth == 31391 && seen_skill_ids.contains(29402)
+        && std::find(disabled.skill_effects.begin(), disabled.skill_effects.end(), 2545)
+            == disabled.skill_effects.end()) {
+        const bool flower = seen_skill_ids.contains(25803);
+        const bool armor = seen_skill_ids.contains(25415);
+        if (flower != armor) fifth = flower ? 38462 : 38463;
+    }
     return {
         Skills(chosen_skill_ids[0], effective, std::move(slot_overrides[0]), disabled),
         Skills(chosen_skill_ids[1], effective, std::move(slot_overrides[1]), disabled),
         Skills(chosen_skill_ids[2], effective, std::move(slot_overrides[2]), disabled),
         Skills(chosen_skill_ids[3], effective, std::move(slot_overrides[3]), disabled),
-        Skills(chosen_skill_ids[4], effective, std::move(slot_overrides[4]), disabled),
+        Skills(fifth, effective, std::move(slot_overrides[4]), disabled),
     };
 }
 
@@ -537,10 +597,8 @@ SoulMark PetFactory::create_soul_mark_for_pet(const official_data::MonsterRecord
     }
     // 只有"神谕波次精灵（有神谕新技）且确有多版本行"时开关才选行；
     // 其余精灵一律取最高版本行（= 旧行为，多版本老精灵不漂移）。
-    const bool oracle_versions = !monster.oracle_moves.empty() && displays.size() >= 2;
     const official_data::SoulMarkDisplayRecord& display =
-        (oracle_versions && oracle_on) ? displays.back()
-        : (oracle_versions ? displays.front() : displays.back());
+        pick_soul_display(monster, displays, oracle_on);
 
     // 效果禁用（2026-09-26 禁用基建）：现代链路同样按魂印 id（=效果号）禁用 → 裸壳。
     if (std::find(disabled.soul_marks.begin(), disabled.soul_marks.end(),
@@ -670,7 +728,7 @@ numerical_properties PetFactory::create_numerical_base(
     }
 
     // ④ 账号级固定加成（工作值，待游戏内最终校——改这两处常量即收口，见调查 §2.4）：
-    //    体力上限 +20（逐精灵开关）与战队加成六维 30/15×4/10（逐精灵开关）。
+    //    体力上限 +20（逐精灵开关）与战队加成体力 +30（逐精灵开关）。
     //    年费通用加成六维+10（2026-09-28 用户拍板）：官方"年费加成"实测不吃性格，
     //    与战队/刻印同层平加——对账依据：无刻印配置两侧一致，有刻印侧差值全部由
     //    extra/年费解释（docs_local/docs/03-数据与数据库/培养数值构成调查.md）。
@@ -695,7 +753,9 @@ numerical_properties PetFactory::create_numerical_base(
     }
 
     static constexpr int kHpCapBonus = 20;
-    static constexpr int kGuildBoost[6] = {15, 15, 15, 15, 10, 30};  // 攻特攻防特防速体
+    // 五级战队只加体力 30，对齐 seer-fight-lab simulator/stat-presets.mjs 的
+    // PEAK_CLAN_BONUS；六维各 10 的那份是年费（PEAK_VIP_BONUS），见下。
+    static constexpr int kGuildBoost[6] = {0, 0, 0, 0, 0, 30};  // 攻特攻防特防速体
     static constexpr int kAnnualBonus = 10;
     const int guild = cultivate.guild_boost ? 1 : 0;
     const int hp_cap = cultivate.hp_cap20 ? kHpCapBonus : 0;
@@ -703,28 +763,18 @@ numerical_properties PetFactory::create_numerical_base(
 
     // 种族值序 [攻,特攻,防,特防,速,体]（monsters 列序 = NumericalPropertyIndex 序）。
     const int race[6] = {monster.atk, monster.sp_atk, monster.def, monster.sp_def, monster.spd, monster.hp};
-    // 学习力 ÷4 不预先取整（浮点贯通）：官方口径裁定（2026-09-28，双源一致）——
-    //   ① 官方面板对账：ev=253 攻击 389.25×1.1 = 428.175 → floor 428（若先整除得
-    //      389×1.1 = 427.9 → 427，与官方 428 差 1）；
-    //   ② B 站官方向培养指南案例："少刷 4 点学习力面板少 2 点（性格 1.1 倍作用）"
-    //      ——该现象只在 floor 下出现（乘积小数 <0.1 跨界），round 不可能。
-    //   社区公式（4399 计算解析）：[(种族×2+学习力÷4+个体)×1+5]×性格，HP +110。
-    const double ev_quarter[6] = {
-        cultivate.ev[0] / 4.0, cultivate.ev[1] / 4.0, cultivate.ev[2] / 4.0,
-        cultivate.ev[3] / 4.0, cultivate.ev[4] / 4.0, cultivate.ev[5] / 4.0,
-    };
-
+    // 的 2503 实例。满级非体力项保留学习力的四分之一到性格修正后取整。
     numerical_properties base;
     for (int i = 0; i < 5; ++i) {
-        // 非体力项：(种族×2 + ev÷4(浮点) + 31 + 5) × 性格修正，整段乘完一次性 floor。
-        const double raw = (race[i] * 2.0 + ev_quarter[i] + 31 + 5);
-        const int natured = static_cast<int>(raw * nature_mult[i]);   // mult>0，向零截断=floor
+        const long long quarters = 8LL * race[i] + 4 * (31 + 5) + cultivate.ev[i];
+        const int percent = static_cast<int>(nature_mult[i] * 100 + 0.5);
+        const int natured = static_cast<int>(quarters * percent / 400);
         const auto idx = static_cast<NumericalPropertyIndex>(i);
         base[idx] = natured + keryin_flat[i] + title_flat[i] + kGuildBoost[i] * guild + annual;
     }
-    // 体力：种族×2 + ev÷4(浮点) + 31 + 110（性格不作用于体力）→ 刻印 → 体力上限 → 战队 → 年费。
-    const double hp_raw = race[5] * 2.0 + ev_quarter[5] + 31 + 110;
-    base[NumericalPropertyIndex::HP] = static_cast<int>(hp_raw) + keryin_flat[5] +
+    // 体力：种族×2 + ⌊ev÷4⌋ + 31 + 110（性格不作用于体力）→ 刻印 → 体力上限 → 战队 → 年费。
+    const int hp_raw = race[5] * 2 + cultivate.ev[5] / 4 + 31 + 110;
+    base[NumericalPropertyIndex::HP] = hp_raw + keryin_flat[5] +
         title_flat[5] + hp_cap + kGuildBoost[5] * guild + annual;
     return base;
 }

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K408 六异常全家桶/提升转嫁族 —— effect 1805/1668（2 宏 / 4 行，双行档位差）
 //（看板 K408「六异常全家桶/提升转嫁族 2026-11-02 编排挖掘」，a01-knight12，
 //  worktree ~/.agent-workspaces/.../agents/k408；号段 7660-7669；
@@ -68,7 +69,7 @@
 //   【1668③ 免疫路】"若对手免疫"行为面判（CoreApi 无免弱查询槽）：①对手有提升但
 //     transfer 返回 0（被 from 免消除强化挡下）或 ②镜像 stat_drop 返回 IMMUNE（对手
 //     免弱 STAT_DROP）→ drain_hp(own, opp, db[0])（原语自理：max/db[0] FIXED 落+
-//     heal_impl 等量回、不越存量、封回血生效——battle_primitives.cpp:1943 实锚）+
+//     heal_impl 等量回、恢复按应吸的量、封回血生效——battle_primitives.cpp:1943 实锚）+
 //     随机 db[1] 项 PP 归零（pp_zero_slot 循环 sbs_rand()%5、guard 100 重试——k230
 //     同款）。两判其一即落免疫路（吸取已发生的部分不回滚，majority：行文顺序执行）。
 //     对手无提升且自身无提升（无事可做、无免疫信号）→ 不落免疫路。
@@ -96,6 +97,7 @@
 //   scenario_7663_chaos_realm_1668.cpp（号段 7660-7669）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -191,14 +193,6 @@ int read_int(BattleContext* ctx, int key) {
     return it == ctx->plugin_storage.end() ? 0 : any_int_or(it->second, 0);
 }
 
-// K238/K400 落地集（"未触发"只认非这些档）。
-bool anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::CONVERTED;
-}
-
 // "全属性±N"（六项能力等级含命中——chaos_sorensen/jiyuan_ds001/K403 1772 口径）。
 void boost_all_six(BattleContext* ctx, int target, int delta) {
     if (!ctx || !g_core || !g_core->stat_change || delta == 0) {
@@ -260,7 +254,7 @@ EffectResult k408_1805_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
                     c, opp, k1805Pool[i], random_anomaly_duration(), owner, pcts[i],
                     ChanceSource::SoulMark);
-                if (anomaly_landed(r)) {
+                if (anomaly_triggered(r)) {
                     ++landed_total;
                     write_int(c, k1805Land + i * 10 + owner,
                               read_int(c, k1805Land + i * 10 + owner) + 1);

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 狩猎女神·阿尔忒弥斯 4745 —— 击败类效果获取 + 狩杀之的（完整版）
 //
 // 官方魂印（4399 图鉴问答页 pet_id 4745；机制解析 = 语料 idx=246）：
@@ -244,14 +245,6 @@ EffectResult soulmark_4745_entrance_acquire(BattleContext* ctx, const EffectArgs
     set_hunt_soul(ctx, owner, self_slot, static_cast<int>(contributed_marks.size()));
 
     // ① 狩杀之的：对方不存在（无标记/标记物已死）→ 标记存活的对手在场宠。
-    {
-        for (auto& [k, v] : ctx->seerRobot[owner].elfPets[self_slot].soulmark_storage) {
-            std::fprintf(stderr, "%d ", k);
-        }
-        std::fprintf(stderr, "| foe0hp=%d max=%d\n",
-                     ctx->seerRobot[1].elfPets[0].hp,
-                     ctx->seerRobot[1].elfPets[0].numericalBase[NumericalPropertyIndex::HP]);
-    }
     if (marked_slot_of(ctx, owner) < 0) {
         const int foe = 1 - owner;
         const int foe_slot = ctx->on_stage[foe];

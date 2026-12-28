@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 百罗鬼帝 4444（effect_icon 2085 / effect 2507）—— 登场转化诅咒 + 鬼祰 + 诅咒包
 //
 // 官方 tips 全文（effect_icon.pet_id=[4444]；4399 图鉴 1012193 同文）：
@@ -34,14 +35,8 @@
 //     ② 实现 = BattleContext::defeat_effects_suppressed[cursed_side]（2026-09-22 新设
 //       压制位）：该方的"被击败时/被击败后"桶 + 自有 EVENT_DEATH 监听被门掉。
 //       只在"被诅咒宠是该方在场宠"时置位（按方压的粒度近似，见 battleContext.h 注释）。
-//   · 【攻击后鬼祰】"造成的技能伤害"读 **裸伤台账** ws.raw_attack_damage（1533/422
-//     同款口径——同一措辞家族官方实测"挡伤/锁伤改变不了它"；语料"伤害为0时也可以
-//     获得对应鬼祰"指 0 也算 <300，miss/属性技不触发）。200<d<300 时两种都拿（区间）。
-//     观察位：AFTER_ACTION 族只跑行动方自己的条目（引擎桶语义），本方节点抓不到
-//     "对方桶"——同 yanshou 4875 的双捕获点方案：自身攻击后 = (FIRST/SECOND_AFTER_
-//     ACTION, 自己)；对手攻击后 = (SECOND_ACTION_START, 自己)〔自己后手〕+
-//     (ROUND_END, 自己) 判自己为先手〔自己先手〕。v1 粒度 = 每回合主行动一次
-//     （额外行动的追加攻击不重复计数，Yanshou 同限）。
+//   · 百罗鬼帝篇 S2-1/S2-2、实机表第 272 行。按结算后的红伤分档，
+//     不是公式裸伤。命中后伤害为零仍可得低档；没有出招或未命中均不触发。
 //   · 【登场实现位】部署（战斗开始）判定走 ENTER_EXIT_STAGE 桶节点（111 角色序两趟，
 //     房主百罗先于挑战方百罗判定）；中切/死亡补位走 EVENT_ENTER_STAGE watcher
 //     （perform_switch 统一发；首回合双中切被 FSM 缓冲成房主先、次回合按提交序——
@@ -99,24 +94,6 @@ int fifth_skill_pp(const BattleContext* ctx, int side) {
     return pp > 0 ? pp : 0;
 }
 
-// 攻击观察：行动方 mover 本回合选了攻击技能（静态类型判，yanshou 口径）。
-bool mover_used_attack_skill(BattleContext* ctx, int mover) {
-    if (ctx->roundChoice[mover][0] != 1 /*SELECT_SKILL*/) {
-        return false;
-    }
-    const int idx = ctx->roundChoice[mover][1];
-    if (idx < 0 || idx >= static_cast<int>(ctx->getPet(mover).skills.size())) {
-        return false;
-    }
-    return ctx->getPet(mover).skills[static_cast<std::size_t>(idx)].type
-        != SkillType::Attribute;
-}
-
-int first_mover_of(const BattleContext* ctx) {
-    return ctx->preemptive_right == PreemptiveRight::SEER_ROBOT_2 ? 1 : 0;
-}
-
-// 攻击伤害 → 鬼祰（<300 低档 kind_low，>200 高档 kind_high；0 伤也算低档，语料）。
 void grant_guixiao_for_damage(BattleContext* ctx, int side, int raw_damage,
                               int kind_low, int kind_high) {
     if (raw_damage < kGuixiaoLowThreshold) {
@@ -154,6 +131,37 @@ void sync_package_suppression(BattleContext* ctx, const BailuoRuntime& rt) {
 
 // ── 登场判定主体（部署桶 / ENTER watcher 共用；每次登场只跑这一下 = "只判定一次"）──
 void bailuo_enter_judgment(BattleContext* ctx, int owner, int host_slot) {
+    // effect_des 510—513。管线节点随在场版本失效，持有位在每次结算时读。
+    // 魑与狂暴独立翻倍。受击方在红伤落定时判档，早于自己后手使用第五消耗鬼祰。
+    ctx->event_center_.register_watcher(EventType::EVENT_ATTACK_RESOLVED, owner, ctx->roundCount, 0, false,
+        [owner](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor == 1 - owner && c->getPet(owner).hp > 0)
+                grant_guixiao_for_damage(c, owner, c->resolvedDamage.final, 0, 1);
+        }, WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], kBailuoMarkId);
+    ctx->register_damage_effect(DamagePhase::AMP_EXTRA, owner, DamageEffectCategory::AMP,
+        [](BattleContext* b, int s) {
+            auto& d = b->resolvedDamage;
+            if (d.isRed && d.attackerId == s && !d.skip_routine_block
+                && (bailuo::held_mask(b,s) & 1)) d.final *= 2;
+        });
+    ctx->register_damage_effect(DamagePhase::BLOCK, owner, DamageEffectCategory::BLOCK,
+        [](BattleContext* b, int s) {
+            auto& d = b->resolvedDamage;
+            if (d.isRed && d.defenderId == s && !d.skip_routine_block
+                && !b->ws.attack_credential[1-s].ignore_attack_immunity
+                && (bailuo::held_mask(b,s) & 2)) d.final = 0;
+        });
+    ctx->register_pink_damage_effect(PinkDamagePhase::AMP, owner,
+        [](BattleContext* b, int s) {
+            auto& d = b->resolvedPink;
+            if (d.target == 1-s && d.tier == PinkDamageTier::PERCENT
+                && (bailuo::held_mask(b,s) & 4)) d.final += d.final / 4;
+        });
+    ctx->event_center_.register_watcher(EventType::EVENT_HIT, owner, ctx->roundCount,
+        0, false, [owner](BattleContext* b, const BattleEvent& e) {
+            if (e.actor == owner && (bailuo::held_mask(b,owner) & 8))
+                b->ws.attack_credential[owner].ignore_damage_limit = true;
+        }, WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], kBailuoMarkId);
     const int opp = 1 - owner;
     const int opp_slot = ctx->on_stage[opp];
     if (opp_slot < 0 || opp_slot > 5) {
@@ -241,7 +249,8 @@ EffectResult soulmark_2085_arm(BattleContext* ctx, const EffectArgs& args) {
                 // 百罗离场（队友切上场）→ 包散。
                 // ⚠️ 不走 on_exit 钩子：arm 节点是 ROSTER 作用域，battleFsm 对带
                 // ROSTER 节点的魂印跳过 deactivate_soul_mark（on_exit 挂在那里面）。
-                if (rt2.package_active && wctx->on_stage[owner] != host) {
+                if (wctx->on_stage[owner] != host) {
+                    bailuo::lose_kinds(wctx, owner, bailuo::kGuixiaoKindCount);
                     teardown_package(wctx, rt2);
                     return;
                 }
@@ -307,47 +316,12 @@ EffectResult soulmark_2085_self_attack(BattleContext* ctx, const EffectArgs& arg
         return EffectResult::kOk;
     }
     const int owner = resolve_owner_from_args(ctx, args);
-    if (owner < 0 || owner > 1 || !mover_used_attack_skill(ctx, owner)) {
+    if (owner < 0 || owner > 1 || ctx->ws.skill_exec_result[owner] == SkillExecResult::SKILL_INVALID
+        || ctx->ws.skill_type_view[owner] == static_cast<int>(SkillType::Attribute)) {
         return EffectResult::kOk;
     }
-    grant_guixiao_for_damage(ctx, owner, ctx->ws.raw_attack_damage[owner],
+    grant_guixiao_for_damage(ctx, owner, ctx->resolvedDamage.final,
                              /*kind_low=*/2 /*魍*/, /*kind_high=*/3 /*魉*/);
-    return EffectResult::kOk;
-}
-
-// ── 节点③：对手攻击后·捕获（SECOND_ACTION_START，STAGE）—— 自己后手的半场 ──
-// 自己是后手：先手的对手刚行动完，此刻它的裸伤台账还没被自己的行动覆盖。
-EffectResult soulmark_2085_opp_attack_second(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx) {
-        return EffectResult::kOk;
-    }
-    const int owner = resolve_owner_from_args(ctx, args);
-    const int opp = 1 - owner;
-    if (owner < 0 || owner > 1 || !mover_used_attack_skill(ctx, opp)) {
-        return EffectResult::kOk;
-    }
-    grant_guixiao_for_damage(ctx, owner, ctx->ws.raw_attack_damage[opp],
-                             /*kind_low=*/0 /*魑*/, /*kind_high=*/1 /*魅*/);
-    return EffectResult::kOk;
-}
-
-// ── 节点④：对手攻击后·捕获（ROUND_END，STAGE）—— 自己先手的半场 ─────────
-// 自己先手：对手（后手）行动完没有更早的自有桶，回合结束收口。ROUND_END 桶双方
-// 都跑，先手判别挡掉"自己后手"的那半（那半由节点③接管，互斥不重）。
-EffectResult soulmark_2085_opp_attack_round_end(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx) {
-        return EffectResult::kOk;
-    }
-    const int owner = resolve_owner_from_args(ctx, args);
-    const int opp = 1 - owner;
-    if (owner < 0 || owner > 1 || first_mover_of(ctx) != owner) {
-        return EffectResult::kOk;
-    }
-    if (!mover_used_attack_skill(ctx, opp)) {
-        return EffectResult::kOk;
-    }
-    grant_guixiao_for_damage(ctx, owner, ctx->ws.raw_attack_damage[opp],
-                             /*kind_low=*/0 /*魑*/, /*kind_high=*/1 /*魅*/);
     return EffectResult::kOk;
 }
 
@@ -377,9 +351,4 @@ SOUL_PROGRAM(kBailuoMarkId,
               SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION, &soulmark_2085_self_attack,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_SECOND_AFTER_ACTION, &soulmark_2085_self_attack,
-                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_SECOND_ACTION_START,
-                              &soulmark_2085_opp_attack_second,
-                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_ROUND_END, &soulmark_2085_opp_attack_round_end,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE)});

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J57 · 后手门族二 —— 1357×17 / 1092×16 / 1401×19（2026-10-03，worktree ../agents/j57）
 //
 // 家族语义（effect_info 官方模板即权威），三条都是"后出手时 → X（未触发则 Y）"：
@@ -29,16 +30,9 @@
 // 场景回归：test/scenario/scenario_1430_second_gate2.cpp（1430 号段，一文件三宏）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 namespace {
-
-// batch_a 同判据（各文件自备一份）："落地"= 成功/替换/续时/转化。
-bool j57_anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::CONVERTED;
-}
 
 // ── 1401 的必暴 tick —— 未触发 → 下{2}回合每回合必暴（1600/1204 同通道）──
 EffectResult j57_must_crit_tick(BattleContext* ctx, const EffectArgs& args) {
@@ -86,17 +80,13 @@ EffectResult effect_1092_second_anomaly_or_pink(BattleContext* ctx, const Effect
     EFFECT_ARG_GUARD(denom > 0, 1092, args, "需要 分母 > 0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1092, args,
                      "需要 异常码 ∈ [0,43]");
-    if (acting_side_is_first(ctx)) {
-        return EffectResult::kOk;   // 后手门
-    }
     if (!g_core || !g_core->apply_anomaly_checked) {
         return EffectResult::kOk;
     }
     // 概率申报版（亮节闸门管辖）；未落地（免疫/抗性/反弹）= "未触发"（1978 判据）。
-    const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
+    if (!acting_side_is_first(ctx) && anomaly_triggered(g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), owner, /*chance=*/100,
-        ChanceSource::Skill);
-    if (j57_anomaly_landed(r)) {
+        ChanceSource::Skill))) {
         return EffectResult::kOk;
     }
     if (g_core->deal_pink_damage) {
@@ -123,16 +113,12 @@ EffectResult effect_1401_second_anomaly_or_crit(BattleContext* ctx, const Effect
     EFFECT_ARG_GUARD(chance > 0 && crit_rounds > 0, 1401, args, "需要 概率/必暴回合 > 0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1401, args,
                      "需要 异常码 ∈ [0,43]");
-    if (acting_side_is_first(ctx)) {
-        return EffectResult::kOk;   // 后手门
-    }
     if (!g_core || !g_core->apply_anomaly_checked) {
         return EffectResult::kOk;
     }
-    const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
+    if (!acting_side_is_first(ctx) && anomaly_triggered(g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), owner, chance,
-        ChanceSource::Skill);
-    if (j57_anomaly_landed(r)) {
+        ChanceSource::Skill))) {
         return EffectResult::kOk;
     }
     // 未触发 → 下{2}回合必暴（1600 同款；NextRounds 本回合不算）。

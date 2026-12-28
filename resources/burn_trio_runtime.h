@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef BURN_TRIO_RUNTIME_H
 #define BURN_TRIO_RUNTIME_H
 
@@ -57,7 +58,7 @@ constexpr int kXitaoZhanYiStacksKey = 2217;   // 战意层数（cap 20；官方"
 constexpr int kXitaoDestinyGuardKey = 2218;   // 命运庇护已获得旗（0/1；阈值一次性）
 
 // ── ElfPet::on_stage_storage（本次上场；int 槽）──
-constexpr int kYanshouShenjuRoundsKey = 2481; // 神惧劫炎剩余回合数（0 = 未持有）
+constexpr int kYanshouShenjuRoundsKey = 4875001; // 神惧劫炎剩余回合数（0 = 未持有）
 constexpr int kYanshouFirstMoverRoundKey = 2482; // 本回合先出手过的回合号（-1 = 无）
 // 秘纹护体吸取递增档（837 "每次使用额外附加100点，最高500点"）：**只在场上保留**
 // ——换宠/下场由引擎清 on_stage_storage 即归零，重新上场从头（100 起步）累计。

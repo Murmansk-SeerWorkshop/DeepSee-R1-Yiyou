@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // F 组批产 · F8 —— 固伤附加族：593×35 / 455×33 / 1004×32 / 1244×31（2026-09-29，worktree ../agents/f8）
 //
@@ -36,19 +37,7 @@
 //   - ⚠️ **撞号防混淆**：SKILL_EFFECT 1004（本条，技能效果注册空间）≠ 沧岚挂泪
 //     SOUL_MARK 1004（soul_lib/canglan_tears.cpp，魂印注册空间）——两表互不相干
 //     （常识速查 §二有记档），检索/翻账时别串门。
-//   - 窗口 = **NextRounds**（register_next_rounds_effect，d5_D15/F3 范式）：
-//     起点天然 R+1，窗口恰 [R+1, R+{0}]。为什么不用 InRounds（字面"{0}回合内"）：
-//     消费通道是 EVENT_HIT watcher（F6 817 同款注册法），而**用技当回合 R 的
-//     EVENT_HIT 在 ON_SKILL_HIT 桶后已 drain**（Skills::execute emit → 本桶收尾
-//     投递，早于 SKILL_EFFECT 桶跑 1004 的注册）——R 当回合的消费天生观察不到，
-//     NextRounds 让 {0} 个可观察回合一格不少。
-//   - 消费 = 每回合 ROUND_START tick 武装一条**当回合**的 EVENT_HIT watcher
-//     （duration=1，WatcherScope::TEAM——跨回合 watcher 必须 TEAM，常识速查 §五）；
-//     回调过滤 ev.actor==self → 附加 {1} 点 FIXED（自身体力**严格高于**对手时
-//     ×2，"使用时"= 命中结算点现读双方 hp）。
-//   - 换宠口径：窗口挂**宠物**（武装时快照 on_stage 槽位，各回合 tick 复核——
-//     槽位不符不武装；换回则续）——比纯 TEAM 多一层"换宠即失"的忠实度，
-//     又避开 ON_STAGE watcher 活不过回合交界的坑（68 拦截器 slot 快照同思路）。
+//   - Fight Lab conditional-damage.mjs 1004：用技当回合即结算，区别于 611。
 // 1244（args_num=4）"随机附加{0}-{1}点固伤，对手处于能力下降状态时固伤变为{2}-{3}点"：
 //   - 载体：荒芜之爪 31164（物攻 85 先制+3，链 [889,1244]/args[6,100,300,200,400]，
 //     1244 切片 [100,300,200,400]）。
@@ -59,13 +48,14 @@
 //
 // 前置三查（2026-09-29）：①内核无 593/455/1004/1244 硬编码（grep src/ include/
 // 仅 plugin_interface.h 注释里 SOUL_MARK 1004 示例，非实现）②custom_effect_overrides
-// 无这四个 effect_id 的行（默认窗口族判定不牵连；1004 显式走 NextRounds 帮助函数）
+// 无这四个 effect_id 的行（默认窗口族判定不牵连；1004 施放回合生效）
 // ③moves_lib 无既有注册（SKILL_EFFECT(593/455/1004/1244) 零命中；63/889 已在
 // batch_b_skills/selection_seal 实现，1003 全库未注册=狂龙啸傲链上它 no-op，不碍事）。
 //
 // 场景回归：test/scenario/scenario_680_bonus_damage.cpp（680-689 号段，一文件覆盖四效果）。
 
 #include "common.h"
+#include "use_window.h"
 
 namespace {
 
@@ -144,37 +134,13 @@ EffectResult effect_455_per_hp_lost(BattleContext* ctx, const EffectArgs& args) 
     return EffectResult::kOk;
 }
 
-// ── 1004 的回合 tick：武装**当回合**的"使用技能附加固伤"watcher（F6 EVENT_HIT 同款）──
-// args = [owner, target, amount, 武装时快照的 on_stage 槽位]。
+// 1004 用技后，含施放当回合。换下和断回合由技能桶负责。
 EffectResult effect_1004_round_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 4) {
-        return EffectResult::kOk;
+    const int self = args.int_args[0], opp = args.int_args[1];
+    if (executed_skill_this_round(ctx, self)) {
+        const int gain = args.int_args[2] * (ctx->getPet(self).hp > ctx->getPet(opp).hp ? 2 : 1);
+        g_core->deal_pink_damage(ctx, opp, gain, DamageKind::FIXED, self);
     }
-    const int self = args.int_args[0];
-    const int opp = args.int_args[1];
-    const int amount = args.int_args[2];
-    const int armed_slot = args.int_args[3];
-    if (self < 0 || self > 1 || opp < 0 || opp > 1 || amount <= 0) {
-        return EffectResult::kOk;
-    }
-    if (ctx->on_stage[self] != armed_slot) {
-        return EffectResult::kOk;   // 窗口随挂宠走：换宠/阵亡当回合不再武装（68 快照同思路）
-    }
-    // 当回合 watcher：duration=1 → 本回合后由 cleanup 收走；TEAM 作用域活过回合交界。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_HIT, self, ctx->roundCount, /*duration_rounds=*/1, /*once=*/false,
-        [self, opp, amount](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.actor != self) {
-                return;   // 只认"自己使用技能命中"（EVENT_HIT：miss/被封不发，属性技命中也发）
-            }
-            if (!g_core || !g_core->deal_pink_damage) {
-                return;
-            }
-            // "使用时若自身体力高于对手则效果翻倍"：命中结算点现读双方当前体力。
-            const int gain = (c->getPet(self).hp > c->getPet(opp).hp) ? amount * 2 : amount;
-            g_core->deal_pink_damage(c, opp, gain, DamageKind::FIXED, self);
-        },
-        WatcherScope::TEAM);
     return EffectResult::kOk;
 }
 
@@ -193,11 +159,8 @@ EffectResult effect_1004_skill_bonus_fixed(BattleContext* ctx, const EffectArgs&
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1 && opp != owner,
                      1004, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(rounds > 0 && amount > 0, 1004, args, "需要 回合数>0 且 附加点数>0");
-    // NextRounds 窗口（d5_D15 范式）：起点天然 R+1 → ROUND_START 桶在 [R+1, R+{0}]
-    // 每回合武装一条当回合 EVENT_HIT watcher。窗口挂宠：武装时快照槽位。
-    const int armed_slot = ctx->on_stage[owner];
-    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, owner, 1004, rounds,
-                                {owner, opp, amount, armed_slot}, &effect_1004_round_tick);
+    for (auto st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION})
+        register_window_from_now(ctx,st,owner,1004,rounds,{owner,opp,amount},effect_1004_round_tick);
     return EffectResult::kOk;
 }
 

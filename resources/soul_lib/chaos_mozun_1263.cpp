@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 混沌魔尊 3683（effect_icon 968 / effect 1263）—— 登场随机控 + 裸伤阈值族
 //
 // 官方（**库内版本**；活动版子句"没出控制类补偿封属/天意类改写"不在配置快照——
@@ -67,15 +68,20 @@ EffectResult soulmark_1263_arm(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     const auto arg = mark_arg_reader(args);
-    const int prob_first = arg(3, 100);
-    const int count_first = arg(4, 1);
-    const int prob_later = arg(5, 100);
-    const int count_later = arg(6, 1);
-    const int threshold = arg(7, 280);
-    const int prob_dmg = arg(8, 100);
-    const int count_dmg = arg(9, 1);
 
     ElfPet& host = ctx->seerRobot[owner].elfPets[host_slot];
+    // 官方 effect_icon 行参原序（owned_int_args）：[0]首次概率 [1]首次数量
+    // [2]之后概率 [3]之后数量 [4]阈值 [5]高伤概率 [6]高伤数量。旧代码按绑定后
+    // args[3..] 读取，但 bind_soulmark_args 会丢弃原序前两位，真实官方行参会错位；
+    // 无行参场景（旧手工 SoulMark）保留原回退值。
+    const std::vector<int>& db = host.soulMark.args.owned_int_args;
+    const int prob_first = db.size() > 0 ? db[0] : arg(3, 100);
+    const int count_first = db.size() > 1 ? db[1] : arg(4, 1);
+    const int prob_later = db.size() > 2 ? db[2] : arg(5, 100);
+    const int count_later = db.size() > 3 ? db[3] : arg(6, 1);
+    const int threshold = db.size() > 4 ? db[4] : arg(7, 280);
+    const int prob_dmg = db.size() > 5 ? db[5] : arg(8, 100);
+    const int count_dmg = db.size() > 6 ? db[6] : arg(9, 1);
     auto& storage = host.soulmark_storage;
     if (!storage.count(kChaosMozunMarkId)) {
         storage[kChaosMozunMarkId] = ChaosMozunRuntime{};
@@ -128,6 +134,14 @@ EffectResult soulmark_1263_arm(BattleContext* ctx, const EffectArgs& args) {
             if (!wctx || ev.actor != owner || ev.target == owner) {
                 return;
             }
+            // 只认混沌魔尊本人在场时的攻击（后台队友的攻击不触发“自身攻击”）。
+            if (wctx->on_stage[owner] != host_slot || wctx->is_vanished(owner, host_slot)) {
+                return;
+            }
+            const ElfPet& host = wctx->seerRobot[owner].elfPets[host_slot];
+            if (host.hp <= 0) {
+                return;
+            }
             // 只认攻击伤害两时点（红伤）。固定/真伤/粉伤的时点不同，天然滤掉。
             if (ev.state != static_cast<int>(State::BATTLE_FIRST_ATTACK_DAMAGE)
                 && ev.state != static_cast<int>(State::BATTLE_SECOND_ATTACK_DAMAGE)) {
@@ -139,13 +153,30 @@ EffectResult soulmark_1263_arm(BattleContext* ctx, const EffectArgs& args) {
             }
             ChaosMozunRuntime& rt = std::any_cast<ChaosMozunRuntime&>(st[kChaosMozunMarkId]);
             const int raw = wctx->ws.raw_attack_damage[owner];   // 裸伤（422 族口径）
-            if (raw > threshold) {
+            if (ev.amount > 0 && raw > threshold) {
                 attach_random(wctx, owner, prob_dmg, count_dmg, anomaly_pool_all());
             } else if (raw < threshold) {
                 rt.next_round_boost = true;   // ④：下回合消费
             }
         },
         WatcherScope::TEAM);
+    return EffectResult::kOk;
+}
+
+// effect_des 598：已用攻击技但被挡、未命中都算零伤，不一定有扣血事件。
+// 正伤仍在原来的扣血时点处理。使用序号排除换人、用药、空过和被控未出手。
+EffectResult zero_attack(BattleContext* ctx, const EffectArgs& args) {
+    const int owner = resolve_owner_from_args(ctx, args);
+    auto& pet = ctx->getPet(owner);
+    if (pet.soulMark.id != kChaosMozunMarkId || pet.hp <= 0 ||
+        ctx->skill_use_seq[owner] == ctx->ws.skill_use_seq_round_start[owner] ||
+        ctx->ws.skill_type_view[owner] == static_cast<int>(SkillType::Attribute) ||
+        ctx->ws.round_taken_attack_damage[1 - owner] != 0) {
+        return EffectResult::kOk;
+    }
+    auto it = pet.soulmark_storage.find(kChaosMozunMarkId);
+    if (it != pet.soulmark_storage.end())
+        std::any_cast<ChaosMozunRuntime&>(it->second).next_round_boost = true;
     return EffectResult::kOk;
 }
 
@@ -172,7 +203,12 @@ EffectResult soulmark_1263_move_right_boost(BattleContext* ctx, const EffectArgs
     if (!rt.next_round_boost) {
         return EffectResult::kOk;
     }
-    rt.next_round_boost = false;   // 下回合一次性
+    rt.next_round_boost = false;   // 下回合一次性（无论主体是否在场都过期）
+    // 原文主体是“自身”：混沌魔尊必须在自己下回合在场且存活，加成不转给队友。
+    if (ctx->on_stage[owner] != host_slot || ctx->is_vanished(owner, host_slot)
+        || ctx->seerRobot[owner].elfPets[host_slot].hp <= 0) {
+        return EffectResult::kOk;
+    }
     // "攻击先制+1"：本次选的是攻击技能才吃先制（属性技能不吃——681/481 同款门）
     if (ctx->roundChoice[owner][0] == 1 /*SELECT_SKILL*/) {
         const int idx = ctx->roundChoice[owner][1];
@@ -195,6 +231,8 @@ SOUL_PROGRAM(kChaosMozunMarkId,
              {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_1263_arm,
                               /*once=*/false, /*early=*/false, SoulScope::ROSTER,
                               /*boss_invalid=*/true),
+              SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION, &zero_attack, false, false, SoulScope::STAGE, true),
+              SoulMarkNodeRef(State::BATTLE_SECOND_AFTER_ACTION, &zero_attack, false, false, SoulScope::STAGE, true),
               SoulMarkNodeRef(State::BATTLE_FIRST_MOVE_RIGHT, &soulmark_1263_move_right_boost,
                               /*once=*/false, /*early=*/false, SoulScope::ROSTER,
                               /*boss_invalid=*/true)});

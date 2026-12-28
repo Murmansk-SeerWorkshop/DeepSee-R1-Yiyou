@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J181 先手吸取族 —— effect 1362（1 宏 / 10 技）
 //                                                                          （2026-10-07，worktree ../agents/j181）
 //
@@ -16,7 +17,7 @@
 // 实现：SKILL_EFFECT 时点（先手权已定，f_order_family 判据）——
 //   acting_side_is_first(ctx) 为假 → 短路（"先出手时"门）；
 //   吸取 = **点数吸取，引擎无原语 → 837 同款直写**：drained=min(db[0], foe.hp)、
-//   foe.hp -= drained、heal_amount(owner, drained)（按实际扣减回血，吃封回血钳 max）。
+//   foe.hp -= drained、heal_amount(owner, drained)（按应吸的量回血，吃封回血钳 max）。
 //   属性技无伤害阶段但本效果在 SKILL_EFFECT 时点照常结算（模板无攻击技限定）。
 //
 // 三查记录（2026-10-07）：①内核 grep 1362 无硬编码；②effect_info 模板即权威；
@@ -25,6 +26,7 @@
 // 场景回归：test/scenario/scenario_3405_first_drain.cpp（T3405-T3407）。
 
 #include "common.h"
+#include "../absorb.h"
 
 namespace {
 
@@ -42,13 +44,7 @@ EffectResult effect_1362_first_mover_drain(BattleContext* ctx, const EffectArgs&
     if (!acting_side_is_first(ctx)) {
         return EffectResult::kOk;   // "先出手时"门
     }
-    ElfPet& foe = ctx->getPet(target);
-    if (foe.hp <= 0 || amount <= 0) {
-        return EffectResult::kOk;
-    }
-    const int drained = std::min(amount, foe.hp);
-    foe.hp -= drained;
-    g_core->heal_amount(ctx, owner, drained);
+    (void)absorb_hp::take(ctx, owner, target, amount, DamageKind::FIXED);
     return EffectResult::kOk;
 }
 

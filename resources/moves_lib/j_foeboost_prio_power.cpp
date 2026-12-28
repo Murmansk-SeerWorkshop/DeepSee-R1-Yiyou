@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J103 · 对手提升先制威力族 —— 539×14（2026-10-03，worktree ../agents/j103）
 //
 // 家族语义（effect_info 官方模板 + 载体切片核对）：
@@ -46,9 +47,7 @@ EffectResult j103_power_tick(BattleContext* c, const EffectArgs& a) {
     if (self < 0 || self > 1) {
         return EffectResult::kOk;
     }
-    if (!j103_foe_has_boost(c, 1 - self)) {
-        return EffectResult::kOk;
-    }
+    // 539 的先制与威力共用选招时的条件，同次出手先清强不撤回。
     auto& view = c->ws.skill_power_view[self];
     if (view.value > 0) {
         view = view.value * 2;

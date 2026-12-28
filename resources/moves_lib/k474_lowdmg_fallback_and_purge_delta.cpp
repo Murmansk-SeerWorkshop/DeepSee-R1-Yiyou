@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K474 · 低伤掷点回退+消强接差分两族 —— 1430×6 + 1150×6（2026-11-17，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k474，分支 feat/k474，基点 fda62989
 // （含 K456/K457/K458-K468 直系先例文件，不含主线 K469-K472）；场景
@@ -181,6 +182,7 @@
 //     可构造）记档：round 守卫为行为面、seq 守卫为同回合多 walk 结构防线）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <effects/damage_pipeline.h>
 
@@ -307,14 +309,10 @@ EffectResult effect_1430_low_dmg_chance_anomaly_or_window(BattleContext* ctx,
             // "造成的伤害低于{0}"（严格小于；==阈值 = 门关——T8610.b 边界腿锁死）。
             const bool below = d.final < threshold;
             set_storage_int_local(c, audit_key_of(k1430AuditBase, self, 6), below ? 1 : 0);
-            if (!below) {
-                return;   // 门关=整段不结算：不掷点、不武装回退（1040 同款裁定）
-            }
-            // 主支：{1}% 申报制掷点（亮节闸门管辖；0%/100% 短路不耗 rand）。
-            const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
+            const auto r = below ? g_core->apply_anomaly_checked(
                 c, d.defenderId, anomaly, random_anomaly_duration(), self, chance,
-                ChanceSource::Skill);
-            const bool landed = k474_anomaly_landed(r);
+                ChanceSource::Skill) : ApplyAnomalyResult::INVALID_PARAM;
+            const bool landed = anomaly_triggered(r);
             set_storage_int_local(c, audit_key_of(k1430AuditBase, self, 0), landed ? 1 : 0);
             set_storage_int_local(c, audit_key_of(k1430AuditBase, self, 5),
                                   static_cast<int>(r));

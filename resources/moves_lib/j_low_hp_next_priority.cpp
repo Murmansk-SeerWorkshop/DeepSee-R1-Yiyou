@@ -1,15 +1,12 @@
-// J 组 J226 · 低体下回合先制族 —— 1 宏/9 载体（2026-10-22，worktree feat/jbatch）
+// Modified by twangrbag for DeepSee R-Sim (2026).
+// J 组 J226 · 低体下次先制族 —— 1 宏/9 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
 //   1230 [2] 自身体力低于对手时，下{0}次自身技能先制+{1}
 //
 // 实现口径（直系先例 j41_second_preempt.cpp 1549）：
 //   - 条件 = 自身当前体力 **严格小于** 对手当前体力（SKILL_EFFECT 时点快照）。
-//   - 后缀 = NextRounds({0}) 的 BATTLE_FIRST_MOVE_RIGHT tick：
-//     `ws.preemptive_level[self] += {1}`（843/499 先制通道；MOVE_RIGHT 时点 memset 后写，
-//     下一回合的首手判定即读它）。
-//   - "次"≈回合口径（1204 同近似）：一回合至多一次出手；全库 {0} 实载恒为 1
-//     （见下），因此与字面"下 1 次"精确等价，不存在跳回合烧窗的歧义。
+//   - 先制按下一次技能发放。空过、用药时不消耗，下场清空。
 //
 // 载体切片（side_effect.arg_count 优先、effect_info.args_num 兜底，2026-10-22 核算，
 // 9/9 自洽）：1230 [times,prio] 全部 [1,*]：
@@ -23,11 +20,12 @@
 //
 // 场景回归：test/scenario/scenario_5570_low_hp_next_priority.cpp（号段 5570-5579）。
 
-#include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
-// ── 1230 tick：下一回合 MOVE_RIGHT 写先制 +{1} ──
+// 1230 按次数，在实际使用下一招时扣除。先手权判定只读，不吃掉被控轮。
+constexpr int chargeKey = 1230;
 EffectResult j226_1230_priority_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
         return EffectResult::kOk;
@@ -37,7 +35,9 @@ EffectResult j226_1230_priority_tick(BattleContext* ctx, const EffectArgs& args)
     if (self < 0 || self > 1 || bonus <= 0) {
         return EffectResult::kOk;
     }
-    ctx->ws.preemptive_level[self] += bonus;
+    auto& m = ctx->getPet(self).on_stage_storage;
+    if (used_skill_this_round(ctx, self) && any_int_or(m[chargeKey]) > 0)
+        ctx->ws.preemptive_level[self] += bonus;
     return EffectResult::kOk;
 }
 
@@ -59,8 +59,22 @@ EffectResult effect_1230_low_hp_next_priority(BattleContext* ctx, const EffectAr
     }
     // 行参在位即消费：times/bonus 直读，0/负档不注册（不回退默认值）。
     if (times > 0 && bonus > 0) {
-        register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, owner, 1230, times,
-                                    {owner, opp, bonus}, &j226_1230_priority_tick);
+        auto& remaining = ctx->getPet(owner).on_stage_storage[chargeKey];
+        remaining = times;
+        const auto st = State::BATTLE_FIRST_MOVE_RIGHT;
+        Effect effect(1230, 0, owner, -1, EffectArgs(std::vector<int>{owner, opp, bonus}),
+                      &j226_1230_priority_tick);
+        auto ce = std::make_unique<ContinuousEffect>(effect, st, owner, -1, ctx->roundCount);
+        ce->source_id_ = 1230;
+        ctx->register_skill_effect(st, owner, std::move(ce));
+        limited_skill::watch(ctx, owner, 1230, EventType::EVENT_SKILL_USED, WatcherScope::ON_STAGE, 0,
+            [owner, start=ctx->roundCount](BattleContext* c, const BattleEvent& ev) {
+                if (ev.actor != owner || c->roundCount <= start) return false;
+                auto& charges = c->getPet(owner).on_stage_storage[chargeKey];
+                int left = any_int_or(charges) - 1;
+                charges = left;
+                return left <= 0;
+            });
     }
     return EffectResult::kOk;
 }

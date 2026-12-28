@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D 组批产 · D18（2026-09-28，night-3；工单：docs_local/docs/05-任务清单/技能组批产工单.md）
 //
 //   百罗鬼帝 4444 第五技 蔑天行·戾杀 38384 缺失效果五支：
@@ -20,8 +21,7 @@
 //     → apply_anomaly_checked(害怕6, 100%)（1679 同款时点：免死检测之后）。
 //   · 2469：消耗 = bailuo::kind_count 全清（lose_kinds，魉→魑反序）；每道 heal(max/4)
 //     + pp_restore(全技能+1)；n>=4 → 四杀鬼囹标记（键 44442000，双方共用战场级）。
-//     ⚠️ 四杀鬼囹的**状态行为**语料缺失（idx=73 未覆盖），本批只落"进入"标记，
-//     行为待官方数据补齐（finish 备注待拍板）。
+//     词条 514 分别登记双方四回合锁换、禁止附加异常、禁疗与命中效果失效。
 //   · 2472：炸背包——在场宠走 deal_pink_damage(FIXED)（吃护罩/抗性管线），场下宠
 //     直写 hp（背包无盾/罩数据，死宠/消逝不计入"受到"）；未受到的每只使
 //     battle 级倍率 ×4（plugin_storage 44442000+side，跨回合持久）；单次伤害
@@ -29,6 +29,7 @@
 
 #include "common.h"
 #include "../bailuo_runtime.h"
+#include "../monika_runtime.h"
 
 #include <any>
 #include <cstdio>
@@ -38,7 +39,7 @@
 namespace {
 
 constexpr int k820PrioBonus = 1;
-constexpr int kSishGuiYinKey = 44442000;   // 四杀鬼囹战场标记（双方共用，0/1）
+constexpr int kSishGuiYinKey = 44442000;   // 四杀鬼囹战场标记（双方共用，绝对失效轮）
 constexpr int k2472MulBase = 44442100;     // + side：2472 战斗级伤害倍率（×4 累乘）
 
 int storage_int(const BattleContext* ctx, int key) {
@@ -92,8 +93,6 @@ EffectResult effect_726_round_tick(BattleContext* ctx, const EffectArgs& args) {
         /*counts=*/1, /*rounds=*/1,
         /*penetrable=*/false, /*scope=*/EffectScope::ON_STAGE,
         /*condition=*/condition, /*source_valid_id=*/0);
-    std::fprintf(stderr, "[726dbg] seal granted rc=%d size=%d\n", ctx->roundCount,
-                 static_cast<int>(ctx->rule_center_.size()));
     return EffectResult::kOk;
 }
 
@@ -187,9 +186,8 @@ EffectResult effect_1843_damage_threshold_anomaly(BattleContext* ctx, const Effe
 }
 
 // ── 2469 消耗鬼祰：每道 max/4 回血 + 全技能 +1 PP；4 道 → 四杀鬼囹标记 ───────────
-// 回复落在 OLD_ROUND_END_1 一次性节点：本技使用扣的 PP 在效果时点之后才扣，
-// SKILL_EFFECT 处直接 pp_restore 会被"只补不削"跳过（满 PP 槽不补）。
-EffectResult effect_2469_round_end_refund(BattleContext* ctx, const EffectArgs& args) {
+// 百罗鬼帝篇 M1-2：本刀结算后消费既有鬼祰，先回复，再自然扣本次 PP。
+EffectResult effect_2469_refund(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 2 || !g_core || !g_core->heal_amount
         || !g_core->pp_restore) {
         return EffectResult::kOk;
@@ -204,6 +202,21 @@ EffectResult effect_2469_round_end_refund(BattleContext* ctx, const EffectArgs& 
     for (int i = 0; i < n; ++i) {
         (void)g_core->heal_amount(ctx, self, self_max / 4);
         (void)g_core->pp_restore(ctx, self, /*amount=*/1, /*only_empty=*/false);
+    }
+    // effect_des 514：退款完成后，接下来四轮覆盖双方（含强制补位）。
+    if (n >= 4) {
+        const int start = ctx->roundCount + 1;
+        auto& rules = ctx->rule_center_;
+        for (int side : {0, 1}) {
+            rules.grant_switch_lock(side, 2469, side, 4, start, EffectScope::TEAM);
+            rules.grant_attach_ban(side, 2469, side, RuleCenter::kAttachBanAnomaly,
+                                   coverage_all(), 4, start, EffectScope::TEAM);
+            rules.grant_immune(side, int(ImmunityType::HEAL_BLOCK), coverage_all(), 0,
+                               4, start, 0, false, EffectScope::TEAM, -1, 0, 2469);
+            for (bool attribute : {false, true})
+                rules.grant_hit_invalid(side, -1, 2469, int(HitInvalidMode::kEffectsOnly),
+                                        0, attribute, EffectScope::TEAM, 0, 4, start);
+        }
     }
     return EffectResult::kOk;
 }
@@ -220,12 +233,13 @@ EffectResult effect_2469_consume_guixiao(BattleContext* ctx, const EffectArgs& a
     if (n <= 0) {
         return EffectResult::kOk;   // 无鬼祰可消耗
     }
-    bailuo::lose_kinds(ctx, self, n);
-    if (n >= 4) {
-        ctx->plugin_storage[kSishGuiYinKey] = 1;   // 四杀鬼囹（行为待语料，见文件头 ⚠️）
-    }
-    register_once_this_round(ctx, State::BATTLE_OLD_ROUND_END_1, self, 2469, {self, n},
-                             &effect_2469_round_end_refund);
+    ctx->event_center_.register_watcher(EventType::EVENT_ATTACK_RESOLVED, self, ctx->roundCount, 1, false,
+        [self, n](BattleContext* c, const BattleEvent& e) {
+            if (e.actor != self) return;
+            bailuo::lose_kinds(c, self, n);
+            if (n >= 4) c->plugin_storage[kSishGuiYinKey] = c->roundCount + 5;
+            effect_2469_refund(c, EffectArgs(std::vector<int>{self, n}));
+        }, WatcherScope::ON_STAGE, ctx->watcher_valid_id[self], 2469);
     return EffectResult::kOk;
 }
 
@@ -257,15 +271,22 @@ EffectResult effect_2472_roster_bomb(BattleContext* ctx, const EffectArgs& args)
     const int on_stage = ctx->on_stage[opp];
     for (int slot = 0; slot < 6; ++slot) {
         ElfPet& pet = ctx->seerRobot[opp].elfPets[slot];
+        if (pet.id <= 0) continue;
         if (ctx->is_vanished(opp, slot) || pet.hp <= 0) {
             ++untouched;   // 消逝/已阵亡：未受到此伤害
             continue;
         }
         if (slot == on_stage) {
+            const int before = pet.hp;
             (void)g_core->deal_pink_damage(ctx, opp, dmg, DamageKind::FIXED, self);
-            if (pet.hp <= 0) {
+            if (pet.hp >= before) {
                 ++untouched;   // 在场但被护罩/臣服等拦下 → 视为未受到
             }
+            continue;
+        }
+        // 百罗篇 M1-3：满律、元神神谕等场下保护统一判定，挡住也计入下一次倍率。
+        if (ctx->off_field_stats_protected(opp, slot)) {
+            ++untouched;
             continue;
         }
         pet.hp = pet.hp > dmg ? pet.hp - dmg : 0;   // 背包直写（无盾/罩数据，保守实现）

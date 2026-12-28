@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 七刻印族（圣灵谱尼 1038：轮回 + 虚无/元素/能量/生命/永恒/圣洁）
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；代码零改动，行为由全量场景回归守护。）
@@ -25,7 +26,7 @@ namespace {
 //   （CHOOSE_PET 的 perform_switch 已在 CHOOSE 时同步应用），字面对应"选择操作之后"。
 // - 触发 = EVENT_TAKE_DAMAGE watcher（TEAM 永久，arm 一次，仿 1067 不死锁血）：
 //   致命伤（hp 已归 0）→ 残留 1 点 + 标记 pending_restore；回合结束后回档。
-// - 回档点 = BATTLE_ROUND_END（与 1067 ③"战斗阶段结束"同一时点）。
+// - 回档点 = BATTLE_OLD_ROUND_END_2，晚于战斗阶段结束的能量和生命。
 // - STAGE 作用域：三节点只在宿主上场时注册，故 getPet(owner) 恒为宿主自己；
 //   watcher 是 TEAM 永久的（切走不丢），回调里必须用 find_pet_with_soulmark 过滤，
 //   否则谱尼切走后"接替者受击"会被误锁血/误回档。
@@ -59,6 +60,22 @@ LunhuiRuntime& lunhui_runtime(BattleContext* ctx, int owner) {
     return std::any_cast<LunhuiRuntime&>(storage[kPuniMarkId]);
 }
 
+// 伤害发生时点是否落在"对手出手回合"（对手行动半场：ACTION_START..EXTRA_ACTION）。
+// 对手先手 = 先手半场；自己先手 = 对手在后手半场。回合结束/环境/回合外伤害都不算。
+bool in_opponent_action_half(const BattleContext* ctx, int owner, int state_val) {
+    if (!ctx || owner < 0 || owner > 1) {
+        return false;
+    }
+    const int first_start = static_cast<int>(State::BATTLE_FIRST_ACTION_START);
+    const int first_end = static_cast<int>(State::BATTLE_FIRST_EXTRA_ACTION);
+    const int second_start = static_cast<int>(State::BATTLE_SECOND_ACTION_START);
+    const int second_end = static_cast<int>(State::BATTLE_SECOND_EXTRA_ACTION);
+    if (ctx->is_second_mover(owner)) {
+        return state_val >= first_start && state_val <= first_end;
+    }
+    return state_val >= second_start && state_val <= second_end;
+}
+
 // 当前在场的这只精灵就是 1038 宿主吗（见上方 watcher 过滤说明）。
 // ⚠️ 不能用 find_pet_with_soulmark 判：它**只认存活精灵**（hp>0），而本回调恰恰是在
 //    "刚被打到 hp==0"的时刻进来的 —— 用它会把自己判成"不在场"，锁血永远不触发
@@ -89,19 +106,17 @@ EffectResult soulmark_1038_arm_lunhui(BattleContext* ctx, const EffectArgs& args
         EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
         /*once=*/false,
         [owner](BattleContext* wctx, const BattleEvent& ev) {
-            // 仅"对手出手回合"受击（被打，不是自伤），且在场的确实是宿主本人。
-            if (ev.target != owner || ev.actor == owner) {
-                return;
-            }
-            if (!onstage_pet_has_puni_mark(wctx, owner)) {
-                return;
-            }
+            if (ev.target != owner || !onstage_pet_has_puni_mark(wctx, owner)) return;
             ElfPet& self = wctx->getPet(owner);
+            if (self.hp > 0) return;
             LunhuiRuntime& lun = lunhui_runtime(wctx, owner);
-            if (self.hp > 0 || lun.consumed) {
+            // 圣灵谱尼篇 35–36：首次触发限定对手出手，触发后本回合余下伤害仍锁血。
+            if (lun.pending_restore) {
+                self.hp = 1;
                 return;
             }
-            // 致命伤 → 残留 1 点体力，并挂起"回合结束后回档"（每场仅 1 次）。
+            if (lun.consumed || ev.actor != 1 - owner ||
+                !in_opponent_action_half(wctx, owner, ev.state)) return;
             lun.consumed = true;
             lun.pending_restore = true;
             self.hp = 1;
@@ -153,9 +168,10 @@ EffectResult soulmark_1038_restore(BattleContext* ctx, const EffectArgs& args) {
     ElfPet& self = ctx->getPet(owner);
     const PuniSnapshot& snap = rt.snapshot;
     if (!snap.valid || self.hp <= 0) {
-        return EffectResult::kOk;  // 本回合内再次被击杀 → 不复活（免死每场仅 1 次）
+        return EffectResult::kOk;  // 直接耗尽体力不属于伤害，不复活
     }
-    self.hp = snap.hp;
+    // 当轮上限可能已经下降。轮回只回档体力，不能恢复上限。
+    self.hp = std::min(snap.hp, self.numericalBase[NumericalPropertyIndex::HP]);
     for (int i = 0; i < kPuniSkillSlots; ++i) {
         self.skills[i].pp = snap.pp[i];
     }
@@ -402,16 +418,16 @@ EffectResult soulmark_1038_holy(BattleContext* ctx, const EffectArgs& args) {
     // 圣灵谱尼 1038（七刻印）：本批只做「轮回」——致命伤残留1体力 + 回合结束后
     //   体力/PP/能力等级回档到"选择操作之后"（快照存 pet.soulmark_storage，每场1次）。
     //   三节点用**默认 STAGE 作用域**（七刻印是谱尼自身魂印，在场才提供）：
-    //   ①arm 受击监控 ②快照(PROTECTION_1，紧跟 CHOOSE 之后) ③回档(ROUND_END)
+    //   ①arm 受击监控 ②快照(PROTECTION_1，紧跟 CHOOSE 之后) ③回档(OLD_ROUND_END_2)
     //   七刻印全量（批 2 补齐其余六条）：
-    //     轮回 = ①arm受击监控 ②PROTECTION_1 快照 ③ROUND_END 回档
+    //     轮回 = ①arm受击监控 ②PROTECTION_1 快照 ③OLD_ROUND_END_2 回档
     //     虚无 = ④arm受击监控（攻击伤害后 → 免下1次技能伤害）
     //     元素 = ⑤登场断对手回合，成功才给对手下1次技能无效（龙威）
     //     能量 = ⑥ROUND_END 附加自身已损失体力50%的百分比伤害
     //     生命 = ⑦ROUND_END 回1/4最大体力 + 随机2个未满PP技能各+1
     //     永恒 = ⑧ROUND_START 体力高于对手 → 当回合必先
     //     圣洁 = ⑨登场授予 免异常 + 免弱（在场常驻）
-    //   注：同一 State 上有多个节点（4/5/9 都在 ENTER_EXIT_STAGE、3/6/7 都在 ROUND_END）——
+    //   注：同一 State 上有多个节点（4/5/9 都在 ENTER_EXIT_STAGE、6/7 都在 ROUND_END）——
     //   桶按 (source_id, effect_id) 去重，节点 effect_id 现按序号区分（见 soul_mark_manager.cpp），
     //   故同 State 多节点各占一条、按声明序执行（旧"节点必须放不同 State"的规避已不需要）。
     // boss 无效标注（2026-09-26 "boss 有效"线）：tips 逐句内联尾注——
@@ -422,7 +438,7 @@ EffectResult soulmark_1038_holy(BattleContext* ctx, const EffectArgs& args) {
                          /*once=*/false, /*early=*/false, SoulScope::STAGE, /*boss_invalid=*/true),
          SoulMarkNodeRef(State::OPERATION_PROTECTION_MECHANISM_1, &soulmark_1038_snapshot,
                          /*once=*/false, /*early=*/false, SoulScope::STAGE, /*boss_invalid=*/true),
-         SoulMarkNodeRef(State::BATTLE_ROUND_END, &soulmark_1038_restore,
+         SoulMarkNodeRef(State::BATTLE_OLD_ROUND_END_2, &soulmark_1038_restore,
                          /*once=*/false, /*early=*/false, SoulScope::STAGE, /*boss_invalid=*/true),
          SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_1038_arm_void,
                          /*once=*/false, /*early=*/false, SoulScope::STAGE, /*boss_invalid=*/true),

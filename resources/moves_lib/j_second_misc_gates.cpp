@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J145 · 后手/兜底杂门 —— 3 宏/35 载体（2026-10-04，worktree ../agents/j145）
 //
 // 家族语义（effect_info 模板即权威；切片脚本核算 2026-10-04）：
@@ -35,17 +36,11 @@
 // 场景回归：test/scenario/scenario_2380_second_misc_gates.cpp（号段 2380-2389）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
-
-// 申报制"落地"三档（j14_landed 同口径）。
-bool j145_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
-}
 
 // 当前桶属于哪一侧的出手流程（batch_a 495 同款：先手方由 preemptive_right 解析
 // ——效果执行时 FSM 状态可能已推进到对侧桶名，不能按 FIRST/SECOND 字面映射）。
@@ -140,15 +135,11 @@ EffectResult effect_1201_first_roll_preempt_fallback(BattleContext* ctx, const E
     EFFECT_ARG_GUARD(chance > 0 && rounds > 0 && preempt > 0, 1201, args,
                      "需要 概率/回合/先制 > 0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1201, args, "异常码越界（≤43）");
-    if (!acting_side_is_first(ctx)) {
-        return EffectResult::kOk;   // 先手门（先短路后掷骰）
-    }
     if (!g_core || !g_core->apply_anomaly_checked) {
         return EffectResult::kOk;
     }
-    const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
-        ctx, opp, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
-    if (j145_landed(r)) {
+    if (acting_side_is_first(ctx) && anomaly_triggered(g_core->apply_anomaly_checked(
+        ctx, opp, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill))) {
         return EffectResult::kOk;   // 主干落地 → 无兜底
     }
     register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, owner, 1201, rounds,
@@ -176,7 +167,7 @@ EffectResult j145_1318_flush(BattleContext* ctx, const EffectArgs& args) {
     }
     if (roll_skill_percent(*ctx, 1318, 1, owner, opp, chance)) {
         (void)g_core->force_hp_to_zero(ctx, opp, owner);
-        return EffectResult::kOk;
+        if (ctx->getPet(opp).hp <= 0) return EffectResult::kOk;
     }
     for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
         (void)g_core->stat_drop(ctx, opp, i, drop, owner);   // 六槽含命中，各查免弱/钳-6

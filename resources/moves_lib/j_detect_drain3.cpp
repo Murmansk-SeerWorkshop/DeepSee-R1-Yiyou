@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J137 · DETECT 回吸族 —— 3 宏/35 载体（2026-10-04，worktree ../agents/j137）
 //
 // 家族语义（effect_info 模板即权威；切片脚本核算 2026-10-04）：
@@ -108,33 +109,7 @@ EffectResult effect_687_anomaly_gate_heal(BattleContext* ctx, const EffectArgs& 
     return EffectResult::kOk;
 }
 
-// ── 1675 —— 反转成功 → 对手{0}回合 HEAL_BLOCK ──
-// int_args = [owner, target, {0}=回合数]（args_num=1）。
-EffectResult effect_1675_reverse_heal_block(BattleContext* ctx, const EffectArgs& args) {
-    EFFECT_ARG_GUARD(ctx != nullptr, 1675, args, "需要 ctx");
-    EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1675, args,
-                     "1675 布局=[owner,target,回合数]");
-    const int owner = args.int_args[0];
-    const int opp = args.int_args[1];
-    const int rounds = args.int_args[2];
-    EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1 && opp != owner, 1675,
-                     args, "需要 owner/target ∈ {0,1}");
-    EFFECT_ARG_GUARD(rounds > 0, 1675, args, "需要 回合数 > 0");
-    if (!g_core || !g_core->stat_boost_reversal) {
-        return EffectResult::kOk;
-    }
-    if (g_core->stat_boost_reversal(ctx, opp) != StatReversalResult::REVERSED) {
-        return EffectResult::kOk;   // 反转失败（免弱挡下/无提升可反）→ 无后缀（978 记档）
-    }
-    ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/rounds, /*source_id=*/1675,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/1675);
-    return EffectResult::kOk;
-}
-
 }  // namespace
 
 SKILL_EFFECT(1415, effect_1415_damage_heal_low_up);
 SKILL_EFFECT(687, effect_687_anomaly_gate_heal);
-SKILL_EFFECT(1675, effect_1675_reverse_heal_block);

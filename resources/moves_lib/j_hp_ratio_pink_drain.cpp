@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J189 · 体力比例门粉伤/吸取族 —— 2 宏/19 载体（2026-10-22，worktree ../agents/j189）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -73,7 +74,8 @@ EffectResult effect_1137_low_hp_drain(BattleContext* ctx, const EffectArgs& args
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && target >= 0 && target <= 1 && owner != target,
                      1137, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(gate_denom > 0 && drain_denom > 0, 1137, args, "需要 分母 > 0");
-    if (ctx->getPet(owner).hp >= max_hp_of(ctx, owner) / gate_denom) {
+    // 睡神 M6-1：只比较门槛时交叉相乘，吸取数额仍按原公式取整。
+    if (1LL * ctx->getPet(owner).hp * gate_denom >= max_hp_of(ctx, owner)) {
         return EffectResult::kOk;   // 门：自身体力低于 1/{0}
     }
     ctx->plugin_storage[k1137AuditBase + owner] = max_hp_of(ctx, target) / drain_denom;

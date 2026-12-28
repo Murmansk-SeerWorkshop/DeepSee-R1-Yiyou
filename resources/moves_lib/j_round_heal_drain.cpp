@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J6 · 每回合用技恢复/吸取窗族 —— 12 宏/136 载体（2026-10-01，worktree ../agents/j6）
 //
 // 家族语义（effect_info 模板即权威）："{0}回合内每回合使用技能 <恢复/吸取>[条件变体]"。
@@ -17,7 +18,7 @@
 //   1602 回 1/{1}；满体力 → 恢复己方所有不在场精灵 {2} 点（阵亡不复活、消逝跳过、
 //        在场跳过；直写 hp 钳各自上限——无场下治疗原语，首例记档）
 //   1842 吸对手 {1} 点，自身 HP<对手 HP → 提升至 {2} 点（点数吸血 = 2274 口径：
-//        fixed_damage + 按实际扣减回血）
+//        fixed_damage + 按应吸的量回血）
 //   1983 吸对手 {1} 点
 //   1836 吸对手最大体力1/{1}（597 原语 drain_hp）；自身 HP<最大体力1/{2} → 转变为
 //        附加**翻倍吸取量**的粉伤（不吸取）
@@ -52,23 +53,15 @@
 // 场景回归：test/scenario/scenario_915_round_heal_drain.cpp（号段 915-919 一文件）。
 
 #include "common.h"
+#include "use_window.h"
+#include "../absorb.h"
 
 namespace {
 
 // ── 共用小件 ──────────────────────────────────────────────────────────────
 
-// 点数吸血（2274 口径：fixed_damage 走固伤通道，按**实际扣减**回血、回血吃封回血）。
-inline int drain_points(BattleContext* ctx, int owner, int opp, int points) {
-    if (!g_core || !g_core->fixed_damage || !g_core->heal_amount) {
-        return 0;
-    }
-    const int before = ctx->getPet(opp).hp;
-    (void)g_core->fixed_damage(ctx, opp, points);
-    const int dealt = before - ctx->getPet(opp).hp;
-    if (dealt > 0) {
-        (void)g_core->heal_amount(ctx, owner, dealt);
-    }
-    return dealt;
+inline void drain_points(BattleContext* ctx, int owner, int opp, int points) {
+    (void)absorb_hp::take(ctx, owner, opp, points, DamageKind::FIXED);
 }
 
 // 场下全体治疗（1602/1785）：跳过在场、阵亡（不复活）、消逝；直写 hp 钳各自上限。
@@ -161,7 +154,7 @@ EffectResult effect_1875_tick(BattleContext* ctx, const EffectArgs& args) {
     if (base <= 0 || !g_core || !g_core->heal_amount) {
         return EffectResult::kOk;
     }
-    const bool low = ctx->getPet(self).hp < max_hp / std::max(1, low_denom);
+    const bool low = 1LL * ctx->getPet(self).hp * std::max(1, low_denom) < max_hp;
     const int healed = heal_max_hp_fraction(ctx, self, denom)
                            + (low ? heal_max_hp_fraction(ctx, self, denom) : 0);
     if (healed > 0 && g_core && g_core->deal_pink_damage) {
@@ -186,7 +179,7 @@ EffectResult effect_1875_round_heal_pink(BattleContext* ctx, const EffectArgs& a
                      "需要 回合/分母 > 0");
     for (const State st :
          {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 1875, rounds, {self, opp, denom, low_denom},
+        register_window_from_now(ctx, st, self, 1875, rounds, {self, opp, denom, low_denom},
                               &effect_1875_tick);
     }
     return EffectResult::kOk;
@@ -243,9 +236,11 @@ EffectResult effect_1695_tick(BattleContext* ctx, const EffectArgs& args) {
     const int opp = args.int_args[1];
     const int denom = args.int_args[2];
     const int alt_denom = args.int_args[3];
-    if (!used_skill_this_round(ctx, self) || !g_core) {
-        return EffectResult::kOk;
-    }
+    if (!executed_skill_this_round(ctx, self) || !g_core) return EffectResult::kOk;
+    // 圣临巡礼 M5-3：用技时先结算，再执行后续伤害。同一回合续开不重复触发。
+    auto& stamp=ctx->getPet(self).on_stage_storage[1695001];
+    if (any_int_or(stamp,-1)==ctx->roundCount) return EffectResult::kOk;
+    stamp=ctx->roundCount;
     if (ctx->getPet(self).hp >= max_hp_of(ctx, self)) {
         // 满体力 → 转变：不回血，只附加 1/{2} 粉伤
         const int max_hp = max_hp_of(ctx, self);
@@ -275,10 +270,12 @@ EffectResult effect_1695_round_heal_full_alt(BattleContext* ctx, const EffectArg
                      args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(rounds > 0 && denom > 0 && alt_denom > 0, 1695, args,
                      "需要 回合/分母 > 0");
-    for (const State st :
-         {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 1695, rounds, {self, opp, denom, alt_denom},
-                              &effect_1695_tick);
+    const std::vector<int> tick{self, opp, denom, alt_denom};
+    effect_1695_tick(ctx, EffectArgs(tick));
+    for (const State st : {State::BATTLE_FIRST_SKILL_EFFECT, State::BATTLE_SECOND_SKILL_EFFECT,
+                           State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
+        // 未中跳过技能效果时点，仍算使用，行动后补结。
+        register_window_from_now(ctx, st, self, 1695, rounds, tick, &effect_1695_tick);
     }
     return EffectResult::kOk;
 }
@@ -334,7 +331,7 @@ EffectResult effect_1842_tick(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     const bool low = ctx->getPet(self).hp < ctx->getPet(opp).hp;
-    (void)drain_points(ctx, self, opp, low ? boosted : points);
+    drain_points(ctx, self, opp, low ? boosted : points);
     return EffectResult::kOk;
 }
 
@@ -353,7 +350,7 @@ EffectResult effect_1842_round_drain(BattleContext* ctx, const EffectArgs& args)
                      "需要 回合/点数 > 0");
     for (const State st :
          {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 1842, rounds, {self, opp, points, boosted},
+        register_window_from_now(ctx, st, self, 1842, rounds, {self, opp, points, boosted},
                               &effect_1842_tick);
     }
     return EffectResult::kOk;
@@ -487,7 +484,7 @@ EffectResult effect_2021_round_heal_alt(BattleContext* ctx, const EffectArgs& ar
                      "需要 参数 > 0");
     for (const State st :
          {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 2021, rounds,
+        register_window_from_now(ctx, st, self, 2021, rounds,
                               {self, opp, points, low_denom, alt_points}, &effect_2021_tick);
     }
     return EffectResult::kOk;
@@ -538,11 +535,11 @@ EffectResult effect_1839_round_heal_drain(BattleContext* ctx, const EffectArgs& 
                      "需要 回合/分母 > 0");
     for (const State st :
          {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 1839, rounds, {self, opp, denom},
+        register_window_from_now(ctx, st, self, 1839, rounds, {self, opp, denom},
                               &effect_1839_heal_tick);
     }
     // 第二段：每回合结束后（OLD_ROUND_END_1 双侧桶都跑；无用技门，字面语序记档）
-    register_round_effect(ctx, State::BATTLE_OLD_ROUND_END_1, self, 1839, rounds,
+    register_window_from_now(ctx, State::BATTLE_OLD_ROUND_END_1, self, 1839, rounds,
                           {self, opp, drain_denom}, &effect_1839_drain_tick);
     return EffectResult::kOk;
 }
@@ -578,10 +575,10 @@ EffectResult effect_2007_drain_tick(BattleContext* ctx, const EffectArgs& args) 
     if (!boosted) {
         return EffectResult::kOk;
     }
-    const int dealt = drain_points(ctx, self, opp, drain_pts);
-    if (dealt > 0) {
-        // "为对手附加等量护盾"（等量=实际吸到量；shield_bank_，1351 同 API）
-        ctx->getPet(opp).shield_bank_.add(/*priority=*/0, dealt, /*source_id=*/2007,
+    drain_points(ctx, self, opp, drain_pts);
+    if (drain_pts > 0) {
+        // "为对手附加等量护盾"：等于应吸的量（与 1327 的护盾同一口径）。
+        ctx->getPet(opp).shield_bank_.add(/*priority=*/0, drain_pts, /*source_id=*/2007,
                                           /*duration=*/0);
     }
     return EffectResult::kOk;
@@ -624,7 +621,6 @@ EffectResult effect_1785_tick(BattleContext* ctx, const EffectArgs& args) {
     }
     if (ctx->getPet(self).hp >= max_hp_of(ctx, self)) {
         heal_off_field_party(ctx, self, team_pts);
-        return EffectResult::kOk;   // 转变：不吸取
     }
     if (g_core && g_core->drain_hp) {
         (void)g_core->drain_hp(ctx, self, opp, denom);
@@ -647,7 +643,7 @@ EffectResult effect_1785_round_drain_bench(BattleContext* ctx, const EffectArgs&
                      "需要 回合/分母/点数 > 0");
     for (const State st :
          {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_round_effect(ctx, st, self, 1785, rounds, {self, opp, denom, team_pts},
+        register_window_from_now(ctx, st, self, 1785, rounds, {self, opp, denom, team_pts},
                               &effect_1785_tick);
     }
     return EffectResult::kOk;

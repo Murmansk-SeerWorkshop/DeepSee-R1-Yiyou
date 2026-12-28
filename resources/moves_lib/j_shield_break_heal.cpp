@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J47 · 盾破回血族 —— 1 宏/19 载体（2026-10-02，worktree ../agents/j47）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -54,7 +55,7 @@ EffectResult effect_1753_shield_break_heal(BattleContext* ctx, const EffectArgs&
             c->plugin_storage.erase(key);
             (void)heal_max_hp_fraction(c, self, denom);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[self]);  // 离场清盾罩，旧反馈同步失效
     return EffectResult::kOk;
 }
 

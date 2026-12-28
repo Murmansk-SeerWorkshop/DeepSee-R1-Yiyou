@@ -1,3 +1,4 @@
+# Modified by twangrbag for DeepSee R-Sim (2026).
 # ── 构建产物 / 本地环境 ──
 .vscode/
 .github/skills/
@@ -39,3 +40,4 @@ tools/agents/harnesses.conf.local
 
 # Local-only private checkout storage.
 /private
+/resources/*_lib/*.so

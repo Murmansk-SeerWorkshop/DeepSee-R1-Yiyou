@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // D 组 · 第五技批产 —— D20 武心婵 4500 第五技 婵·命定星缘 28328（effect 1995）
 //（工单：docs_local/docs/05-任务清单/D组启动看板.md D20；场景：scenario_360）
 //
@@ -15,7 +16,7 @@
 // ★ 解封条件的官方出处 = 专属特性 2115（effect_icon 1724）："回合结束后，若本场战斗中首次
 //   满足所持有的三色龙鳞全部消失，则会为自身附加持续3回合的白色龙鳞，同时解封第五技能"。
 //   特性线的【三色鳞首登授予 / 鳞按免疫成功消耗消失 / 白色鳞附加+免疫判定】是 soul_lib 子句
-//   （soul_lib/wuxin_chan_4500.cpp 注明待做；本批硬性禁令禁改 soul_lib）——本文件只落**技能侧**：
+//   由 add14_scales.h 负责。
 //   ① 选择锁置位：§7.6 选择锁层 `Skills::is_locked`（D1 2295 废除同口径）——query_selectable
 //      → LOCKED 不进 legal.skills。CARRY 扫描（init_battle）每场重置，跨场次不泄漏。
 //   ② 解封登记（唯一登记处，soul 线落地后勿重复实现）：BATTLE_ROUND_END 常驻 watcher 监视
@@ -26,9 +27,7 @@
 //      should_skip_action_flow 查锁——moves 侧无 mid-battle 换技能钩子，本文件只在 init
 //      时点武装 loadout 携带者；转化第五技的可用性按 §7.6"选择的是原技能，与第五无关"。
 //
-// ★ "白色龙鳞"口径 = batch_c_skills.cpp 同款保守解释：红+黄+蓝 三色齐 = 白（官方文本无
-//   独立白鳞授予点；待拍板）。soul 线若落地独立白鳞存储键，本文件解放分支需同步扩展。
-//
+// 白鳞只在场时有效，与三色分别解放。
 // 载荷通道（全部家族先例）：
 //   三类保护窗口 = ImmunityType 票（821 BREAK / 1960 STAT_CLEAR / 1684 STAT_DROP_LOCK 同通道，
 //   coverage_all + ON_STAGE；时长 = 解放成功的鳞数——"每解放成功一种…则1回合内"逐鳞累计，
@@ -166,34 +165,38 @@ EffectResult effect_1995_release_scales(BattleContext* ctx, const EffectArgs& ar
             ++released;
         }
     }
-    if (released <= 0) {
-        return EffectResult::kOk;   // 无鳞可解放：保护与白鳞载荷都不发生
+    if (released > 0) {
+
+        // ② 每解放成功一种三色龙鳞 → 三类保护窗口（时长=鳞数：逐鳞"1回合内"累计）。
+        //    ⚠️ source_id 传 0（自动句柄）：grant_immune 的 source_id>0 是**句柄复用**分支
+        //    （只按 source_id 匹配、不分 subtype）——三张不同类型的票共用一个 source_id 会
+        //    互相改写（后授覆盖先授，实测只剩第一张）。覆盖键分支按 (owner, source_effect_id,
+        //    subtype) 三键分票、同型再授刷新，正是"同源不同型各占一条"（903 免异常/免弱）的
+        //    官方路径。
+        //    a. 自身回合类效果无法被消除（821 BREAK 通道）
+        ctx->grant_immunity(owner, ImmunityType::BREAK, coverage_all(), /*anomaly_mask=*/0,
+                            /*duration_rounds=*/released, /*source_id=*/0,
+                            /*soul_immunity=*/false, EffectScope::ON_STAGE,
+                            /*counts=*/0, /*source_effect_id=*/1995);
+        //    b. 自身能力提升状态无法被消除或吸取（1960 STAT_CLEAR 通道：覆盖消除/转化/吸取三查询点）
+        ctx->grant_immunity(owner, ImmunityType::STAT_CLEAR, coverage_all(), 0, released, 0,
+                            false, EffectScope::ON_STAGE, 0, 1995);
+        //    c. 对手能力下降状态无法被解除或反转（1684 STAT_DROP_LOCK 通道：票挂对手，护它的下降）
+        ctx->grant_immunity(opp, ImmunityType::STAT_DROP_LOCK, coverage_all(), 0, released, 0,
+                            false, EffectScope::ON_STAGE, 0, 1995);
+
     }
-
-    // ② 每解放成功一种三色龙鳞 → 三类保护窗口（时长=鳞数：逐鳞"1回合内"累计）。
-    //    ⚠️ source_id 传 0（自动句柄）：grant_immune 的 source_id>0 是**句柄复用**分支
-    //    （只按 source_id 匹配、不分 subtype）——三张不同类型的票共用一个 source_id 会
-    //    互相改写（后授覆盖先授，实测只剩第一张）。覆盖键分支按 (owner, source_effect_id,
-    //    subtype) 三键分票、同型再授刷新，正是"同源不同型各占一条"（903 免异常/免弱）的
-    //    官方路径。
-    //    a. 自身回合类效果无法被消除（821 BREAK 通道）
-    ctx->grant_immunity(owner, ImmunityType::BREAK, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/released, /*source_id=*/0,
-                        /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                        /*counts=*/0, /*source_effect_id=*/1995);
-    //    b. 自身能力提升状态无法被消除或吸取（1960 STAT_CLEAR 通道：覆盖消除/转化/吸取三查询点）
-    ctx->grant_immunity(owner, ImmunityType::STAT_CLEAR, coverage_all(), 0, released, 0,
-                        false, EffectScope::ON_STAGE, 0, 1995);
-    //    c. 对手能力下降状态无法被解除或反转（1684 STAT_DROP_LOCK 通道：票挂对手，护它的下降）
-    ctx->grant_immunity(opp, ImmunityType::STAT_DROP_LOCK, coverage_all(), 0, released, 0,
-                        false, EffectScope::ON_STAGE, 0, 1995);
-
-    // ③ 白鳞分支（batch_c 保守口径：三色齐=白）。
-    if (released < 3) {
+    // 白鳞消失时还要消除对手的回合、强化和两类盾。
+    if (!self.on_stage_storage.erase(4504)) {
         return EffectResult::kOk;
     }
+    self.soulmark_storage.erase(4508);   // add14_scales.h WhiteOn：已解放，换下时不再结算一次
+    g_core->break_round_effects(ctx, opp);
+    g_core->clear_stat_boosts_as(ctx, opp, owner);
+    ctx->getPet(opp).shield_bank_.clear();
+    ctx->getPet(opp).hood_bank_.clear();
     // a. 自身下1次攻击技能伤害提升100%（1850 通道；攻击管线结算后自动消费）。
-    ctx->grant_attack_boost(owner, /*source_effect_id=*/1995, /*count=*/1, /*pct=*/100);
+    ctx->grant_attack_boost(owner, /*source_effect_id=*/1995, /*count=*/1, /*pct=*/100, BattleContext::BoostConsumption::AfterDamage, BattleContext::BoostStage::General);
     // b. 附加给对手 300 点固定伤害（即时；774 时点口径）。
     if (g_core && g_core->fixed_damage && ctx->getPet(opp).hp > 0) {
         (void)g_core->fixed_damage(ctx, opp, 300);

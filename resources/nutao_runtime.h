@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef NUTAO_RUNTIME_H
 #define NUTAO_RUNTIME_H
 
@@ -9,8 +10,8 @@
 //
 // 口径（effect_icon 1932 / effect 2343 官方全文 + 语料 idx=263）：
 //   永恒之水 = 沧岚自身道数（0..8）。<8 道本次在场累计、下场清；达 8 道后本场下场保留。
-//   蚀砚之泪 = **沧岚方**计数（"4泪还能给队友享用"——队友攻击同样吃收益，idx=263）。
-//              沧岚不处于护盾状态时攻击后 +1 滴（0..4），下场保留；沧岚被击败时清零。
+//   蚀砚之泪 = 挂在**对手那只精灵**身上（effect_des 284：下场保留，不扩散给它的队友）。
+//              沧岚不处于护盾状态时攻击后 +1 滴（0..4）；沧岚被击败时对手全队清零。
 //              ≥3 滴：对手护盾效果失效（soul 侧 MOVE_RIGHT 置 ws.ignore_shield）；
 //              ≥4 滴：对手不可免疫/转化沧岚方的攻击、攻击伤害
 //                     （soul 侧授予 PENETRATE_ATTACK 窗口票，ignore_attack_immunity）。
@@ -20,7 +21,7 @@
 
 constexpr int kNutaoPubWater = 4690000;   // + side：永恒之水有效道数（0..8，含下场保留部分）
 constexpr int kNutaoPubWaterLock = 4690100;  // + side：达 8 道后锁定的下场保留道数（0/8）
-constexpr int kNutaoPubTears = 4690200;   // + side：蚀砚之泪滴数（0..4）
+constexpr int kNutaoPubTears = 4690200;   // + 沧岚方 side：蚀砚之泪滴数（0..4），存对手精灵的 soulmark_storage
 
 inline int nutao_pub_get(const std::map<int, std::any>& store, int key) {
     auto it = store.find(key);
@@ -40,6 +41,20 @@ inline int nutao_effective_water(const std::map<int, std::any>& store, int side)
     const int cur = nutao_pub_get(store, kNutaoPubWater + side);
     const int lock = nutao_pub_get(store, kNutaoPubWaterLock + side);
     return cur > lock ? cur : lock;
+}
+
+// 对手当前在场那只身上的蚀砚之泪；owner = 沧岚方。
+inline int nutao_tears(BattleContext* ctx, int owner) {
+    return nutao_pub_get(ctx->getPet(1 - owner).soulmark_storage, kNutaoPubTears + owner);
+}
+inline void nutao_add_tears(BattleContext* ctx, int owner, int add) {
+    const int now = nutao_tears(ctx, owner) + add;
+    auto& target = ctx->getPet(1 - owner);
+    nutao_pub_set(target.soulmark_storage, kNutaoPubTears + owner, now > 4 ? 4 : now);
+    // 词条284，沧岚篇 L43、155–160。技能耗盾与无盾攻击共用四泪判定。
+    if (now >= 4)
+        target.damage_suppress_mask |= (1 << static_cast<int>(DamageEffectCategory::BLOCK))
+                                     | (1 << static_cast<int>(DamageEffectCategory::DETECT));
 }
 
 #endif // NUTAO_RUNTIME_H

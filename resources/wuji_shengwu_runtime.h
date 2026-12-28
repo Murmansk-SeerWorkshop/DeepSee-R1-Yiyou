@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef WUJI_SHENGWU_RUNTIME_H
 #define WUJI_SHENGWU_RUNTIME_H
 
@@ -17,6 +18,7 @@
 //    存储键由本常量派生（2436xx 段），随常量自动迁移，魂印/技能/测试三方同源。
 constexpr int kWujiMarkId = 2436;
 
+constexpr int kWujiLeavingKey = kWujiMarkId * 100 + 5; // 2344 已自爆，等待补位完成消逝
 constexpr int kWujiYaoltKey = kWujiMarkId * 100 + 1;     // 英雄之耀层数（int，soulmark_storage）
 constexpr int kWujiLiangjieKey = kWujiMarkId * 100 + 2;  // 亮节失效回合（int，on_stage_storage）
 constexpr int kWujiWeiqieKey = kWujiMarkId * 100 + 3;    // 威怯失效回合（int）

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K430 · 先制兜底族两宏 —— 1079「命中后{0}%令对手{1}，未触发则下{2}回合自身攻击技能
 // 先制+{3}」×7 + 1722「未打出致命一击则自身下{0}回合攻击技能额外先制+{1}」×6
 //（场景 test/scenario/scenario_8150_xianzhi_fallback.cpp；号段 8150-8159，
@@ -127,6 +128,7 @@
 //   slot 4  先制窗注册次数累计
 //   slot 5  最近拒绝原因（0 无 / 1 已暴击门闭 / 2 目标已倒整条跳过）
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 #include <utils/sbs_rand.h>
@@ -150,13 +152,6 @@ int storage_int_local(BattleContext* ctx, int key, int def = 0) {
 
 void set_storage_int_local(BattleContext* ctx, int key, int value) {
     ctx->plugin_storage[key] = value;
-}
-
-// 申报制"落地"三档（K422 k422_landed 同口径；匿名空间不跨 TU，就地重写）。
-bool k430_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
 }
 
 // ── 1079/1722 共用先制 tick：MOVE_RIGHT 写"攻击技能"先制 +bonus ──
@@ -227,7 +222,7 @@ EffectResult effect_1079_hit_prob_preempt_fallback(BattleContext* ctx, const Eff
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
     set_storage_int_local(ctx, key1079(owner, 5), static_cast<int>(r));
-    if (k430_landed(r)) {
+    if (anomaly_triggered(r)) {
         set_storage_int_local(ctx, key1079(owner, 6), 1);
         set_storage_int_local(ctx, key1079(owner, 7), 0);   // 互斥：触发侧先制窗清 0
         set_storage_int_local(ctx, key1079(owner, 8),

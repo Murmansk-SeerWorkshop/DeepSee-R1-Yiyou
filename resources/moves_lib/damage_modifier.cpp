@@ -1,8 +1,13 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 经典伤害杂项（反弹 34 / 惩罚占位 35）/ 概率固伤(93) / 不微弱(760) / 威力视图族
 // （先手40 / 后手30 / 连用递增9 / 连击占位31——31 的本体动作在 loadSkills 的 combo 表）。
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；移动零改动，行为由全量场景回归守护。）
 #include "common.h"
+#include "swarm66A_counter.h"
+#include "../swarm66A.h"
+#include "official_levels.h"
+#include "counted_damage.h"
 
 namespace {
 
@@ -29,7 +34,7 @@ EffectResult effect_skill_4(BattleContext* context, const EffectArgs& args) {
     }
 
     if (g_core && g_core->stat_change) {
-        g_core->stat_change(context, attacker_id, stat_index, level_change);
+        g_core->stat_change(context, attacker_id, official_levels::slot[stat_index], level_change);
     }
 
     return EffectResult::kOk;
@@ -96,7 +101,7 @@ EffectResult effect_skill_7(BattleContext* context, const EffectArgs& args) {
     ElfPet& target = context->seerRobot[target_id].elfPets[context->on_stage[target_id]];
 
     // Can only hit if target HP > self HP
-    if (target.hp <= attacker.hp) {
+    if (stars66::frostArmor(context,target_id) || target.hp <= attacker.hp) {
         return EffectResult::kOk;
     }
 
@@ -146,20 +151,6 @@ EffectResult effect_skill_8(BattleContext* context, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// effect 760 - 攻击时造成的伤害不会出现微弱（克制为微弱时都变普通，克制保持克制）。
-// 置位 ws.no_weakness → 伤害公式 restraint<1 钳 1（王系通用，王·焚天君焱等）。
-EffectResult effect_760_no_weakness(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 1) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    if (owner < 0 || owner > 1) {
-        return EffectResult::kOk;
-    }
-    ctx->ws.no_weakness[owner] = true;
-    return EffectResult::kOk;
-}
-
 // ── effect 22 「{0}%令对手疲惫{1}回合」—— 灵魂干涉 20499（Args=[100, 2]）──
 // Args = [owner, target, 概率%, 回合数]。疲惫 = AbnormalStatusId::Fatigue(7)。
 // 概率在**施放时**掷一次（与概率封属的"每次响应掷"不同——那是 condition，这里是一次性动作）。
@@ -202,13 +193,11 @@ bool damage_guard_suppressed(BattleContext* ctx, int owner) {
 // ★ 口径（用户 2026-09-15）：读**当前回合的红伤管线结果** `ctx->resolvedDamage`
 //   ——"如果自己先出手只会弹 0 伤害出去，因为对手本回合在管线里还没有造成伤害"
 //   （`ws.resolvedDamage` 每回合 reset，先手时它还是空的）。
-// ★ **弹伤直接改 hp，不管对方的减伤**（与鲁斯王「克制」同族）：不是粉伤、不是真伤，
+// ★ **属性招弹伤直接改 hp，不管对方的减伤**（与鲁斯王「克制」同族）：不是粉伤、不是真伤，
 //   就是"受到多少 × 倍率"原样打回去——对方的点数/百分比减伤、护盾护罩一概不参与。
 //   故这里不调任何伤害原语，直接扣 hp（唯一的"直写"合法场景：它本就不走伤害系统）。
-// ★ **必须自检 `damage_suppress_mask`**（沧岚蚀砚之泪≥4滴 → 挡伤/弹伤失效）：本效果是
-//   **时点桶**里的 EffectFn，**不经过 DamagePipeline 的 walk**，所以管线那两行类别跳过够不着它
-//   ——真相源是掩码本身，谁不在管线里谁自己查（soul_lib 的挡伤函数是同一个套路，
-//   见 `damage_guard_suppressed`）。漏了这一步的症状：带 4 泪的精灵照样能弹伤。
+// 《时点一览》19、20：主动攻击的重写早于规范挡伤，并非受击时被动抵挡兼反弹。
+// 只有不走攻击管线的独立弹伤路径在此自检防守抑制。
 EffectResult effect_34_reflect_taken_red(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
         return EffectResult::kOk;
@@ -216,6 +205,12 @@ EffectResult effect_34_reflect_taken_red(BattleContext* ctx, const EffectArgs& a
     const int owner = args.int_args[0];
     const int mult = args.int_args[2];
     if (owner < 0 || owner > 1 || mult <= 0) {
+        return EffectResult::kOk;
+    }
+    // 攻击走红伤管线，属性招没有红伤出口，保留原来的反馈路径。
+    if (add05::attack(ctx,owner)) {
+        counter66::arm(ctx,owner,checked_pct_mul(counter66::received(ctx,owner),
+                                                100*(mult-1),"克制反击"));
         return EffectResult::kOk;
     }
     // 挡伤/弹伤已被抑制（蚀砚之泪≥4滴）→ 不弹。DETECT = 弹伤/受击检测那一类。
@@ -245,21 +240,20 @@ EffectResult effect_34_reflect_taken_red(BattleContext* ctx, const EffectArgs& a
 // 落在 `DamagePhase::BLOCK`：这一格天然是"归零类"，而且**能拿到被归零前的 final**
 // （= 免疫量）。⚠️ 不走"次数型免伤票据"：那条路由 BLOCK 的**默认回调**先消费并归零，
 // 我方的回调再跑时 final 已经是 0、拿不到免疫量了 —— 顺序上取不到值，
-// 所以这里把"免疫 N 次"的计数**放在自己的闭包状态里**（一次注册一个计数，
-// 技能用两次就是两条各自计数，正好是"用两次挡两次"的语义）。
+// 816 在本次在场内刷新次数，2360 保留原来的独立计数。
 // ★ **共享实现**（不是共用 effect id）：这条机制被多个技能以**不同 id** 引用——
 //   · 816 弦月锋华：独立模板，整条都是它；
 //   · 2360 王·龙予狂宴：复合子句里的最后一段"…且免疫下次对手攻击的伤害并附加免疫量的真实伤害"。
 //   措辞逐字相同 → 机制一个 → 抽成 helper，各自的包装函数只负责掰参数。
 //   新技能再遇到这条，直接调它，别再抄一份闭包。
-void arm_immunity_reflect_true(BattleContext* ctx, int self, int count) {
+void arm_immunity_reflect_true(BattleContext* ctx, int self, int count, bool refresh) {
     if (!ctx || self < 0 || self > 1 || count <= 0) {
         return;
     }
-    // ON_STAGE 绑定：换宠即作废（条目由 pipeline_valid_id epoch 惰性失效）。
+    if (refresh && !counted_damage::arm(ctx, self, 816, count, 0)) return;
     ctx->register_damage_effect(
         DamagePhase::BLOCK, self, DamageEffectCategory::BLOCK,
-        [self, remaining = count](BattleContext* c, int bucket_owner) mutable {
+        [self, refresh, remaining = count](BattleContext* c, int bucket_owner) mutable {
             if (!c || bucket_owner != self || remaining <= 0) {
                 return;
             }
@@ -272,7 +266,13 @@ void arm_immunity_reflect_true(BattleContext* ctx, int self, int count) {
             if (attacker < 0 || attacker > 1) {
                 return;
             }
-            --remaining;
+            if (refresh) {
+                auto* charge = counted_damage::pending(c, self, 816);
+                if (!charge) return;
+                --charge->first;
+            } else {
+                --remaining;
+            }
             // 归零（整段快照，不只 final）
             d.base = 0;
             d.afterAdd = 0;
@@ -293,20 +293,32 @@ EffectResult effect_816_immunity_reflect_true(BattleContext* ctx, const EffectAr
     }
     const int self = args.int_args[0];
     const int count = args.int_args[2] > 0 ? args.int_args[2] : 1;
-    arm_immunity_reflect_true(ctx, self, count);
+    arm_immunity_reflect_true(ctx, self, count, true);
     return EffectResult::kOk;
 }
 
-// ── 2360 —— 王·龙予狂宴（29187）复合子句末段，措辞与 816 逐字相同 → 调同一 helper。
-//（2026-09-29 接线：helper 注释邀请"新技能再遇到这条直接调它"；29187 目前无精灵
-//  携带（boss 技），先注册接账，载体发放即生效。）
+// 2360 先清双方能力状态与两种盾，成功才附伤及授予一次反击。50 是百分比而非次数。
 EffectResult effect_2360_immunity_reflect_true(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 3) {
-        return EffectResult::kOk;
+    if (!ctx || !args.int_args || args.int_count<3) return EffectResult::kOk;
+    const int self=args.int_args[0], target=1-self;
+    bool success=false;
+    for(int side:{self,target}){
+        success |= g_core->clear_stat_boosts_as(ctx,side,self)>0;
+        success |= g_core->clear_stat_drops(ctx,side)>0;
+        auto& pet=ctx->getPet(side);
+        int amount=pet.shield_bank_.total()+pet.hood_bank_.total();
+        if(amount>0){
+            pet.shield_bank_.clear();
+            pet.hood_bank_.clear();
+            ctx->event_center_.emit(BattleEvent{EventType::EVENT_SHIELD_BROKEN,self,side,amount});
+            success=true;
+        }
     }
-    const int self = args.int_args[0];
-    const int count = args.int_args[2] > 0 ? args.int_args[2] : 1;
-    arm_immunity_reflect_true(ctx, self, count);
+    if(success){
+        g_core->deal_pink_damage(ctx,target,max_hp_of(ctx,target)*args.int_args[2]/100,
+                                 DamageKind::PERCENT_VALUE,self);
+        arm_immunity_reflect_true(ctx,self,1,false);
+    }
     return EffectResult::kOk;
 }
 
@@ -427,7 +439,6 @@ EffectResult effect_9_growing_power(BattleContext* ctx, const EffectArgs& args) 
     SKILL_EFFECT(6, effect_skill_6);   // 反弹伤害
     SKILL_EFFECT(7, effect_skill_7);   // 同生共死
     SKILL_EFFECT(8, effect_skill_8);   // 手下留情
-    SKILL_EFFECT(760, effect_760_no_weakness);               // 攻击不微弱(克制<1→钳1,通用王系)
     SKILL_EFFECT(22, effect_22_fatigue);                // 灵魂干涉: 概率疲惫
     // ── 批 4 收尾 ──
     SKILL_EFFECT(34, effect_34_reflect_taken_red);      // 能量/鲁斯王克制: 按受到的红伤×倍率直写hp
@@ -442,3 +453,6 @@ EffectResult effect_9_growing_power(BattleContext* ctx, const EffectArgs& args) 
     SKILL_EFFECT(9, effect_9_growing_power);           // 连续使用威力递增,最高威力封顶
 
 }  // namespace
+
+namespace { constexpr int kCharges816 = counted_damage::key(816); }
+STATE_DISPLAY_FN(kCharges816, "免伤反击剩余次数", counted_damage::display)

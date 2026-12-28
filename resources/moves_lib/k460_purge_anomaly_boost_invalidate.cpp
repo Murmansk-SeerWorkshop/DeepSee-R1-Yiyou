@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K460 · 消除/失效窗两族 —— 2355×5 + 156×6（2026-11-11，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k460，分支 feat/k460，基点 3efc428d；
 // 场景 test/scenario/scenario_8470_k460.cpp，号段 8470-8479）
@@ -116,6 +117,7 @@
 // 场景回归：test/scenario/scenario_8470_k460.cpp（号段 8470-8479）。
 
 #include "common.h"
+#include "foe_bound.h"
 
 namespace {
 
@@ -177,8 +179,13 @@ EffectResult effect_2355_anomaly_on_opp_purge(BattleContext* ctx, const EffectAr
     // 触发回调：只认"对手回合类效果被消除"（ev.target==opp；施动者不限——
     // 1786"文本无施动者限定"同口径）。后果 = 对手陷入 {1} 状态 {2} 回合
     //（确定性施加，免疫/抗性/转化/反弹档位由施加通道自理，结果码落审计槽）。
-    const auto on_purge = [self, opp, anomaly, dur](BattleContext* c, const BattleEvent& ev) {
-        if (!c || ev.target != opp) {
+    // 实测在受术者上。断回合先更新版本再发事件，只响应这一次。
+    const int start = ctx->round_effect_start_round(self, rounds);
+    foe_bound::round(ctx, self, State::BATTLE_ROUND_START, 2355, rounds, start, {opp},
+        [](BattleContext*, const EffectArgs&) { return EffectResult::kOk; });
+    const int epoch = ctx->round_effect_valid_id[opp];
+    const auto on_purge = [self, opp, anomaly, dur, start, epoch](BattleContext* c, const BattleEvent& ev) {
+        if (!c || ev.target != opp || c->roundCount < start || c->round_effect_valid_id[opp] != epoch + 1) {
             return;
         }
         const int tkey = k2355TrigBase + 2 * self;
@@ -193,12 +200,9 @@ EffectResult effect_2355_anomaly_on_opp_purge(BattleContext* ctx, const EffectAr
                               static_cast<int>(r));
     };
 
-    // 窗 watcher：ON_STAGE + 当前 valid_id（自身换宠作废——离场清窗、回场需重施放）；
-    // duration={0}（InRounds 口径：R1..RN 活，RN+1 过期跳过+移除）；once=false
-    //（窗内可重复触发，同种异常由施加通道回合覆盖档自理）。
     const int watcher_id = ctx->event_center_.register_watcher(
-        EventType::EVENT_BREAK, self, ctx->roundCount, /*duration_rounds=*/rounds,
-        /*once=*/false, on_purge, WatcherScope::ON_STAGE, ctx->watcher_valid_id[self]);
+        EventType::EVENT_BREAK, opp, start, rounds, false, on_purge,
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[opp], 2355, BattleCallbackCopy::Audited);
     set_storage_int_local(ctx, k2355WatchBase + 2 * self, watcher_id);
     return EffectResult::kOk;
 }
@@ -243,6 +247,12 @@ EffectResult effect_156_boost_invalidate_window(BattleContext* ctx, const Effect
     EFFECT_ARG_GUARD(rounds > 0, 156, args, "需要 回合 > 0");
 
     set_storage_int_local(ctx, audit_key_of(k156AuditBase, self, 0), rounds);
+    if (ctx->is_second_mover(self)) {
+        // 时之弦后手时从下一轮算足三轮，不占用已经行动完的本轮。
+        register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, self, 156,
+                                    rounds, {self, opp}, &k156_tick);
+        return EffectResult::kOk;
+    }
     k156_zero_boost_view(ctx, self, opp);   // 首跳：施放当回合立即失效
     if (rounds > 1) {
         // 2..{0} 回合走 NextRounds 的 ROUND_START tick（同源键覆盖=重施放刷新不叠加；

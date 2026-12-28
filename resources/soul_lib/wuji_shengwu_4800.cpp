@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 无极圣武 4800（effect_icon 2009 / effect_id 2436）—— 英雄之耀 / 砥砺登场触发器 / 亮节 / 威怯
 //
 // 口径（数据库 effect_icon 2009 tips 全文 + 《机制解析—无极圣武》opus 1116823593031827494
@@ -27,6 +28,8 @@
 // 未做：威怯"特殊二段伤害"减半边（星皇二段路径）；耀武辉遗 38087（2344 自爆+英雄之诫）
 // **搁置**——依赖英雄圣殿成员检测（星皇等未落地），用户 2026-09-24 拍板等星皇线。
 #include "../wuji_shengwu_runtime.h"
+#include "../moves_lib/add09_carrier.h"
+#include "../chance_gate_lib.h"
 #include "common.h"
 
 namespace {
@@ -36,16 +39,17 @@ constexpr int kMarkRounds = 3;    // 亮节/威怯回合数
 constexpr int kWeiqieMulNum = 40; // 威怯：伤害 ×40/100（-60% 乘法）
 constexpr int kLiangjiePpRestore = 5;
 
-// 战斗级幂等守卫（plugin_storage，一场一次）
-constexpr int kOnceCount = 48000001;    // 英耀计数已跑
-constexpr int kOnceWatch = 48000002;    // 登场 watcher 已挂
-constexpr int kOnceWeiqie = 48000003;   // 威怯/武诛减伤条目已装
-constexpr int kOnceRider = 48000004;    // 攻击 rider 穿透凭证已授
-// 攻击内一次性旗标（plugin_storage；SKILL_EFFECT 置、AFTER_ACTION 消）
-constexpr int kStrikeDefender = 48000010;   // 本次攻击吃武诛五条的防守方（-1 = 无）
-constexpr int kStrikeHadSeal = 48000011;    // 该防守方攻击前带攻击免疫盔（五条之5 快照）
-constexpr int kViewClamped = 48000012;      // 本攻击已钳视图（双侧时点重入守卫）
-constexpr int kViewSnap = 48000013;         // 钳制前的双方视图快照（std::array<int,12>）
+// 战斗级幂等守卫（plugin_storage）——除通用伤害回调外均按 owner 分槽（镜像双 4800 各算各的）
+constexpr int kOnceCountBase = 48000100;   // +owner：英耀计数已跑
+constexpr int kOnceWatchBase = 48000110;   // +owner：登场 watcher 已挂
+constexpr int kOnceRiderBase = 48000120;   // +owner：攻击 rider 穿透凭证已授
+constexpr int kOnceWeiqie = 48000003;      // 通用伤害回调已装（双方桶一次装齐）
+// 攻击内一次性旗标（plugin_storage，+owner；SKILL_EFFECT 置、AFTER_ACTION 消）
+constexpr int kStrikeDefenderBase = 48000200;   // 本次攻击吃武诛五条的防守方（-1 = 无）
+constexpr int kStrikeHadSealBase = 48000210;    // 该防守方攻击前带攻击免疫盔（五条之5 快照）
+constexpr int kStrikeNoWuzhuBase = 48000220;    // 本次攻击时对手没有武诛（使用后补附）
+constexpr int kViewClampedBase = 48000230;      // 本攻击已钳视图（双侧时点重入守卫）
+constexpr int kViewSnapBase = 48000240;         // 钳制前的双方视图快照（std::array<int,12>）
 
 constexpr int kWeizhuDmgPct = 50;        // 武诛体力分档：+50% / -50%（乘法）
 constexpr int kWuzhuPerRoundPct = 20;    // 武诛五条之1：每回合 +20%（通用增伤·加法槽）
@@ -74,36 +78,6 @@ inline AnomalyAttachMeta trait_anomaly_meta(const EffectiveTrait& t) {
     return meta;
 }
 
-// 魂印侧静态表（2026-09-24 已逐个校正：扫全 soul_lib 的 apply_anomaly*/attach_random
-// 调用点逐一归类；未列出 = 按 CLEAN（§三.3 默认）——多为无异常附加的魂印，新增魂印时补表）。
-// 判定基准 = 官方"概率不高于50%的**异常状态附加**效果"：
-//   - 转化/转移**不是施加**（百罗鬼帝 4444 / 灵巢 4599 的代码口径注释）→ CLEAN；
-//   - 条件触发 100%（攻击/登场/回合末等条件满足必附）→ >50%；
-//   - 概率门（随机控池）→ ≤50%。
-enum class MarkAttach { Clean, Le50, Gt50 };
-inline MarkAttach soulmark_anomaly_meta(int mark_key) {
-    switch (mark_key) {
-        case 1263: return MarkAttach::Le50;   // 混沌魔尊（登场随机控，概率门）
-        case 4444: return MarkAttach::Clean;  // 百罗鬼帝（登场转化≠施加）
-        case 4599: return MarkAttach::Clean;  // 灵巢之主（转移≠赋予，裸施加是搬运）
-        case 4872: return MarkAttach::Gt50;   // 妙时天女（复制毒 99% 现代施加 / 怀生菩怜随机弱化 100%）
-        case 4644: return MarkAttach::Gt50;   // 克雷弗德（激鸣雷封麻痹，条件 100%）
-        case 4541: return MarkAttach::Gt50;   // 莫塔里安（对手无回合类→束缚，条件 100%）
-        case 4125: return MarkAttach::Gt50;   // 神谕古王（回合末衰弱，条件 100%）
-        case 4677: return MarkAttach::Gt50;   // 天启星魂（星赐/星哲自附，条件 100%）
-        case 1067: return MarkAttach::Gt50;   // 不灭·艾恩斯（受击→烧伤/焚烬，条件 100%）
-        case 4622: return MarkAttach::Gt50;   // 希拓（回合开始 100% 烧伤——代码注释原文）
-        case 4875: return MarkAttach::Gt50;   // 永烬劫炎（对手攻击时烧伤，条件 100%）
-        default: return MarkAttach::Clean;    // 未收录：暂按干净（新增魂印时补表）
-    }
-}
-
-// 魂印表的键：生产组装 monster_id 优先（pet_factory 现代链路），测试手构 SoulMark(pet_id)
-// 时 monster_id=0 → 回退 id（miaoshi/yanshou 键位惯例）。
-inline int soulmark_meta_key(const SoulMark& mark) {
-    return mark.monster_id != 0 ? mark.monster_id : mark.id;
-}
-
 // ══════════════════════════════════════════════════════════════════════════
 
 ElfPet* shengwu_pet(BattleContext* ctx, int owner) {
@@ -117,19 +91,18 @@ ElfPet* shengwu_pet(BattleContext* ctx, int owner) {
     return &ctx->seerRobot[owner].elfPets[slot];
 }
 
-bool shengwu_on_bench(BattleContext* ctx, int owner) {
-    ElfPet* pet = shengwu_pet(ctx, owner);
-    return pet && ctx->on_stage[owner] != ctx->find_pet_with_soulmark(owner, kWujiMarkId);
-}
-
 // 砥砺登场触发器（用户口径 §二.2）：给 entering 方的**在场宠**挂砥砺 1 回合；
-// 落地成功 → 圣武 +3 回合亮节；被免疫等未落地 → +3 回合威怯。
+// 落地成功时登场者获得亮节，失败则获得威怯。
 void dinli_for_entering(BattleContext* ctx, int shengwu_owner, int entering_side) {
-    ElfPet* self = shengwu_pet(ctx, shengwu_owner);
-    if (!self || !ctx || entering_side < 0 || entering_side > 1
-        || ctx->on_stage[shengwu_owner] == ctx->find_pet_with_soulmark(shengwu_owner, kWujiMarkId)) {
-        return;   // 圣武不在背包（在场/不存在）→ 不触发
+    // S3-1：阵亡仍在出战背包，消逝才停止发放。
+    if (!ctx || ctx->find_mark_in_roster(shengwu_owner,kWujiMarkId)<0 ||
+        entering_side < 0 || entering_side > 1) {
+        return;
     }
+    // 无极圣武 M5-1：2344 下场即消逝。登场监听早于补位消逝回调，不给接替者再挂砥砺。
+    const int source=ctx->find_mark_in_roster(shengwu_owner,kWujiMarkId);
+    if(ctx->seerRobot[shengwu_owner].elfPets[source].soulmark_storage.count(kWujiLeavingKey))return;
+    // 原文“自身位于出战背包时”：圣武本人上场或场下都仍属于出战背包，均触发。
     ElfPet& entering = ctx->seerRobot[entering_side].elfPets[ctx->on_stage[entering_side]];
     if (entering.hp <= 0) {
         return;
@@ -140,15 +113,16 @@ void dinli_for_entering(BattleContext* ctx, int shengwu_owner, int entering_side
     const ApplyAnomalyResult r = g_core->apply_anomaly(
         ctx, entering_side, static_cast<int>(AbnormalStatusId::Resolution),
         kDinliRounds, shengwu_owner);
-    const bool landed = (r == ApplyAnomalyResult::SUCCESS
-                         || r == ApplyAnomalyResult::DURATION_EXTENDED
-                         || r == ApplyAnomalyResult::REPLACED_EXISTING
-                         || r == ApplyAnomalyResult::CONVERTED);
+    const bool landed = (anomaly_triggered(r));
     const int end = ctx->roundCount + kMarkRounds;
+    // 获得亮节/被附加威怯的是**受到砥砺的登场精灵**，不是圣武自己。
     if (landed) {
-        wuji_mark_grant(self->on_stage_storage, kWujiLiangjieKey, end);
+        wuji_mark_grant(entering.on_stage_storage, kWujiLiangjieKey, end);
+        // 亮节“自身概率不高于50%的异常状态附加效果概率下降至0”：走通用概率闸门，
+        // 覆盖套装/特性/魂印/技能四类来源（原实现只写特征槽，漏掉其余三类）。
+        chance_gate::grant_liangjie(ctx, entering_side, kMarkRounds);
     } else {
-        wuji_mark_grant(self->on_stage_storage, kWujiWeiqieKey, end);
+        wuji_mark_grant(entering.on_stage_storage, kWujiWeiqieKey, end);
     }
 }
 
@@ -165,9 +139,9 @@ EffectResult soulmark_4800_battle_start_wuji(BattleContext* ctx, const EffectArg
         return EffectResult::kOk;
     }
 
-    // ① 英雄之耀计数（一场一次）
-    if (!ctx->plugin_storage.count(kOnceCount)) {
-        ctx->plugin_storage.emplace(kOnceCount, true);
+    // ① 英雄之耀计数（每个 4800 各一场一次；镜像按 owner 分槽）
+    if (!ctx->plugin_storage.count(kOnceCountBase + owner)) {
+        ctx->plugin_storage.emplace(kOnceCountBase + owner, true);
         const int self_slot = ctx->find_pet_with_soulmark(owner, kWujiMarkId);
         int layers = 0;
         for (int slot = 0; slot < 6; ++slot) {
@@ -175,17 +149,12 @@ EffectResult soulmark_4800_battle_start_wuji(BattleContext* ctx, const EffectArg
                 continue;   // "其他精灵"；消逝不计
             }
             const ElfPet& mate = ctx->seerRobot[owner].elfPets[slot];
-            // 特性侧
+            if (mate.id <= 0) continue;
+            // 原文限定“特性中”：只看其他精灵的专属特性（魂印不计）。
             const EffectiveTrait trait = effective_trait_from_common(mate.commonTrait);
             const AnomalyAttachMeta meta = trait_anomaly_meta(trait);
-            bool dirty = meta.has_attach && meta.prob_permille <= 500;
-            bool heavy = meta.has_attach && meta.prob_permille > 500;
-            // 魂印侧（两表取并：任一来源 ≤50% 即脏；否则任一 >50% 即重）
-            switch (soulmark_anomaly_meta(soulmark_meta_key(mate.soulMark))) {
-                case MarkAttach::Le50: dirty = true; break;
-                case MarkAttach::Gt50: heavy = true; break;
-                case MarkAttach::Clean: break;
-            }
+            const bool dirty = meta.has_attach && meta.prob_permille <= 500;
+            const bool heavy = meta.has_attach && meta.prob_permille > 500;
             if (dirty) {
                 --layers;
             } else if (!heavy) {
@@ -197,46 +166,48 @@ EffectResult soulmark_4800_battle_start_wuji(BattleContext* ctx, const EffectArg
         }
         self->soulmark_storage[kWujiYaoltKey] = layers;
 
-        // ①' 英耀每层：自身其他能力值提升双攻差值的 15%（拍板 §三.1 默认：差值取基础值、
-        //    "其他能力值" = 防御/特防/速度，不含体力与命中等级；战斗开始一次定死）。
-        //    直接写 numericalProperties（战斗用数值本体）：首个 ROUND_START 的
-        //    sync_workspace_from_on_stage 会把 boost 后的值带进视图。
+        // S1，面板示例 676/216 五层：1055→1400。按总层数合算后取整（参考 4800:207–208）。
         const int atk = self->numericalProperties[NumericalPropertyIndex::PHYSICAL_ATTACK];
         const int spa = self->numericalProperties[NumericalPropertyIndex::SPECIAL_ATTACK];
         const int boost = std::abs(atk - spa) * kYaoBoostPct * layers / 100;
         if (boost > 0) {
+            g_core->raise_max_hp_flat(ctx, owner, self_slot, boost);
+            self->hp += boost;
             self->numericalProperties[NumericalPropertyIndex::DEFENSE] += boost;
             self->numericalProperties[NumericalPropertyIndex::SPECIAL_DEFENSE] += boost;
             self->numericalProperties[NumericalPropertyIndex::SPEED] += boost;
         }
     }
 
-    // ①'' 攻击 rider（§2.5 步 7）一场一次：
-    //    · 无视攻击免疫效果 = 窗口型穿透凭证（rounds=999 不消费，TEAM 跨切换）；
-    //    · 无视双防提升 / 无视护盾承伤 → SKILL_EFFECT 钳制节点 + ws.ignore_shield（见下）。
-    if (!ctx->plugin_storage.count(kOnceRider)) {
-        ctx->plugin_storage.emplace(kOnceRider, true);
-        if (g_core) {
-            // grant_penetration 走 BattleContext 内联包装（rule_center 承载）；
-            // rounds>0 = 窗口型：攻击路径必然查询但**不消费** → 永续。
-            ctx->grant_penetration(owner, /*level=*/1,
-                                   /*ignore_attack_immunity=*/true,
-                                   /*ignore_damage_limit=*/false,
-                                   /*counts=*/0, /*rounds=*/999,
-                                   RuleCategory::PENETRATE_ATTACK, EffectScope::TEAM,
-                                   kWujiMarkId);
-        }
-        ctx->plugin_storage.emplace(kStrikeDefender, -1);
-        ctx->plugin_storage.emplace(kStrikeHadSeal, 0);
-        ctx->plugin_storage.emplace(kViewClamped, 0);
+    // 穿盔由本人在场的先手权节点授予，不能给整队常驻。
+    if (!ctx->plugin_storage.count(kOnceRiderBase + owner)) {
+        ctx->plugin_storage.emplace(kOnceRiderBase + owner, true);
+        ctx->plugin_storage.emplace(kStrikeDefenderBase + owner, -1);
+        ctx->plugin_storage.emplace(kStrikeHadSealBase + owner, 0);
+        ctx->plugin_storage.emplace(kStrikeNoWuzhuBase + owner, 0);
+        ctx->plugin_storage.emplace(kViewClampedBase + owner, 0);
     }
 
     // ③ 登场 watcher（一场一次；之后每次任意方登场都喂给砥砺触发器）。
     //    ⚠️ scope 必须给 **TEAM**：砥砺触发是圣武魂印的队伍级行为（他在背包时触发），
     //    ON_STAGE 档会在 cleanup 时被 valid_id 版本号摘掉（注册即用当期 watcher_valid_id，
     //    初始化期 bump 过一次就活不过首个回合扣减点——B3 实测坑）。
-    if (!ctx->plugin_storage.count(kOnceWatch)) {
-        ctx->plugin_storage.emplace(kOnceWatch, true);
+    if (!ctx->plugin_storage.count(kOnceWatchBase + owner)) {
+        ctx->plugin_storage.emplace(kOnceWatchBase + owner, true);
+        // 实测：先让双方的登场免疫生效，再各施加一次砥砺。
+        // 本节点同时用于 early 和登场时点，在首次注册时挂到后登场方的被动阶段。
+        constexpr auto when = State::OPERATION_ENTER_EXIT_STAGE;
+        const int last = ctx->challenger_side();
+        Effect initial(kWujiMarkId, 0, last, -1, EffectArgs(std::vector<int>{owner}),
+            [](BattleContext* c, const EffectArgs& a) {
+                dinli_for_entering(c, a.int_args[0], c->host_side);
+                dinli_for_entering(c, a.int_args[0], c->challenger_side());
+                return EffectResult::kOk;
+            });
+        auto once = std::make_unique<ContinuousEffect>(initial, when, last, -1, ctx->roundCount);
+        once->once_ = true;
+        ctx->passive_effects.register_effect(when, last, std::move(once), ctx->round_effect_valid_id[last]);
+
         ctx->event_center_.register_watcher(
             EventType::EVENT_ENTER_STAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
             /*once=*/false,
@@ -268,6 +239,14 @@ EffectResult soulmark_4800_battle_start_wuji(BattleContext* ctx, const EffectArg
                         return;
                     }
                     d.final = d.final * kWeiqieMulNum / 100;
+                });
+            // S3-3，属性伤害和额外行动系别伤跳过 AMP_EXTRA，另在 BLOCK 处理。
+            ctx->register_default_damage_effect(DamagePhase::BLOCK,side,DamageEffectCategory::AMP,
+                [](BattleContext* c,int actor){
+                    auto& d=c->resolvedDamage;
+                    if(d.attackerId==actor && d.attribute_element[0] &&
+                       wuji_mark_active(c->getPet(actor).on_stage_storage,kWujiWeiqieKey,c->roundCount))
+                        d.final=d.final*kWeiqieMulNum/100;
                 });
             // 粉伤：AMP 阶段乘法（固定/百分比；"特殊二段"路径另批接，§6.2 遗留）
             ctx->register_default_pink_effect(
@@ -363,12 +342,6 @@ EffectResult soulmark_4800_battle_start_wuji(BattleContext* ctx, const EffectArg
         }
     }
 
-    // ② 战斗开始的"登场"：圣武在背包 → 双方首发吃砥砺（此时不 emit ENTER_STAGE 事件，
-    //    由本节点补齐口径"每次登场时"，含双方首发；§三 待实测项——首发算不算登场取"算"）
-    if (shengwu_on_bench(ctx, owner)) {
-        dinli_for_entering(ctx, owner, 0);
-        dinli_for_entering(ctx, owner, 1);
-    }
     return EffectResult::kOk;
 }
 
@@ -396,20 +369,33 @@ EffectResult soulmark_4800_entry_wuzhu(BattleContext* ctx, const EffectArgs& arg
     return EffectResult::kOk;
 }
 
-// 亮节降零（§2.5 步 9，特性侧）：持亮节期间置 own 特性的 proc_zeroed_le50
-// （≤50% 附加异常 → 0；必发/覆写抬满不受影响——trait_proc_roll 内排序保证）。
-// 每回合重写（ws 机制外，own 槽在换宠时重同步 → 与 DS-001 乱流置位同款节奏）。
+// 亮节概率降零同步：ROSTER 节点扫描双方当前在场精灵持有的亮节（可来自任意一方登场），
+// 刷新特性槽兼容标志并授予通用概率闸门（覆盖特性/魂印/技能/套装四类来源）。
 EffectResult soulmark_4800_round_start_liangjie(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
     }
     const int owner = resolve_owner_from_args(ctx, args);
-    ElfPet* self = shengwu_pet(ctx, owner);
-    if (!self || ctx->on_stage[owner] != ctx->find_pet_with_soulmark(owner, kWujiMarkId)) {
+    if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    ctx->trait_state_[owner].own.proc_zeroed_le50 =
-        wuji_mark_active(self->on_stage_storage, kWujiLiangjieKey, ctx->roundCount);
+    for (int side = 0; side < 2; ++side) {
+        const int slot = ctx->on_stage[side];
+        if (slot < 0 || slot >= 6) {
+            continue;
+        }
+        ElfPet& holder = ctx->seerRobot[side].elfPets[slot];
+        const bool active = wuji_mark_active(holder.on_stage_storage, kWujiLiangjieKey,
+                                             ctx->roundCount);
+        ctx->trait_state_[side].own.proc_zeroed_le50 = active;
+        if (active) {
+            const int end = any_int_or(holder.on_stage_storage[kWujiLiangjieKey]);
+            const int remaining = end - ctx->roundCount;
+            if (remaining > 0) {
+                chance_gate::grant_liangjie(ctx, side, remaining);
+            }
+        }
+    }
     return EffectResult::kOk;
 }
 
@@ -452,6 +438,12 @@ EffectResult soulmark_4800_move_right_wuzhu(BattleContext* ctx, const EffectArgs
     if (!ctx) {
         return EffectResult::kOk;
     }
+    const int owner=resolve_owner_from_args(ctx,args);
+    if(onstage_has_soul_mark(ctx,owner,kWujiMarkId))
+        // 魂印自带的穿盔不是回合类效果，按次数授予才不会被断回合拆掉、也不算可断物。
+        // 每轮重新授予，次数只需盖住一轮内的全部攻击。
+        ctx->grant_penetration(owner,1,true,false,99,0,RuleCategory::PENETRATE_ATTACK,
+                               EffectScope::ON_STAGE,kWujiMarkId);
     for (int side = 0; side < 2; ++side) {
         const ElfPet& holder = ctx->seerRobot[side].elfPets[ctx->on_stage[side]];
         if (!wuji_mark_active(holder.on_stage_storage, kWujiWuzhuKey, ctx->roundCount)) {
@@ -493,24 +485,25 @@ EffectResult soulmark_4800_skill_effect_wuji(BattleContext* ctx, const EffectArg
                                && ctx->roundCount < any_int_or(it->second);
 
     // 五条触发旗 + 五条之5 快照（对手攻击免疫盔：SEAL_ATTACK 狮盔式；龙威 SEAL_ALL 待口径）
-    ctx->plugin_storage[kStrikeDefender] = foe_has_wuzhu ? foe : -1;
+    ctx->plugin_storage[kStrikeDefenderBase + owner] = foe_has_wuzhu ? foe : -1;
+    ctx->plugin_storage[kStrikeNoWuzhuBase + owner] = foe_has_wuzhu ? 0 : 1;
     bool had_seal = false;
     for (const RuleTicket& t : ctx->rule_center_.entries()) {
-        if (t.category == RuleCategory::SEAL && t.target == foe
+        if (t.category == RuleCategory::SEAL && t.source_owner == foe && t.penetrable
             && t.subtype == static_cast<int>(SealKind::SEAL_ATTACK)) {
             had_seal = true;
             break;
         }
     }
-    ctx->plugin_storage[kStrikeHadSeal] = had_seal ? 1 : 0;
+    ctx->plugin_storage[kStrikeHadSealBase + owner] = had_seal ? 1 : 0;
     ctx->ws.ignore_shield[owner] = true;   // rider：无视护盾承伤（AFTER_ACTION 还原）
 
     // 视图钳制（重入守卫：FIRST/SECOND 两时点都注册了本节点）
-    if (ctx->plugin_storage.count(kViewClamped)
-        && any_int_or(ctx->plugin_storage[kViewClamped]) == 1) {
+    if (ctx->plugin_storage.count(kViewClampedBase + owner)
+        && any_int_or(ctx->plugin_storage[kViewClampedBase + owner]) == 1) {
         return EffectResult::kOk;
     }
-    ctx->plugin_storage[kViewClamped] = 1;
+    ctx->plugin_storage[kViewClampedBase + owner] = 1;
     // 快照（AFTER_ACTION 成对还原——仐/德莱赫默 2155 同款；视图整回合共享，不能钳着不放）
     std::array<int, 12> snap{};
     for (int side = 0; side < 2; ++side) {
@@ -518,7 +511,7 @@ EffectResult soulmark_4800_skill_effect_wuji(BattleContext* ctx, const EffectArg
             snap[side * 6 + i] = ctx->ws.view_levels[side][i];
         }
     }
-    ctx->plugin_storage[kViewSnap] = snap;
+    ctx->plugin_storage[kViewSnapBase + owner] = snap;
     auto& def_view = ctx->ws.view_levels[foe];
     auto& own_view = ctx->ws.view_levels[owner];
     // 能力等级槽序：0攻 1特攻 2防 3特防 4速 5命中（battleContext.h 长注释）
@@ -550,11 +543,14 @@ EffectResult soulmark_4800_after_action_wuji(BattleContext* ctx, const EffectArg
         return EffectResult::kOk;
     }
     const int owner = resolve_owner_from_args(ctx, args);
+    if (owner < 0 || owner > 1) {
+        return EffectResult::kOk;
+    }
     ctx->ws.ignore_shield[owner] = false;
-    if (ctx->plugin_storage.count(kViewClamped)
-        && any_int_or(ctx->plugin_storage[kViewClamped]) == 1) {
-        ctx->plugin_storage[kViewClamped] = 0;
-        auto it = ctx->plugin_storage.find(kViewSnap);
+    if (ctx->plugin_storage.count(kViewClampedBase + owner)
+        && any_int_or(ctx->plugin_storage[kViewClampedBase + owner]) == 1) {
+        ctx->plugin_storage[kViewClampedBase + owner] = 0;
+        auto it = ctx->plugin_storage.find(kViewSnapBase + owner);
         if (it != ctx->plugin_storage.end()) {
             const auto snap = std::any_cast<std::array<int, 12>>(it->second);
             for (int side = 0; side < 2; ++side) {
@@ -564,39 +560,68 @@ EffectResult soulmark_4800_after_action_wuji(BattleContext* ctx, const EffectArg
             }
         }
     }
-    auto it = ctx->plugin_storage.find(kStrikeDefender);
-    if (it == ctx->plugin_storage.end() || any_int_or(it->second) < 0) {
-        return EffectResult::kOk;
+    auto it = ctx->plugin_storage.find(kStrikeDefenderBase + owner);
+    const int defender = (it != ctx->plugin_storage.end()) ? any_int_or(it->second) : -1;
+    if (it != ctx->plugin_storage.end()) {
+        ctx->plugin_storage[kStrikeDefenderBase + owner] = -1;
     }
-    const int defender = any_int_or(it->second);
-    ctx->plugin_storage[kStrikeDefender] = -1;
-    ElfPet& foe_pet = ctx->seerRobot[defender].elfPets[ctx->on_stage[defender]];
-    foe_pet.on_stage_storage.erase(kWujiWuzhuKey);   // 用后消除对手的武诛
-    // 五条之5：攻击前带攻击免疫盔（快照）且本次命中（= 无视攻击免疫成功穿过）
-    const bool had_seal = ctx->plugin_storage.count(kStrikeHadSeal)
-                          && any_int_or(ctx->plugin_storage[kStrikeHadSeal]) == 1;
-    if (had_seal && ctx->ws.skill_exec_result[owner] == SkillExecResult::HIT
-        && g_core && g_core->pp_restore) {
-        wuji_mark_grant(foe_pet.on_stage_storage, kWujiWeiqieKey, ctx->roundCount + kMarkRounds);
+    if (defender >= 0 && defender <= 1) {
+        ElfPet& foe_pet = ctx->seerRobot[defender].elfPets[ctx->on_stage[defender]];
+        foe_pet.on_stage_storage.erase(kWujiWuzhuKey);   // 用后消除对手的武诛
+        // 五条之5：攻击前带攻击免疫盔（快照）且本次命中（= 无视攻击免疫成功穿过）
+        const bool had_seal = ctx->plugin_storage.count(kStrikeHadSealBase + owner)
+                              && any_int_or(ctx->plugin_storage[kStrikeHadSealBase + owner]) == 1;
+        if (had_seal && ctx->ws.skill_exec_result[owner] == SkillExecResult::HIT
+            && g_core && g_core->pp_restore) {
+            wuji_mark_grant(foe_pet.on_stage_storage, kWujiWeiqieKey, ctx->roundCount + kMarkRounds);
+        }
     }
-    ctx->plugin_storage[kStrikeHadSeal] = 0;
+    // 原文“自身使用攻击技能时，若对手没有武诛则使用后为对手附加等同于英雄之耀的武诛”。
+    const bool used_attack_no_wuzhu = ctx->plugin_storage.count(kStrikeNoWuzhuBase + owner)
+        && any_int_or(ctx->plugin_storage[kStrikeNoWuzhuBase + owner]) == 1;
+    if (used_attack_no_wuzhu) {
+        ctx->plugin_storage[kStrikeNoWuzhuBase + owner] = 0;
+        ElfPet* self = shengwu_pet(ctx, owner);
+        if (self && g_core) {
+            auto lit = self->soulmark_storage.find(kWujiYaoltKey);
+            const int layers = lit == self->soulmark_storage.end() ? 0 : any_int_or(lit->second);
+            const int foe = 1 - owner;
+            if (layers > 0 && ctx->on_stage[foe] >= 0 && ctx->on_stage[foe] < 6) {
+                ElfPet& foe_pet = ctx->seerRobot[foe].elfPets[ctx->on_stage[foe]];
+                if (foe_pet.hp > 0) {
+                    wuji_mark_grant(foe_pet.on_stage_storage, kWujiWuzhuKey,
+                                    ctx->roundCount + layers);
+                }
+            }
+        }
+    }
+    ctx->plugin_storage[kStrikeHadSealBase + owner] = 0;
     return EffectResult::kOk;
 }
 
 
-// 亮节：回合结束时给对手 pp 为 0 的技能恢复 5 点（pp_restore only_empty，本批新原语）。
-// STAGE 节点：只在圣武在场时跑（亮节效果是否"背包也生效"待口径，保守取在场）。
+// 亮节：回合结束时给对手 pp 为 0 的技能恢复 5 点（持有亮节的在场精灵各自触发）。
+// ROSTER 节点：圣武在场/场下都跑，扫描双方当前在场精灵的亮节（亮节可被任意登场精灵获得）。
 EffectResult soulmark_4800_round_end_wuji(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
     }
-    const int owner = resolve_owner_from_args(ctx, args);
-    ElfPet* self = shengwu_pet(ctx, owner);
-    if (!self || !wuji_mark_active(self->on_stage_storage, kWujiLiangjieKey, ctx->roundCount)) {
+    if (!g_core || !g_core->pp_restore) {
         return EffectResult::kOk;
     }
-    if (g_core && g_core->pp_restore) {
-        (void)g_core->pp_restore(ctx, 1 - owner, kLiangjiePpRestore, /*only_empty=*/true);
+    // 双方各带圣武时两个节点都会跑；亮节只有一份，PP 只回一次。
+    if (resolve_owner_from_args(ctx, args) == 1 && shengwu_pet(ctx, 0)) {
+        return EffectResult::kOk;
+    }
+    for (int side = 0; side < 2; ++side) {
+        const int slot = ctx->on_stage[side];
+        if (slot < 0 || slot >= 6) {
+            continue;
+        }
+        const ElfPet& holder = ctx->seerRobot[side].elfPets[slot];
+        if (wuji_mark_active(holder.on_stage_storage, kWujiLiangjieKey, ctx->roundCount)) {
+            (void)g_core->pp_restore(ctx, 1 - side, kLiangjiePpRestore, /*only_empty=*/true);
+        }
     }
     return EffectResult::kOk;
 }
@@ -608,7 +633,7 @@ SOUL_PROGRAM(kWujiMarkId, {
     SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_4800_entry_wuzhu,
                     /*once=*/false, /*early=*/true, SoulScope::STAGE),
     SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_4800_round_start_liangjie,
-                    /*once=*/false, /*early=*/false, SoulScope::STAGE),
+                    /*once=*/false, /*early=*/false, SoulScope::ROSTER),
     SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_4800_round_start_ppfree_sync,
                     /*once=*/false, /*early=*/true, SoulScope::STAGE),
     SoulMarkNodeRef(State::BATTLE_FIRST_MOVE_RIGHT, &soulmark_4800_move_right_wuzhu,
@@ -622,6 +647,6 @@ SOUL_PROGRAM(kWujiMarkId, {
     SoulMarkNodeRef(State::BATTLE_SECOND_AFTER_ACTION, &soulmark_4800_after_action_wuji,
                     /*once=*/false, /*early=*/false, SoulScope::STAGE),
     SoulMarkNodeRef(State::BATTLE_ROUND_END, &soulmark_4800_round_end_wuji,
-                    /*once=*/false, /*early=*/false, SoulScope::STAGE)});
+                    /*once=*/false, /*early=*/false, SoulScope::ROSTER)});
 
 }  // namespace

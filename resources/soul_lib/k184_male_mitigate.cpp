@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K184 雄性来源减伤族 —— effect 272（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 272，2026-10-07）：
@@ -113,7 +114,7 @@ EffectResult k184_272_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (attacker.gender != Gender::MALE) {
                 return;
             }
-            d.final = d.final * (100 - pct) / 100;
+            d.reduce_general(pct);
         });
     return EffectResult::kOk;
 }

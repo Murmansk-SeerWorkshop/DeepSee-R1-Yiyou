@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J255 · 伤害比较器反馈族 —— 3 宏/22 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威；三条共用同一前缀句式）：
@@ -186,9 +187,11 @@ EffectResult effect_633_damage_cmp_heal(BattleContext* ctx, const EffectArgs& ar
     const int pct = args.int_args[4];
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && target >= 0 && target <= 1 && owner != target,
                      633, args, "需要 owner/target ∈ {0,1}");
-    EFFECT_ARG_GUARD(cmp == 0 || cmp == 1, 633, args, "方向码只能是 0(高于)/1(低于)");
+    EFFECT_ARG_GUARD(cmp == 0 || cmp == 1, 633, args, "方向码只能是 0(低于)/1(高于)");
     EFFECT_ARG_GUARD(threshold >= 0, 633, args, "需要 阈值 >= 0");
-    j255_arm_detect(ctx, owner, target, k633GuardBase, cmp, threshold,
+    // 633 方向码与此文件旧比较器相反。seer-fight-lab conditional.mjs
+    // dirDealt 及 https://wiki.biligame.com/seer/效果:633 ，0 低于，1 高于。
+    j255_arm_detect(ctx, owner, target, k633GuardBase, 1 - cmp, threshold,
                     [owner, pct](BattleContext* c, int final_damage) {
                         c->plugin_storage[k633AuditBase + owner] = final_damage;
                         if (pct != 0 && g_core && g_core->heal_amount) {   // 在位即消费

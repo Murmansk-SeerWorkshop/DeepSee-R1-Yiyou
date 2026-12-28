@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K232 睡眠/自强/消回合/吸血复合族 —— effect 834（1 宏 / 2 行）
 //（王·缪斯 3205；author k-prod-5 2026-10-08 立单，号段 3760-3769）
 //
@@ -33,6 +34,7 @@
 // 场景回归：test/scenario/scenario_3760_sleep_burst_family.cpp（号段 3760-3769）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -111,8 +113,8 @@ EffectResult k232_834_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 static_cast<int>(AbnormalStatusId::Sleep),
                 random_anomaly_duration(), owner, row.sleep_pct,
                 ChanceSource::SoulMark);
-            if (r != ApplyAnomalyResult::ROLL_FAILED) {
-                return;   // 睡眠已施加/免疫/抗性——"未触发"仅 ROLL_FAILED（K172 口径）
+            if (anomaly_triggered(r)) {
+                return;
             }
             // 未触发 → 自身特攻+1、速度+1（槽序：1=特攻、4=速）。
             (void)g_core->stat_change(wctx, owner, 1, 1);

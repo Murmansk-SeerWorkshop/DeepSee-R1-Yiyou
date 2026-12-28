@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K410 增伤复合/低体追加族 —— effect 1035/1764（2 宏 / 4 行，双行档位差，
 // 看板 K410 2026-11-04，a01-k410，worktree ../agents/k410；号段 7700-7709。
 // 通道=1035 通用增伤 damage_add_pct（无「额外」字样→AMP 加法通道；「额外提高25%」带
@@ -6,7 +7,7 @@
 //   梯度同族 damage_add_pct 槽）+烧伤申报 K193 条件窗（DETECT 票+申报通道内掷一次不预掷
 //   K191 勘误）+低体吸血 K351 1059② DETECT 同位；吸取支=K403 1856 直系 deal_pink_damage
 //   (FIXED)+heal_amount 等量组合（CoreApi 无 drain_hp_amount 槽——"暂无调用方未暴露"
-//   core_api.h:165；"吸取不越过存量"钳 K302/K338/K382③ 口径）。
+//   core_api.h:165；恢复按应吸的量钳 K302/K338/K382③ 口径）。
 //   dump 全文先行，双行纯 args 档位差。）
 //
 // 行清单（tools/soul_effects_dump.py 1035 1764，2026-11-04）：
@@ -34,10 +35,7 @@
 //       150%)/db[6](每场次数)/db[7](boss 旗 datum)=箭魂段参（见划界记档 2，不消费）。
 //
 // ⚠️ 划界记档（majority reading，按 K409 板行-段位对齐先例）：
-//   1.【1035 [固伤效果]段跳过】板行 1035 通道只列「通用增伤+低体门+吸取支」，tips 第二
-//     段 [固伤效果]（无视对手能力提升状态回合类效果+概率附加百分比伤害）板行未引 →
-//     记档跳过不产码（K409 1398 燃血段/K406 1463 seg3/K405 2475 直系先例）；其行参
-//     db[3](固伤概率 50/60)/db[4](百分比伤害 50) 解码备档不消费。
+//   1. 1035 攻击无视强化，命中后按本次红伤附加百分比伤害，见 15500。
 //   2.【1764 箭魂段跳过】板行 1764 通道只列「动态增伤+烧伤申报」，tips 第二 | 段（战阶
 //     末低体进箭魂：先制+3/增伤150%/每场次数限制）板行未引 → 记档跳过不产码（同上
 //     先例）；db[3..7] 解码备档不消费。
@@ -255,7 +253,7 @@ EffectResult k410_1035_arm(BattleContext* ctx, const SoulNodeArgs& a) {
         });
     // ③ 「同时{吸取}对手200点{体力}」——定点吸取：deal_pink_damage(FIXED)+heal_amount
     //    等量组合（K403 1856 直系；CoreApi 无 drain_hp_amount 槽——"暂无调用方未暴露"，
-    //    core_api.h:165 记档；钳「吸取不越过存量」K302/K338/K382③ 口径）。
+    //    core_api.h:165 记档；恢复按应吸的量K302/K338/K382③ 口径）。
     ctx->register_default_damage_effect(
         DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
         [owner](BattleContext* c, int bucket_owner) {
@@ -270,20 +268,8 @@ EffectResult k410_1035_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (!onstage_has_soul_mark(c, owner, kMark1035)) {
                 return;
             }
-            const int amount0 = live_db_at(live_row_db(c, owner, kMark1035), 2, 200);
-            if (amount0 <= 0) {
-                return;
-            }
-            const int opp = c->opponent(owner);
-            int amount = amount0;
-            const int foe_hp = c->getPet(opp).hp;
-            if (amount > foe_hp) {
-                amount = foe_hp;   // 吸取不越过存量（K302/K338 口径）
-            }
-            if (amount > 0) {
-                (void)g_core->deal_pink_damage(c, opp, amount, DamageKind::FIXED, owner);
-                (void)g_core->heal_amount(c, owner, amount);
-            }
+            const int amount = live_db_at(live_row_db(c, owner, kMark1035), 2, 200);
+            (void)g_core->drain_hp_amount(c, owner, c->opponent(owner), amount);
         });
     return EffectResult::kOk;
 }
@@ -303,6 +289,28 @@ EffectResult k410_1035_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
     if (base_amp > 0) {
         ctx->ws.damage_add_pct[owner] += static_cast<float>(base_amp);
     }
+    return EffectResult::kOk;
+}
+
+// effect_icon 1035 第二段。命中前改变本次防御取值，不消除对手的强化。
+// 技能伤害结算后再追加，穿盾/抗性及伤害类型由百分伤原语处理。
+EffectResult pierce_1035(BattleContext* c,const SoulNodeArgs& a){
+    int s=a.owner;
+    if(!onstage_has_soul_mark(c,s,kMark1035))return EffectResult::kOk;
+    int slot=c->executing_skill_slot(s);
+    if(slot>=0&&slot<5&&c->getPet(s).skills[slot].type!=SkillType::Attribute)
+        c->ws.boost_pierced[a.opp]=true;
+    return EffectResult::kOk;
+}
+EffectResult bonus_1035(BattleContext* c,const SoulNodeArgs& a){
+    int owner=a.owner;
+    auto* row=live_row_db(c,owner,kMark1035);
+    if(!row||row->size()<5||c->ws.skill_exec_result[owner]==SkillExecResult::SKILL_INVALID||
+       c->ws.skill_type_view[owner]==int(SkillType::Attribute))return EffectResult::kOk;
+    auto& d=c->resolvedDamage;
+    if(d.isRed&&d.attackerId==owner&&d.final>0&&c->getPet(a.opp).hp>0&&
+       roll_soul_percent(*c,kMark1035,0,owner,1-owner,row->at(3)))
+        g_core->deal_pink_damage(c,a.opp,d.final*row->at(4)/100,DamageKind::PERCENT_VALUE,owner);
     return EffectResult::kOk;
 }
 
@@ -438,7 +446,11 @@ EffectResult k410_1764_arm(BattleContext* ctx, const SoulNodeArgs& a) {
 // ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +2（1035/1764 入账，只增不改）──────
 // 1035 boss 有效 → 全节点 boss_invalid=false；1764 boss 无效（尾注全句尾，K409 1398 判）
 // → 全节点 boss_invalid=true（票内双保险）。
-SOUL_PROGRAM(kMark1035, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k410_1035_arm,
+SOUL_PROGRAM(kMark1035, {SOUL_NODE(State::BATTLE_FIRST_BEFORE_SKILL_HIT,&pierce_1035),
+                         SOUL_NODE(State::BATTLE_SECOND_BEFORE_SKILL_HIT,&pierce_1035),
+                         SOUL_NODE(State::BATTLE_FIRST_AFTER_ACTION,&bonus_1035),
+                         SOUL_NODE(State::BATTLE_SECOND_AFTER_ACTION,&bonus_1035),
+                         SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k410_1035_arm,
                               /*once=*/false, /*early=*/true, SoulScope::STAGE,
                               /*boss_invalid=*/false),
                          SOUL_NODE(State::BATTLE_ROUND_START, &k410_1035_round_start,

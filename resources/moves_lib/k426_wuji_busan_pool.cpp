@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K426 · 无极圣武 4800 补散批 —— 2344（连号段收尾·安全子集）+ 2348（连号段收尾·整产）
 //   + 散号 4 个：2342 / 1193 / 1911 / 2237（6 宏落地，registry 缺口面=4800 引用面全查）
 // （看板 K426，a01-k426 2026-11-07，worktree ~/.agent-workspaces/workspaces/sbs-local/k426，
@@ -55,17 +56,8 @@
 //     ①「消耗自身全部体力」= 自爆契约（59/753/1276/2213/1212 直系，diwang_3512
 //     _skills.cpp:181）——hp=0 → defeat_pet(HP_CONSUME)（免死类拦截器不可见
 //     battleContext.h:379、复活类可见；已死反弹/反伤 → 无从谈起，跳过）；
-//     ②「自身下场后消逝」= vanish_spirit 自体（battle_primitives.h:921 消逝原语，
-//     官方 idx=223「消耗全部体力并消逝」组合被原语文档承认；紧随死亡漏斗同体执行，
-//     「下场后」时点近似记档：复活类若在 EVENT_DEATH 窗口拉起，消逝仍照常——消逝
-//     不可逆（官方 idx=251），复活窗口×消逝的时序未真值化，按"消耗即死即消逝"实现，
-//     官方证据出现再调序）；
-//     ③「为己方英雄圣殿成员附加英雄之诫」= **留续单**：英雄圣殿成员检测（灵神/
-//     重生/星皇/帝君/天尊/黑白莲花/天启星魂名单判据）与英雄之诫印记（全能力+65/
-//     概率降零抬满/异常抗性抬满/失去全免）均未建模，2026-09-24 用户拍板等星皇线
-//     （开工-极渊DS-001与无极圣武.md §2.3），本单不私造——④链后续 2148/1955 为
-//     已注册 id，链序（source_id=0 计数器键=注册序）保证自体死亡不中止同技后续
-//     （TimedBucket::execute_at 无存活门）。
+//     ② 同方接替者登场时再消逝原槽，见场景 9265。
+//     ③ 英雄之诫按词条 190 与圣武篇 M5-1，永久提升能力和并列最高抗性。
 //   - 2348 威怯 = 既有发布槽直挂（resources/wuji_shengwu_runtime.h:22 kWujiWeiqieKey
 //     =243603，on_stage_storage 绝对失效回合模型）——wuji_mark_grant(对手 on_stage
 //     _storage, key, roundCount+3)，与魂印侧授予完全同式（wuji_shengwu_4800.cpp:580
@@ -83,11 +75,7 @@
 //     恒 [2,2]，两读法行为同值，取文序并记档歧义。⚠️ 首用结构性偏差如实记档
 //     （828/1002/1782 同根源）：先手权结算先于 SKILL_EFFECT 武装 → 每场第 1 次使用
 //     不加先制，第 2 次起正常（审计缺席=-999 即首用标记）。
-//   - 1911 = J187 1937 直系镜像（j_switch_shield.cpp:30）：SKILL_EFFECT 注册
-//     EVENT_SWAP watcher（仅主动切换 emit；死亡换宠不发——perform_switch 内核注释）
-//     → SWAP 时 perform_switch 已完成、新宠就位 → hood_bank_.add(0,{0}) 落在己方
-//     当前在场精灵 = "出战时"。模板无窗口字样 → 永久型（每次主动切换都触发，
-//     1702 同口径）。护罩槽 = hood_bank_（粉伤吸收），与护盾 shield_bank_ 独立。
+//   - 1911 与 1937 一样，只在下一次主动换下时给接班者一份。
 //   - 2237 存活口径 = 双方六槽 hp>0 计数（含在场；空位/阵亡/消逝 hp=0 自然排除），
 //     extras = max(0, 对方存活 - 己方存活)（"每比己方**多**存活"——持平/少不加）；
 //     威力走 ws.skill_power_view[owner] += {0}×extras（SkillView 官方"威力修改"
@@ -117,6 +105,7 @@
 // 场景回归：test/scenario/scenario_8120_wuji_busan.cpp（号段 8120-8129）。
 
 #include "common.h"
+#include "limited_skill.h"
 
 #include "../wuji_shengwu_runtime.h"
 
@@ -166,9 +155,52 @@ bool selected_skill_has_effect(const BattleContext* ctx, int owner, int effect_i
 }  // namespace
 
 // ── 2344 —— 消耗自身全部体力，自身下场后消逝并为己方英雄圣殿成员附加英雄之诫 ──
-// 安全子集：①消耗全部体力（自爆契约）②消逝（vanish_spirit 自体）；③英雄之诫
-// 留续单（英雄圣殿成员检测+新印记类型，等星皇线——见头注口径记档）。
-// int_args = [owner, target]（零参；引擎注入双方）。
+namespace {
+// 词条 190 的 14 个精灵名（同名旧形态按混元天尊的英雄圣殿判定）。
+bool temple_member(int id) {
+    constexpr int members[]={2607,2873,2987,3291,3311,3404,3512,3550,3661,
+                             3788,3888,4069,4677,4682,15519,1400899};
+    return std::find(std::begin(members),std::end(members),id)!=std::end(members);
+}
+
+void grant_precept(BattleContext* c,int side,int self) {
+    unsigned recipients=0;
+    for(int i=0;i<6;++i) {
+        auto& pet=c->seerRobot[side].elfPets[i];
+        if(i==self || pet.hp<=0 || c->is_vanished(side,i) || !temple_member(pet.id))continue;
+        recipients|=1u<<i;
+        // 体力是引用，提升上限不能再通过 numericalProperties 重复加血。
+        constexpr int bonus=65;
+        g_core->raise_max_hp_flat(c,side,i,bonus);
+        for(auto stat:{NumericalPropertyIndex::PHYSICAL_ATTACK,NumericalPropertyIndex::SPECIAL_ATTACK,
+                       NumericalPropertyIndex::DEFENSE,NumericalPropertyIndex::SPECIAL_DEFENSE,
+                       NumericalPropertyIndex::SPEED}) {
+            pet.numericalBase[stat]+=bonus;
+            pet.numericalProperties[stat]+=bonus;
+        }
+        auto& r=pet.resistance;
+        int peak=0;
+        for(int j=0;j<kResistanceSlotCount;++j)
+            peak=std::max({peak,r.getControlSlot(j).second,r.getUncontrolSlot(j).second});
+        for(int j=0;j<kResistanceSlotCount && peak>0;++j) {
+            auto [a,x]=r.getControlSlot(j);
+            auto [b,y]=r.getUncontrolSlot(j);
+            if(x==peak)r.setControlSlot(j,a,100);
+            if(y==peak)r.setUncontrolSlot(j,b,100);
+        }
+        r.setCompleteImmunity(0);
+    }
+    if(!recipients)return;
+    // 通用特性在每次换入时从基础配置重建。只改获得英雄之诫的宠位。
+    c->event_center_.register_watcher(EventType::EVENT_ENTER_STAGE,side,c->roundCount,0,false,
+        [side,recipients](BattleContext* b,const BattleEvent& ev) {
+            if(ev.actor!=side || !(recipients & (1u<<b->on_stage[side])))return;
+            auto& t=b->trait_state_[side].own;
+            int odds=trait_proc_permille(t);
+            if(odds>0)t.proc_override_permille=odds<=500?0:1000;
+        },WatcherScope::TEAM,0,2344);
+}
+} // namespace
 EffectResult effect_2344_consume_vanish_self(BattleContext* ctx,
                                              const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 2344, args, "需要 ctx");
@@ -191,12 +223,16 @@ EffectResult effect_2344_consume_vanish_self(BattleContext* ctx,
     if (g_core->defeat_pet) {
         (void)g_core->defeat_pet(ctx, owner, slot, 1 - owner, DefeatCause::HP_CONSUME);
     }
-    // ② 下场后消逝（时点近似记档见头注）：消逝原语 = 上限+当前一并归零、登记阵亡
-    //    已处理、不发 EVENT_DEATH（消逝不是死亡）；复活类若已在 EVENT_DEATH 窗口
-    //    拉起，此处照常消逝（消逝不可逆，官方 idx=251）。
-    if (g_core->vanish_spirit) {
-        (void)g_core->vanish_spirit(ctx, owner, slot, 1 - owner);
-    }
+    grant_precept(ctx,owner,slot);
+    self.soulmark_storage[kWujiLeavingKey]=true;
+    // 死亡结算时仍在场，必须等己方补位。只消费本次下场，不能误伤替补。
+    limited_skill::watch(ctx, owner, 2344, EventType::EVENT_ENTER_STAGE,
+        WatcherScope::TEAM, 0, [owner, slot](BattleContext* c, const BattleEvent& ev) {
+            if (ev.actor != owner || c->on_stage[owner] == slot) return false;
+            if (g_core && g_core->vanish_spirit)
+                g_core->vanish_spirit(c, owner, slot, 1 - owner);
+            return true;
+        });
     ctx->plugin_storage[k2344Audit + owner] = 1;
     return EffectResult::kOk;
 }
@@ -315,8 +351,6 @@ EffectResult effect_1193_low_hp_priority(BattleContext* ctx, const EffectArgs& a
 }
 
 // ── 1911 —— 自身主动切换下场后令己方下只精灵出战时获得{0}点护罩 ─────────────
-// int_args = [owner, target, 护罩点]（args_num=1）。J187 1937 直系镜像：EVENT_SWAP
-// watcher（仅主动切换 emit），SWAP 时新宠已就位 → hood 落己方当前在场精灵。
 EffectResult effect_1911_switch_hood(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1911, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1911, args,
@@ -326,18 +360,9 @@ EffectResult effect_1911_switch_hood(BattleContext* ctx, const EffectArgs& args)
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && args.int_args[1] >= 0 &&
                      args.int_args[1] <= 1, 1911, args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(points > 0, 1911, args, "需要 护罩点 > 0");
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_SWAP, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
-        [owner, points](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.actor != owner) {
-                return;
-            }
-            // SWAP 时 perform_switch 已完成：getPet(owner) = 己方下只出战精灵。
-            c->getPet(owner).hood_bank_.add(/*priority=*/0, points,
-                                            /*source_id=*/1911, /*duration=*/0);
-        },
-        WatcherScope::TEAM);
+    limited_skill::on_active_switch(ctx, owner, 1911, [owner, points](BattleContext* c) {
+        c->getPet(owner).hood_bank_.add(0, points, 1911, 0);
+    });
     return EffectResult::kOk;
 }
 

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 多时点程序族（无为觉者 2260：能力减半 + PP 信号 + 万相乖离）
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；代码零改动，行为由全量场景回归守护。）
@@ -9,6 +10,7 @@ namespace {
 // 作用域）会在**切上场时**用中途面板重跑——与官方"战斗开始时"文本不符。现在由
 // init_battle 的 STAT_MODIFY 扫描执行：战斗开始一次性落笔（场下首发也减半、切换
 // 不重跑），且读到的是修改段里先执行补丁的结果（"比游戏后面板"族）。
+constexpr int kSixStatsInitialized = 2260019;
 void soulmark_2260_stat_half_patch(BattleContext* ctx, int side, int slot) {
     if (!ctx || side < 0 || side > 1 || slot < 0 || slot >= 6) {
         return;
@@ -21,9 +23,46 @@ void soulmark_2260_stat_half_patch(BattleContext* ctx, int side, int slot) {
         sum += pet.numericalProperties[static_cast<NumericalPropertyIndex>(i)];
     }
     const int half = static_cast<int>(sum / 2);
+    // effectIcon 1862：战前改写六维。hp 引用工作面板，上限则单独存于基线；
+    // 两者同步采用新体力，否则零种族值的觉者会带着正体力和零上限开战。
+    pet.soulmark_storage[kSixStatsInitialized] = true;
+    pet.numericalBase[NumericalPropertyIndex::HP] = half;
     for (int i = 0; i <= static_cast<int>(NumericalPropertyIndex::HP); ++i) {
         pet.numericalProperties[static_cast<NumericalPropertyIndex>(i)] = half;
     }
+}
+
+void arm_invalid_use_watcher(BattleContext* ctx, int owner);
+
+// 2260 无为 2190[5]。只保存未用技能时公开的条件，不假定未公开的技能存在。
+// 若下一轮首次看到百法拜，补算上一轮已满足的断回合及 PP 消耗。
+constexpr int kPendingBreak = 2260020;
+EffectResult remember_unseen(BattleContext* c,const EffectArgs& a) {
+    int s=resolve_owner_from_args(c,a);
+    auto& p=c->getPet(s);
+    if (p.soulMark.id!=2260 || p.hp<=0 ||
+        c->skill_use_seq[s]>c->ws.skill_use_seq_round_start[s] ||
+        std::ranges::none_of(c->ability_levels[1-s],[](int v){return v>0;})) return EffectResult::kOk;
+    bool hidden=false;
+    for(const auto& m:p.skills) {
+        hidden |= m.id<=0;
+        if (m.id==28781) return EffectResult::kOk;
+    }
+    if(hidden)p.on_stage_storage[kPendingBreak]=c->roundCount+1;
+    return EffectResult::kOk;
+}
+EffectResult confirm_unseen(BattleContext* c,const EffectArgs& a) {
+    int s=resolve_owner_from_args(c,a);
+    auto& p=c->getPet(s);
+    auto it=p.on_stage_storage.find(kPendingBreak);
+    if(it==p.on_stage_storage.end())return EffectResult::kOk;
+    int round=any_int_or(it->second);
+    p.on_stage_storage.erase(it);
+    if(round==c->roundCount)for(auto& m:p.skills)if(m.id==28781 && m.pp>0) {
+        m.pp=0;
+        g_core->break_round_effects(c,1-s);
+    }
+    return EffectResult::kOk;
 }
 
 // ROUND_START 信号节点：不受PP限制 + PP=0 强制 + PP反转（② 常驻修饰，每回合重断言）。
@@ -35,6 +74,7 @@ EffectResult soulmark_2260_pp_signals(BattleContext* ctx, const EffectArgs& args
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
+    arm_invalid_use_watcher(ctx, owner);      // early 节点：从后台换上场也能挂到
     ctx->force_execute_on_pp0[owner] = true;  // PP=0 技能必定命中+强制执行
     ctx->ignore_pp[owner] = true;             // PP=0 技能仍可选
     ctx->pp_reverse[owner] = true;            // 使用后 PP 反转（当前与已损失互换）
@@ -46,10 +86,10 @@ EffectResult soulmark_2260_pp_signals(BattleContext* ctx, const EffectArgs& args
 // 计数口径（用户 2026-09-18 口径）：
 //   · **先逐条判定再计数**——本次技能注册时，准入门按**当前**进度放行；
 //     万相乖离节点（ON_SKILL_HIT）随后才 `progress + 1`。
-//   · 放行判据 `unit_index <= progress`：progress = 已永久取消的条数，所以第 1 次使用
-//     即取消首条（**本次生效**），第 k 次用后前 k 条无条件。
+//   · 放行判据 `unit_index < progress`：progress = 已永久取消的条数。原文“使用后触发
+//     万相乖离”，本次使用不享受刚触发的取消，第 k 次使用时放行前 k-1 条。
 //   · 上限 = 第五技能里**带条件**的单元数（无相谛实测 6 条：179/700/1083/1257/1248/456）
-//     → **最多 6 次使用后全部无条件（含 456"体力不足 300 直接秒杀"）**，与游戏内一致。
+//     → 用满 6 次后，**第 7 次使用**才全部无条件（含 456"体力不足 300 直接秒杀"）。
 //   · **击败对手才清零**；对手靠魂印在效果秒杀之后回血活下来 → 无 EVENT_DEATH →
 //     进度保持（可一直累积到上限）且随切换保留——犀牛那类可以一直硬吃无相谛。
 //
@@ -91,7 +131,7 @@ int wanxiang_conditional_units(const Skills& skill) {
 // 只对**觉者本人的第五技能**生效。返回 true = 该单元按"已永久无条件"注册
 // （core 换成跳过条件的执行器，技能对象不动）。
 bool soulmark_2260_unit_admission(BattleContext* ctx, int owner, int /*skill_id*/,
-                                 int unit_index, int /*condition*/) {
+                                 int unit_index, int condition) {
     if (!ctx || owner < 0 || owner > 1) {
         return false;
     }
@@ -99,10 +139,61 @@ bool soulmark_2260_unit_admission(BattleContext* ctx, int owner, int /*skill_id*
         || ctx->roundChoice[owner][1] != kFifthSkillSlot) {
         return false;   // 本次执行的不是第五技能 → 万相乖离进度不适用
     }
-    if (ctx->find_pet_with_soulmark(owner, 2260) < 0) {
-        return false;   // 觉者不在场/已阵亡：万相乖离不提供
+    const int host = ctx->find_pet_with_soulmark(owner, 2260);
+    if (host < 0 || ctx->on_stage[owner] != host) {
+        return false;   // 觉者本人不在场（后台/阵亡）：万相乖离不提供给队友的第五技能
     }
-    return unit_index <= wanxiang_state(ctx, owner).cancel_progress;
+    // 无为觉者篇实机表第 238 行。首层还没取消时，179 比的是技能与使用者的系别。
+    // 保留原来的六个条件单元，避免提前解锁下一层的降 PP。
+    if (condition == static_cast<int>(UnitCondition::SameElement)) {
+        const auto& element = ctx->getPet(owner).skills[kFifthSkillSlot].element;
+        const auto& actor = ctx->ws.view_elementalAttributes[owner];
+        if (element[1] == 0 ? (actor[0] == element[0] || actor[1] == element[0])
+                            : (actor[0] == element[0] && actor[1] == element[1]))
+            return true;
+    }
+    return unit_index < wanxiang_state(ctx, owner).cancel_progress;
+}
+
+// PP≠0：解除所处异常状态 + 免疫下次受到的异常状态（次数 1、不限回合，挡住一次就用掉，
+// 下场清；同来源重复授予只刷新回 1 次，不累加）。
+void clear_and_guard_anomaly(BattleContext* ctx, int owner) {
+    // 无为觉者篇 S3-1 的偏差说明：常规解除不能清掉附属类（如超频）。
+    std::array<int,kOfficialAbnormalStatusSlotCount> removable{};
+    int count=0;
+    for(int id=0;id<kOfficialAbnormalStatusSlotCount;++id) {
+        if(!is_subsidiary_abnormal_status(static_cast<AbnormalStatusId>(id)) &&
+           g_core->has_active_anomaly(ctx,owner,id))removable[count++]=id;
+    }
+    if(count)g_core->cure_anomalies(ctx,owner,removable.data(),count);
+    ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(), /*anomaly_mask=*/0,
+                        /*duration_rounds=*/0, /*source_id=*/2260, /*soul_immunity=*/false,
+                        EffectScope::ON_STAGE, /*counts=*/1, /*source_effect_id=*/2260);
+}
+
+// 原文“使用PP值不为0的技能时”：未命中、被挡、被封属也是使用了，而命中桶此时不跑，
+// 由 EVENT_SKILL_INVALID 补上；被控没能出手的不发该事件。
+void arm_invalid_use_watcher(BattleContext* ctx, int owner) {
+    const int key = 2260 * 1000 + 10 + owner;
+    if (!ctx->plugin_storage.emplace(key, true).second) {
+        return;
+    }
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_SKILL_INVALID, owner, ctx->roundCount, /*duration_rounds=*/0,
+        /*once=*/false,
+        [owner](BattleContext* c, const BattleEvent& ev) {
+            if (!c || ev.actor != owner || c->roundChoice[owner][0] != kActionSelectSkill) {
+                return;
+            }
+            const int host = c->find_pet_with_soulmark(owner, 2260);
+            const int idx = c->roundChoice[owner][1];
+            if (host < 0 || c->on_stage[owner] != host || idx < 0 || idx >= 5
+                || c->getPet(owner).skills[idx].pp == 0) {
+                return;
+            }
+            clear_and_guard_anomaly(c, owner);
+        },
+        WatcherScope::TEAM);
 }
 
 // 技能命中时节点（③）：PP≠0 → 解异常+免疫下次异常；PP=0 → 触发万相乖离。
@@ -135,6 +226,14 @@ EffectResult soulmark_2260_on_skill_hit(BattleContext* ctx, const EffectArgs& ar
         //    所以这里是"先逐条判定，再计数"。
         ElfPet& pet = ctx->getPet(owner);
         WanxiangState& wx = wanxiang_state(ctx, owner);
+        // 273、无为觉者 M1-1、实测。穿盔时强执把打底威力清零，
+        // #179 随后只加基础威力。先补回此前积累的变威力，本次使用仍从下次起算。
+        auto& power = ctx->ws.skill_power_view[owner];
+        if (idx == kFifthSkillSlot && skill.id == 37460 && wx.power_boost > 0 &&
+            ctx->ws.attack_credential[owner].force_execute && power.value == 0 &&
+            !ctx->ws.skill_effect_source[owner].active) {
+            power += wx.power_boost;
+        }
         const int cap = wanxiang_conditional_units(pet.skills[kFifthSkillSlot]);
         if (wx.cancel_progress < cap) {
             ++wx.cancel_progress;                     // 永久取消下一条（下次使用生效）
@@ -143,13 +242,7 @@ EffectResult soulmark_2260_on_skill_hit(BattleContext* ctx, const EffectArgs& ar
         }
         return EffectResult::kOk;
     }
-    // PP≠0：解除所处异常状态 + 免疫下次受到的异常状态。
-    // 窗口 2 回合（授予回合 + 下一回合，roundCount 在回合末扣减点推进）近似"下次"；
-    // 精确"消费一次即失效"需 count-based 免疫 Provider，留 TODO。
-    ctx->abnormal_status_end_round[owner].fill(0);  // 等效 clear_on_stage_abnormal_statuses（inline 直写）
-    ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
-                        /*anomaly_mask=*/0, /*duration_rounds=*/2,
-                        /*source_id=*/2260);
+    clear_and_guard_anomaly(ctx, owner);
     return EffectResult::kOk;
 }
 
@@ -201,6 +294,17 @@ EffectResult soulmark_2260_arm_defeat_watcher(BattleContext* ctx, const EffectAr
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
+    // effect_icon 1862。后排首次公开时开局扫描并没有这只精灵。
+    // 首次公开的上限是开局六项共同值。保留当前血量，下次登场不重复改写。
+    auto& pet = ctx->getPet(owner);
+    if (pet.soulMark.id == 2260 && !pet.soulmark_storage.count(kSixStatsInitialized)) {
+        const int value = pet.numericalBase[NumericalPropertyIndex::HP];
+        if (value > 0) {
+            for (int i = 0; i < static_cast<int>(NumericalPropertyIndex::HP); ++i)
+                pet.numericalProperties[static_cast<NumericalPropertyIndex>(i)] = value;
+            pet.soulmark_storage[kSixStatsInitialized] = true;
+        }
+    }
     const int kArmFlagKey = 2260 * 1000 + owner;   // 按方区分：镜像对战双方各注册各的
     if (!ctx->plugin_storage.count(kArmFlagKey)) {
         ctx->plugin_storage.emplace(kArmFlagKey, true);
@@ -238,7 +342,10 @@ EffectResult soulmark_2260_arm_defeat_watcher(BattleContext* ctx, const EffectAr
     //   ② 不受PP+PP=0强制+PP反转（ROUND_START 重断言 + early 早于首轮技能选择置位）
     //   ③ PP≠0 解异常+免疫 / PP=0 万相乖离（技能命中时 FIRST/SECOND）
     //   ④ 击败对手 → 重置万相乖离 + 对方全部阵亡精灵消逝（ENTER_EXIT_STAGE arm + watcher）
-    SOUL_PROGRAM(2260, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_2260_arm_defeat_watcher,
+    SOUL_PROGRAM(2260, {
+         SoulMarkNodeRef(State::BATTLE_ROUND_END, &remember_unseen, false, false),
+         SoulMarkNodeRef(State::BATTLE_FIRST_MOVE_RIGHT, &confirm_unseen, false, false),
+         SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_2260_arm_defeat_watcher,
                          /*once=*/false, /*early=*/false),
          SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_2260_pp_signals,
                          /*once=*/false, /*early=*/true),

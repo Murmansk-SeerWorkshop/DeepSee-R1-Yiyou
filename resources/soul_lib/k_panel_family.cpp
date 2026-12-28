@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K8 静态面板批 —— effect 247（29 行面板补丁）/ 137（6 行圣甲+达尔妮）/ 203（4 行攻伤+减伤）
 //
 // 行清单（tools/soul_effects_dump.py 247 137 203，2026-10-04）与参数解码：
@@ -191,7 +192,7 @@ EffectResult soulmark_203_arm(BattleContext* ctx, const EffectArgs& args) {
                 if (!onstage_has_soul_mark(c, bucket_owner, 203)) {
                     return;
                 }
-                d.final = d.final * (100 - reduce_pct) / 100;
+                d.reduce_general(reduce_pct);
             });
     }
     return EffectResult::kOk;

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K172 回合开始消强+害怕/固伤分支族 —— effect 808（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 808，2026-10-07）：
@@ -27,6 +28,7 @@
 // 场景回归：test/scenario/scenario_3060_round_start_clear_fear.cpp（号段 3060-3069）。
 
 #include "common.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include <effects/rule_center.h>
 #include <primitives/battle_primitives.h>
@@ -99,16 +101,15 @@ EffectResult k172_808_round_start(BattleContext* ctx, const SoulNodeArgs& a) {
         return EffectResult::kOk;
     }
     const int opp = a.opp;
-    if (!opp_has_boost(ctx, opp)) {
-        return EffectResult::kOk;   // 门闭：无提升 → 整句不触发
-    }
-    (void)g_core->clear_stat_boosts(ctx, opp);   // 消强不掷骰（官方"则消除…并有50%概率"）
     const HostRow row = host_row(ctx, a, 808);
-    const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
-        ctx, opp, kFearId, random_anomaly_duration(), owner,
-        /*chance_pct=*/db_at(row, 0, 50), ChanceSource::SoulMark);
-    if (r == ApplyAnomalyResult::ROLL_FAILED) {
-        // 未触发害怕补偿档（免疫/抗性是别的档，不给补偿——battle_primitives.h 口径）。
+    bool feared = false;
+    if (opp_has_boost(ctx, opp)) {
+        (void)g_core->clear_stat_boosts(ctx, opp);
+        feared = anomaly_triggered(g_core->apply_anomaly_checked(
+            ctx, opp, kFearId, random_anomaly_duration(), owner,
+            db_at(row, 0, 50), ChanceSource::SoulMark));
+    }
+    if (!feared) {
         (void)g_core->fixed_damage(ctx, opp, db_at(row, 1, 300));
     }
     return EffectResult::kOk;

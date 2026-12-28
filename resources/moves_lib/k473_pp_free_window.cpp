@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K473 · PP 免耗窗族 —— 1559×6（2026-11-17，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k473，分支 feat/k473，
 // 基点 fda62989 含 K453-K471 先例；场景 test/scenario/scenario_8600_k473.cpp，
@@ -35,9 +36,9 @@
 //   全部 file:行 现验）══
 //   · **PP 免耗面 = ws.skill_pp_cost_multiplier[self] = 0**（412
 //     batch_c_skills.cpp:1473-1488 直系 + soul 353 k322_boost_pp_free.cpp:56-70
-//     直系：内核 PP 消耗点 = AFTER_ACTION 开头 consume_selected_skill_pp
+//     直系：内核 PP 消耗点 = ACTION_END 开头 consume_selected_skill_pp
 //     （battleFsm.cpp:1981/2123）读倍率槽、pp_cost<=0 不扣（:460-463）；
-//     SKILL_EFFECT 时点写 0 → 同一行动的 AFTER_ACTION 消费读到 0 → 本次
+//     SKILL_EFFECT 时点写 0 → 同一行动的 ACTION_END 消费读到 0 → 本次
 //     释放免耗。倍率槽回合初 reset 回 1（battleWorkspace.h:150）→ 窗内
 //     每次释放重写，窗外自动回落 1（无残留，k322 记档同面））。
 //   · **掷点口径甄别（板行"每回合重掷口径沿K458同构甄别"结案）= 逐释放掷**
@@ -55,7 +56,7 @@
 //     412/353 写入——桶内顺序无契约），官方有证据再翻。
 //   · **窗 = InRounds 族 + 当回合首跳**（K462 1855/J302 1393 定案直系：
 //     触发点是"自己释放技能"，施放本身即释放实例，后手不顺延）：首跳=施放
-//     当回合内联掷点+写 0（覆盖载体自身释放的 AFTER_ACTION 消费——440
+//     当回合内联掷点+写 0（覆盖载体自身释放的 ACTION_END 消费——440
 //     "立即写一次：首出手方当回合就生效"同构，batch_b_skills.cpp:811-814）；
 //     后续 2..{0} 回合由 register_next_rounds_effect（common.h:218 显式
 //     start=R+1）×(rounds-1) 补，tick 挂 **BATTLE_FIRST/SECOND_SKILL_EFFECT
@@ -145,7 +146,7 @@ void set_storage_int_local(BattleContext* ctx, int key, int value) {
     ctx->plugin_storage[key] = value;
 }
 
-// 单次释放掷点：roll {1}% → 掷中写倍率槽 0（本次 AFTER_ACTION 消费免耗）。
+// 单次释放掷点：roll {1}% → 掷中写倍率槽 0（本次 ACTION_END 消费免耗）。
 // 返回是否掷中。掷歪不回写 1（不砸同趟先跑的 412/353 写入——见文件头记档）。
 bool k473_1559_try_free(BattleContext* ctx, int self, int chance) {
     set_storage_int_local(ctx, audit_key_of(k1559AuditBase, self, 1),
@@ -210,7 +211,7 @@ EffectResult effect_1559_pp_free_window(BattleContext* ctx, const EffectArgs& ar
     const int cast_round = ctx->roundCount;
     set_storage_int_local(ctx, audit_key_of(k1559AuditBase, self, 7), cast_round);
     // 首跳（施放当回合：施放本身即"释放技能"，K462 1855 J302 1393 定案——
-    // 后手不顺延；写 0 覆盖载体自身释放的 AFTER_ACTION 消费，440"立即写一次"
+    // 后手不顺延；写 0 覆盖载体自身释放的 ACTION_END 消费，440"立即写一次"
     // 同构 batch_b_skills.cpp:811-814）。
     (void)k473_1559_try_free(ctx, self, chance);
     // 后续 2..{0} 跳（NextRounds start=R+1 显式取起；SKILL_EFFECT 双桶覆盖

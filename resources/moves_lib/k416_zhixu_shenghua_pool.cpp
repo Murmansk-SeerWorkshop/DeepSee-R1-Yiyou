@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K416 逐宠定制池首批 —— 至序圣华 4321 专属效果族（8 宏落地 + 1 内核门槛记档）
 // （看板 K416，a01-k416 2026-11-05，worktree ~/.agent-workspaces/workspaces/sbs-local/k416，
 //  分支 feat/k416；场景号段 7900-7909，场景 test/scenario/scenario_7900_zhixu_shenghua_pool.cpp。
@@ -75,7 +76,7 @@
 //     pp_zero_random_slots guard 循环直系。
 //   - 1759 "被处决精灵" PP 操控走 pp_reduce（原语按 side 生效于场上宠）→ 印记持有者
 //     在背包时无可作用面（PP 无场下通道），仅当被处决精灵在场上才削减——按字面落地。
-//   - 1762 门闭（自身体力不低于对手）→ 整个条件子句跳过（无掷骰无兜底）；门开 →
+//   - 1762 门闭（自身体力不低于对手）按词条319走兜底；门开 →
 //     apply_anomaly_checked 申报制（J3 范式），未落地 → FMR pending（register_
 //     next_rounds_effect + effect_move_right_priority_bonus，868/1123 moves 侧同款）。
 //     100% 档原语短路不耗 rand（K176 口径）。
@@ -93,6 +94,7 @@
 //   - plugin_storage 4694xxx 段：圣剑 4694000+side；处决印记 4694010+side*6+slot
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -456,17 +458,13 @@ EffectResult effect_1762_lowhp_anomaly_fallback_prio(BattleContext* ctx, const E
                      1762, args, "需要 owner/target ∈ {0,1} 且不同侧");
     EFFECT_ARG_GUARD(pct > 0 && prio > 0, 1762, args, "需要 概率/先制量>0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1762, args, "异常码越界（≤43）");
-    // 门闭（自身体力不低于对手）→ 整个条件子句跳过（无掷骰无兜底）。
-    if (ctx->getPet(owner).hp >= ctx->getPet(target).hp) {
-        return EffectResult::kOk;
-    }
+    // 词条319：体力条件不成立也算未触发，走先制兜底。
+    const bool lower = ctx->getPet(owner).hp < ctx->getPet(target).hp;
     bool landed = false;
-    if (g_core && g_core->apply_anomaly_checked) {
+    if (lower && g_core && g_core->apply_anomaly_checked) {
         const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
             ctx, target, anomaly, random_anomaly_duration(), owner, pct, ChanceSource::Skill);
-        landed = r == ApplyAnomalyResult::SUCCESS
-              || r == ApplyAnomalyResult::REPLACED_EXISTING
-              || r == ApplyAnomalyResult::DURATION_EXTENDED;
+        landed = anomaly_triggered(r);
     }
     ctx->plugin_storage[k1762LandAudit] = landed ? 1 : 0;
     if (!landed) {

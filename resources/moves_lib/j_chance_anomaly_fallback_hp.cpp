@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J209 · 概率异常未触发→当前体力比例粉伤族 —— 1 宏/9 载体（2026-10-22）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -21,6 +22,7 @@
 // 场景回归：test/scenario/scenario_5350_chance_anomaly_fallback_hp.cpp（号段 5350-5359）。
 
 #include "common.h"
+#include "add09_carrier.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -51,8 +53,8 @@ EffectResult effect_974_chance_anomaly_fallback(BattleContext* ctx, const Effect
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), self, pct, ChanceSource::Skill);
     ctx->plugin_storage[k974ResultBase + self * 2] = static_cast<int>(r);
-    if (r != ApplyAnomalyResult::ROLL_FAILED) {
-        return EffectResult::kOk;   // 已触发/被免疫/被抗性 → 无兜底
+    if (anomaly_triggered(r)) {
+        return EffectResult::kOk;
     }
     const int amount = ctx->getPet(self).hp / denom;
     if (amount <= 0) {

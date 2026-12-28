@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K166 命中降/先制减伤/暴击伤族 —— effect 284/282/283（3 宏 6 行）
 //
 // 行清单（tools/soul_effects_dump.py 284 282 283，2026-10-05）：
@@ -121,7 +122,7 @@ EffectResult soulmark_282_arm(BattleContext* ctx, const EffectArgs& args) {
             if (d.attackerId < 0 || c->ws.preemptive_level[d.attackerId] <= 0) {
                 return;
             }
-            d.final = d.final * (100 - pct) / 100;
+            d.reduce_general(pct);
         });
     return EffectResult::kOk;
 }

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J294 · 攻击面板粉伤窗族 —— 1105×8（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -5,14 +6,12 @@
 //
 // 实现口径（同形先例逐字照抄）：
 //   - J30 676 / J106 1186 直系（j_panel_pink.cpp）：EVENT_SKILL_USED watcher +
-//     NextRounds 起点自卡窗 [start, start+{0})；ev.actor==owner + !used_attribute
+//     按词条 313 计算起点 [start, start+{0})；ev.actor==owner + !used_attribute
 //     （"使用攻击技能"——使用即触发，miss 也算）→ 粉伤打对手。
 //   - 与 1186 的唯一差异 = 面板取"攻击/特攻**最高一项**"：
 //     max(getTempAbilityValue(PHYSICAL_ATTACK), getTempAbilityValue(SPECIAL_ATTACK))。
 //     视图槽（含能力等级，2501/676/1186 同口径）。
-//   - 窗型取 NextRounds：与 1186 同模板族先例一致——施放当回合的动作就是"开窗"，
-//     当次 EVENT_SKILL_USED 已在效果注册前发出（skills.cpp execute 起点），窗从下回合
-//     起算；场景 T6270.a 显式钉死"施放当次不附加"。
+//   - 1105 是「回合内」。先手算施放轮，后手未获益才顺延，施放时使用事件已发出。
 //   - pct 行参在位即消费：显式 0 = 关闸（不粉伤），不走默认值、不报错（红线 7）。
 //
 // 载体切片（side_effect.arg_count 优先、effect_info.args_num 兜底，2026-10-22 核算，
@@ -48,7 +47,7 @@ void j294_set_storage(BattleContext* ctx, int key, int value) {
 void j294_on_skill_used(BattleContext* c, const BattleEvent& ev, int owner, int pct,
                         int start, int expire) {
     if (!c || c->roundCount < start || c->roundCount >= expire) {
-        return;   // "N回合内"窗（NextRounds，起点折算后显式自卡）
+        return;   // "N回合内"窗（起点折算后显式自卡）
     }
     if (ev.actor != owner || ev.used_attribute || ev.target < 0 || ev.target > 1) {
         return;   // 条件：自身使用攻击技能（属性技不算）
@@ -85,16 +84,23 @@ EffectResult effect_1105_attack_panel_pink_window(BattleContext* ctx, const Effe
                      1105, args, "需要 owner/target ∈ {0,1}");
     // pct 在位即消费：显式 0 合法（关闸），负值才是布局错误。
     EFFECT_ARG_GUARD(rounds > 0 && pct >= 0, 1105, args, "需要 回合>0 且 pct≥0");
-    const int start = ctx->round_effect_start_round(owner, rounds, EffectWindowKind::NextRounds);
+    const int start = ctx->round_effect_start_round(owner, rounds, EffectWindowKind::InRounds);
     const int expire = start + rounds;
     // 事件中心不防未来锚点（J25 记档）→ 锚当前回合、时长跨到窗末，lambda 自卡窗口。
     const int duration = (start - ctx->roundCount) + rounds;
+    const int epoch=ctx->round_effect_valid_id[owner];
+    auto& serial=ctx->getPet(owner).on_stage_storage[66110501];
+    const int version=any_int_or(serial)+1;
+    serial=version;
+    ctx->rule_center_.grant_carrier(owner,1105,rounds,start,EffectScope::ON_STAGE,epoch);
     ctx->event_center_.register_watcher(
         EventType::EVENT_SKILL_USED, owner, ctx->roundCount, duration, /*once=*/false,
-        [owner, pct, start, expire](BattleContext* c, const BattleEvent& ev) {
+        [owner, pct, start, expire, epoch, version](BattleContext* c, const BattleEvent& ev) {
+            if(c->round_effect_valid_id[owner]!=epoch ||
+               any_int_or(c->getPet(owner).on_stage_storage[66110501])!=version)return;
             j294_on_skill_used(c, ev, owner, pct, start, expire);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE,ctx->watcher_valid_id[owner],1105,BattleCallbackCopy::Audited);
     return EffectResult::kOk;
 }
 

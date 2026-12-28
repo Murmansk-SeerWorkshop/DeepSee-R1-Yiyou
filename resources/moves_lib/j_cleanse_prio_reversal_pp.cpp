@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J105 · 消状态先制/反转PP族 —— 629×14 / 1495×13（2026-10-03，worktree ../agents/j105）
 //
@@ -71,7 +72,7 @@ EffectResult effect_629_cleanse_prio(BattleContext* ctx, const EffectArgs& args)
     // 走 CoreApi 槽（BattleContext 方法非 inline，插件不可直调——击杀线教训 #4）。
     g_core->set_abnormal_status_end_round(ctx, opp, anomaly, ctx->roundCount);
     // 下回合自身先制 +{1}（1204 通道）。
-    register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, owner, 629,
+    register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, owner, 629,
                                 /*rounds=*/1, {owner, prio},
                                 [](BattleContext* c, const EffectArgs& a) -> EffectResult {
                                     if (!c || !a.int_args || a.int_count < 2) {

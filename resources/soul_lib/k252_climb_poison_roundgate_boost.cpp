@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K252 · 爬坡毒+回合类门减伤+提升门增伤族 —— effect 1177（1 宏 1 行）
 //                                                            （2026-10-13，夜跑 k-prod-6，worktree ../agents/k252）
 //
@@ -138,7 +139,7 @@ EffectResult soulmark_1177_arm(BattleContext* ctx, const EffectArgs& args) {
                 && !c->rule_center_.has_round_type(bucket_owner)) {
                 return;
             }
-            d.final = d.final * (100 - round_gate_pct) / 100;
+            d.reduce_general(round_gate_pct);
         });
 
     // 爬坡毒 watcher（逐次爬：申报后即爬，落地与否不影响）

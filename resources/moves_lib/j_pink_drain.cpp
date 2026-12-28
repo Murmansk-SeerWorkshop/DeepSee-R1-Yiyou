@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J7 · 粉伤回吸族 —— 7 宏 / 77 载体（2026-10-01，worktree ../agents/j7）
 //
 // 家族语义（effect_info 模板同构 + 4399 双源）："附加自身最大体力{0}%的百分比伤害(+变体)"。
@@ -16,8 +17,7 @@
 //            EffectArgs 不携带技能 id，同宠不同 1206 技共享爬档，记档）
 //   1697 [1] 粉伤 {0}%，对手免粉 → **额外附加**等量真伤 —— is_immune(PINK_DAMAGE)
 //            预查询（zhakes 4762 同款）：免粉→粉 0 落地、改打等量真伤（净效果=真伤）
-//   1648 [1] 粉伤 + 恢复等量，对手存在**致命裂痕**时转等量真伤 —— ⚠️ 记档：裂痕
-//            引擎无表示（grep 全库零命中）→ 恒常径（粉+回血）；裂痕原语落地补转换支
+//   1648 [1] 粉伤 + 恢复等量，对手存在**致命裂痕**时转等量真伤（effect_des 391）
 //   1765 [1] 同 1648 但条件为**处决印记** —— 同上记档（印记无表示，恒常径）
 //
 // 动工前置三查（2026-10-01）：①内核 grep 7 id 无硬编码 ②custom_effect_seed.sql 零命中
@@ -26,6 +26,7 @@
 // 场景回归：test/scenario/scenario_920_pink_drain.cpp（920-924 号段）。
 
 #include "common.h"
+#include "../add07_marks.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -95,7 +96,7 @@ EffectResult effect_852_selfhp_pink_heal_double(BattleContext* ctx, const Effect
     // 翻倍判定一次性求值（动作前）：体力 < 最大体力 1/{denom}（严格小于）→ 双翻
     bool doubled = false;
     if (denom > 0) {
-        doubled = ctx->getPet(owner).hp < max_hp_of(ctx, owner) / denom;
+        doubled = 1LL * ctx->getPet(owner).hp * denom < max_hp_of(ctx, owner);
     }
     // 双翻 = 百分比先翻倍再取整（{pct}×2 → max×2pct/100），非"整除后×2"
     //（99999×30%=29999→×2=59998 ≠ 99999×60%=59999，场景 T922.b 钉死该口径）
@@ -124,16 +125,13 @@ EffectResult effect_1206_growing_pink(BattleContext* ctx, const EffectArgs& args
         return EffectResult::kOk;
     }
     // 递增档：已用次数 n → 本次 pct = min(base + growth×n, cap)；用后 n+1
-    const int key = k1206StorageBase + owner;
-    int uses = 0;
-    if (auto it = ctx->plugin_storage.find(key); it != ctx->plugin_storage.end()) {
-        uses = any_int_or(it->second);
-    }
+    auto& counter=ctx->getPet(owner).on_stage_storage[k1206StorageBase];
+    int uses=any_int_or(counter);
     int pct = base + growth * uses;
     if (cap > 0 && pct > cap) {
         pct = cap;
     }
-    ctx->plugin_storage[key] = uses + 1;
+    counter = uses + 1;
     (void)g_core->deal_pink_damage(ctx, opp, j7_pink_amount(ctx, owner, pct),
                                    DamageKind::PERCENT_VALUE, owner);
     return EffectResult::kOk;
@@ -167,8 +165,7 @@ EffectResult effect_1697_pink_or_true(BattleContext* ctx, const EffectArgs& args
 }
 
 // ── 1648 / 1765 共体 —— 粉伤+回血；条件标记（致命裂痕/处决印记）存在时转等量真伤 ──
-// ⚠️ 裂痕/印记引擎均无表示 → 条件恒假、恒走常径（粉+回血）。标记原语落地后在此接
-// 查询并把粉伤支改为 deal_true_damage（1648/1765 各自的转换条件互不相同）。
+// 1648 读取 391 裂痕。1765 保持原口径。
 EffectResult j7_pink_heal_mark_cond(BattleContext* ctx, const EffectArgs& args, int effect_id) {
     const int owner = args.int_args[0];
     const int opp = args.int_args[1];
@@ -177,7 +174,10 @@ EffectResult j7_pink_heal_mark_cond(BattleContext* ctx, const EffectArgs& args, 
     if (amount <= 0 || !g_core->deal_pink_damage || ctx->getPet(opp).hp <= 0) {
         return EffectResult::kOk;
     }
-    (void)g_core->deal_pink_damage(ctx, opp, amount, DamageKind::PERCENT_VALUE, owner);
+    if (effect_id == 1648 && fatal07::cracks(ctx->getPet(opp)) > 0)
+        (void)g_core->deal_true_damage(ctx, opp, amount, owner);
+    else
+        (void)g_core->deal_pink_damage(ctx, opp, amount, DamageKind::PERCENT_VALUE, owner);
     if (g_core->heal_amount) {
         (void)g_core->heal_amount(ctx, owner, amount);
     }
@@ -192,7 +192,7 @@ EffectResult effect_1648_pink_heal_crack(BattleContext* ctx, const EffectArgs& a
     EFFECT_ARG_GUARD(args.int_args[0] >= 0 && args.int_args[0] <= 1 && args.int_args[1] >= 0
                          && args.int_args[1] <= 1,
                      1648, args, "需要 owner/target ∈ {0,1}");
-    return j7_pink_heal_mark_cond(ctx, args, 1648);   // 裂痕恒无 → 常径（见头注记档）
+    return j7_pink_heal_mark_cond(ctx, args, 1648);
 }
 
 // ── 1765 —— …并恢复等量体力值，若对手存在处决印记则转变为等量的真实伤害 ──

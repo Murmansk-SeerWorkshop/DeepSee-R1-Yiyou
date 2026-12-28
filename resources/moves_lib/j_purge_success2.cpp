@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J2 · 消强成功族二 —— 16 宏/141 载体（2026-10-01，worktree ../agents/j2）
 //
 // 家族语义（effect_info 模板即权威）：全部"消除对手能力提升状态，消除成功则 <后缀子句>"。
@@ -67,6 +68,10 @@
 // 场景回归：test/scenario/scenario_895_purge_success2.cpp（号段 895-899 一文件）。
 
 #include "common.h"
+#include "foe_recovery.h"
+#include "add09_carrier.h"
+#include "add02_heal.h"
+#include "add02_common.h"
 
 namespace {
 
@@ -87,13 +92,6 @@ inline bool has_no_stat_boost(const BattleContext* ctx, int side) {
         }
     }
     return true;
-}
-
-// 现代施加"落地"判定（batch_a/burn_trio 同款口径）。
-bool anomaly_landed(ApplyAnomalyResult r) {
-    return r == ApplyAnomalyResult::SUCCESS
-        || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED;
 }
 
 // storage 整数读写（d5_D4 同款）。
@@ -120,7 +118,7 @@ int bucket_acting_side(const BattleContext* ctx) {
     }
 }
 
-// ── 2241 / 1897 共用：恢复效果减少窗（761 直系：授予即生效 + ROUND_START 捕获-还原）──
+// ── 2241：恢复效果减少窗（761 直系：授予即生效 + ROUND_START 捕获-还原）──
 // tick payload = {owner, opp, rounds, pct, orig, arm_round}
 EffectResult j2_heal_reduce_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 6) {
@@ -139,7 +137,7 @@ EffectResult j2_heal_reduce_tick(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// 授予恢复减少窗（effect_id 只作桶键，2241/1897 各传各的）。
+// 授予恢复减少窗（effect_id 只作桶键）。
 void grant_heal_reduce_window(BattleContext* ctx, int owner, int opp, int effect_id,
                               int rounds, int pct) {
     const int orig = ctx->heal_mod_pct[opp];
@@ -260,7 +258,7 @@ EffectResult effect_1037_grant_flush(BattleContext* ctx, const EffectArgs& args)
     }
     // 授 {0}+1 次（G1 发现：消费点 query_usage 在声明即扣、应用点读消费后余量 →
     // 授 N 实际命中 N-1；+1 补偿 = 1179/1850 同款）。
-    ctx->grant_attack_boost(owner, 1037, /*count=*/times + 1, /*pct=*/pct);
+    ctx->grant_attack_boost(owner, 1037, /*count=*/times + 1, /*pct=*/pct, BattleContext::BoostConsumption::OnDeclaration);
     return EffectResult::kOk;
 }
 
@@ -302,13 +300,7 @@ EffectResult effect_1974_purge_then_pp_full(BattleContext* ctx, const EffectArgs
     if (!purge_succeeded(ctx, opp)) {
         return EffectResult::kOk;
     }
-    for (Skills& sk : ctx->getPet(owner).skills) {
-        if (sk.pp < 0) {
-            continue;   // 无限 PP 技能不动（87 同款）
-        }
-        sk.pp = sk.maxPP;
-    }
-    return EffectResult::kOk;
+    return restore_all_before_cost(ctx, owner, 1974);
 }
 
 // ── 1978 —— 消除成功则{0}%令对手{1}，未触发则附加自身最大体力 1/{2} 的百分比伤害 ──
@@ -326,6 +318,7 @@ EffectResult effect_1978_purge_anomaly_or_pink(BattleContext* ctx, const EffectA
     EFFECT_ARG_GUARD(chance > 0 && denom > 0, 1978, args, "需要 概率>0 且 分母>0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly), 1978, args,
                      "需要 异常码 ∈ [0,43]");
+    // 没有消掉强化就没走到异常这一步，不算「未触发」（库贝萨篇 实测：只掉 547）。
     if (!purge_succeeded(ctx, opp)) {
         return EffectResult::kOk;
     }
@@ -335,7 +328,7 @@ EffectResult effect_1978_purge_anomaly_or_pink(BattleContext* ctx, const EffectA
     // 概率申报版（亮节闸门管辖）；"未触发"= 未落地（免疫/抗性/反弹都算，batch_a 同判据）。
     const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
         ctx, opp, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
-    if (anomaly_landed(r)) {
+    if (anomaly_triggered(r)) {
         return EffectResult::kOk;
     }
     if (g_core->deal_pink_damage) {
@@ -357,18 +350,11 @@ EffectResult effect_1361_purge_heal_healblock(BattleContext* ctx, const EffectAr
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1 && opp >= 0 && opp <= 1 && opp != owner, 1361,
                      args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(rounds > 0, 1361, args, "需要 回合 > 0");
-    if (!purge_succeeded(ctx, opp)) {
-        return EffectResult::kOk;
-    }
-    if (g_core && g_core->heal_amount) {
-        (void)heal_max_hp_fraction(ctx, owner, 1);   // 恢复自身全部体力（吃封回血/修正）
-    }
-    if (has_no_stat_boost(ctx, opp) && g_core) {
-        // 封回血挂对手身上（797 的 HEAL_BLOCK 票同款；"{0}回合内"含当回合）
-        ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(), /*anomaly_mask=*/0,
-                            /*duration_rounds=*/rounds, /*source_id=*/1361,
-                            /*soul_immunity=*/false, EffectScope::ON_STAGE,
-                            /*counts=*/0, /*source_effect_id=*/1361);
+    // 1361 的两个条件都以消强前为准，成功清空不能回头再拿封疗。
+    if (has_no_stat_boost(ctx, opp)) {
+        skill_heal::block(ctx, owner, 1361, rounds, 0);
+    } else if (purge_succeeded(ctx, opp)) {
+        (void)heal_max_hp_fraction(ctx, owner, 1);
     }
     return EffectResult::kOk;
 }
@@ -389,15 +375,13 @@ EffectResult effect_1864_purge_double_anomaly(BattleContext* ctx, const EffectAr
     EFFECT_ARG_GUARD(chance > 0 && chance2 > 0, 1864, args, "需要 两段概率 > 0");
     EFFECT_ARG_GUARD(is_valid_abnormal_status_id(anomaly) && is_valid_abnormal_status_id(anomaly2),
                      1864, args, "需要 异常码 ∈ [0,43]");
-    if (!purge_succeeded(ctx, opp)) {
-        return EffectResult::kOk;
-    }
     if (!g_core || !g_core->apply_anomaly_checked) {
         return EffectResult::kOk;
     }
-    const ApplyAnomalyResult r = g_core->apply_anomaly_checked(
-        ctx, opp, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill);
-    if (anomaly_landed(r)) {
+    // 实测：消除成功才判异常和补偿。
+    if (!purge_succeeded(ctx, opp)) return EffectResult::kOk;
+    if (anomaly_triggered(g_core->apply_anomaly_checked(
+        ctx, opp, anomaly, random_anomaly_duration(), owner, chance, ChanceSource::Skill))) {
         return EffectResult::kOk;
     }
     (void)g_core->apply_anomaly_checked(ctx, owner, anomaly2, random_anomaly_duration(),
@@ -421,23 +405,40 @@ EffectResult effect_1897_purge_cap_healreduce(BattleContext* ctx, const EffectAr
                      args, "需要 owner/target ∈ {0,1}");
     EFFECT_ARG_GUARD(rounds > 0 && cap > 0 && rounds2 > 0 && pct > 0, 1897, args,
                      "需要 回合/上限/回合2/减少% 均 > 0");
-    if (!purge_succeeded(ctx, opp)) {
+    // 判定消除前的状态。原本无提升时只减疗，消强成功时只锁伤。
+    if (has_no_stat_boost(ctx, opp)) {
+        if (pct == 100) {
+            const int epoch = ctx->round_effect_valid_id[opp];
+            ctx->rule_center_.grant_carrier(opp, 1897, rounds2, ctx->round_effect_start_round(owner, rounds2),
+                                             EffectScope::ON_STAGE, epoch);
+            ctx->grant_immunity(opp, ImmunityType::HEAL_BLOCK, coverage_all(), 0, rounds2,
+                                0, false, EffectScope::ON_STAGE, 0, 1897, ImmunityTier::Modern,
+                                [opp, epoch](const BattleContext* c, int) {
+                                    return c->round_effect_valid_id[opp] == epoch;
+                                });
+        } else {
+            foe_bound::reduce_recovery(ctx, opp, 1897, rounds2, pct);
+        }
         return EffectResult::kOk;
     }
+    if (!purge_succeeded(ctx, opp)) return EffectResult::kOk;
     // ① 锁伤 CAP（766 直系，含 697 凭证消费与 ON_STAGE 绑定）
-    const int r0 = ctx->roundCount;
+    const int r0 = ctx->round_effect_start_round(owner, rounds);
+    const int epoch = ctx->round_effect_valid_id[opp];
+    ctx->rule_center_.grant_carrier(opp, 1897, rounds, r0, EffectScope::ON_STAGE, epoch);
     ctx->register_damage_effect(
-        DamagePhase::CAP, owner, DamageEffectCategory::MITIGATE,
-        [owner, opp, rounds, cap, r0](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner != owner) {
+        DamagePhase::CAP, opp, DamageEffectCategory::MITIGATE,
+        [opp, rounds, cap, r0, epoch](BattleContext* c, int bucket_owner) {
+            if (!c || bucket_owner != opp) {
                 return;
             }
             DamageSnapshot& d = c->resolvedDamage;
             if (d.attackerId != opp || !d.isRed || d.final <= 0) {
                 return;
             }
-            if (c->roundCount >= r0 + rounds) {
-                return;   // "{0}回合内"含当回合（[r0, r0+rounds-1]，766 同款）
+            if (c->roundCount < r0 || c->roundCount >= r0 + rounds ||
+                c->round_effect_valid_id[opp] != epoch) {
+                return;
             }
             if (c->ws.attack_credential[d.attackerId].ignore_damage_limit) {
                 return;   // 697「无视伤害限制效果」凭证可穿锁伤（766 同款）
@@ -446,10 +447,6 @@ EffectResult effect_1897_purge_cap_healreduce(BattleContext* ctx, const EffectAr
                 d.final = cap;
             }
         });
-    // ② 条件恢复减少窗（761 直系；条件=对手不处于能力提升状态，消强成功后恒真、显式判）
-    if (has_no_stat_boost(ctx, opp)) {
-        grant_heal_reduce_window(ctx, owner, opp, 1897, rounds2, pct);
-    }
     return EffectResult::kOk;
 }
 
@@ -551,9 +548,9 @@ EffectResult effect_827_purge_then_first_double(BattleContext* ctx, const Effect
     // 必先：R+1..R+{0} 的 MOVE_RIGHT 每回合置 ws.guaranteed_first（tier=9，694 同款载荷）
     register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, owner, 827, rounds,
                                 {owner, 1 - owner, /*tier=*/9}, &effect_set_guaranteed_first);
-    // 翻倍：R+1..R+{1} 的 ROUND_START 每回合往 ws.damage_add_pct 累加 100（776 同款载荷）
+    // 翻倍：R+1..R+{1} 的 ROUND_START 每回合乘 2（776 同款载荷）
     register_next_rounds_effect(ctx, State::BATTLE_ROUND_START, owner, 827, rounds2,
-                                {owner, 1 - owner, /*pct=*/100}, &effect_set_damage_amp);
+                                {owner, 1 - owner, /*pct=*/100}, &effect_set_damage_amp_extra);
     return EffectResult::kOk;
 }
 

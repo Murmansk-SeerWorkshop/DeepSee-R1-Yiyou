@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K403 叠层/连续计数族 —— effect 1772/1680/1856（3 宏 / 6 行，双行档位差）
 //（看板 K403「叠层/连续计数族 2026-11-02 编排挖掘」，a01-knight7，
 //  worktree ../agents/k403；号段 7600-7609；
@@ -90,7 +91,7 @@
 //     pp_reduce(对手, db[0])（"减少对手所有技能 PP"——内核原语：钳 0、无限 PP 槽跳过、
 //     逐槽 emit EVENT_PP_REDUCED；5830"PP 操作一律走原语"口径）。首用建立基线不减。
 //   【1856① 自身支】EVENT_SKILL_USED actor==own：type==last（且 last≥0）→
-//     ①吸取：drain=min(对手maxHP/db[1], 对手当前 hp)（"吸取不越过存量"K302/K338/K382
+//     ①吸取：drain=对手maxHP/db[1]（恢复按应吸的量K302/K338/K382
 //     ③口径）→ deal_pink_damage(FIXED) + heal_amount 等量（K382 ③同形）；②恢复：
 //     pp_restore(自身, db[2], only_empty=false)（"恢复自身所有技能 N 点 PP"——钳
 //     maxPP、无限 PP 槽跳过；只补不削）。属性技也入账（"使用技能"无系别过滤——
@@ -114,6 +115,7 @@
 //   scenario_7603_ring_1680.cpp / scenario_7606_tisiphone_1856.cpp（号段 7600-7609）。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -415,7 +417,7 @@ EffectResult k403_1680_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
 
 // ═════════════════════════════════════════════════════════════════════════════
 // effect 1856 提西弗涅：对手连续同型技 → 对手全技 PP-db[0]；自身连续同型技 →
-//   吸取对手 maxHP/db[1]（FIXED 粉伤+等量回复，不越存量）+ 自身全技 PP+db[2]
+//   吸取对手 maxHP/db[1]（FIXED 粉伤+等量回复，恢复按应吸的量）+ 自身全技 PP+db[2]
 // ═════════════════════════════════════════════════════════════════════════════
 
 EffectResult k403_1856_enter(BattleContext* ctx, const SoulNodeArgs& a) {
@@ -464,7 +466,7 @@ EffectResult k403_1856_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 write_int(c, key, type);   // 账本无条件更新（异型断连，K240 口径）
                 return;
             }
-            // ── 自身支：连续同型 → 吸取 maxHP/db[1]（不越存量）+ 自身全技 PP+db[2] ──
+            // ── 自身支：连续同型 → 吸取 maxHP/db[1]（恢复按应吸的量）+ 自身全技 PP+db[2] ──
             const int key = k1856OwnLast + owner;
             const int last = read_int(c, key);
             const bool has_last = c->plugin_storage.count(key) > 0;
@@ -472,14 +474,9 @@ EffectResult k403_1856_enter(BattleContext* ctx, const SoulNodeArgs& a) {
                 const int opp = 1 - owner;
                 ElfPet& foe = c->getPet(opp);
                 if (drain_denom > 0 && foe.hp > 0) {
-                    int drain = resolve_pet_max_hp(foe) / drain_denom;
-                    if (drain > foe.hp) {
-                        drain = foe.hp;             // 吸取不越过存量（K302/K338 口径）
-                    }
+                    const int drain = resolve_pet_max_hp(foe) / drain_denom;
                     if (drain > 0) {
-                        (void)g_core->deal_pink_damage(c, opp, drain, DamageKind::FIXED,
-                                                       owner);
-                        (void)g_core->heal_amount(c, owner, drain);
+                        (void)absorb_hp::take(c, owner, opp, drain, DamageKind::PERCENT_VALUE);
                         write_int(c, k1856Drain + owner,
                                   read_int(c, k1856Drain + owner) + 1);
                     }

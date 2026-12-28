@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J337 · PP 同步条件异常族 —— 2031「令双方所有技能PP值等于此技能剩余PP值，
 // 若对手变化值达到{0}则令对手{1}，若自身变化值达到{2}则令对手{3}」×6
 //（场景 test/scenario/scenario_8240_peiping_pool.cpp；号段 8240-8249，
@@ -22,7 +23,7 @@
 //   逐位吻合（{1}/{3} 全部落在官方异常码 0..43，abnormal-types.h 全表）。
 // 语义形态 = **PP 同步 + 双阈值条件异常**（非选技期、无状态机依赖）：
 //   · 「此技能剩余PP值」R = 载体技能当前 pp（SKILL_EFFECT 时点现查
-//     roundChoice[owner][1] 槽）。引擎 PP 消耗在 AFTER_ACTION
+//     roundChoice[owner][1] 槽）。引擎 PP 消耗在 ACTION_END
 //    （src/fsm/battleFsm.cpp:1973/:2115）→ 效果时点读到的是本次使用**未扣**的
 //     剩余值——记档口径（官方扣减时点不可考，引擎内自洽）。
 //   · 「变化值」= 该侧所有技能被同步前后**减少量之和**（Σ max(0, before−after)，

@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J333 · 效果 1296「{0}回合内受到攻击{1}%进入自然庇佑」——受击窗三档回血
 //（设计权威：docs_local/docs/05-任务清单/1296自然庇佑建模调研-2026-11-05.md，S25；
 //  场景：test/scenario/scenario_8020..8022；号段 8020-8029）
@@ -17,9 +18,8 @@
 // EVENT_TAKE_DAMAGE 永久 TEAM watcher + 回调内查窗界。1296 与 406 的差异四点
 // （均为 S25 §4.3 契约，非私造）：
 //   ① 无固定 {2} 量参 → 三档区间选档（一次抽取，非三次独立掷点）；
-//   ② 「受到攻击」口径收紧为「实际受到攻击伤害」：damage_kind==NORMAL 且
-//      amount>0（e_reflect.cpp:47「受攻击」同款过滤；406 沿 1188 不分红粉，
-//      本号按 S25 候选契约收紧，记待实战对账）；
+//   ② 「受到攻击」= 攻击技能命中，0 伤害也算（limited_skill.h 的 attacked，
+//      2026-12-26 起与 406/817 全族同一口径）；
 //   ③ 回调查窗界**下界**（后手顺延：round_effect_start_round 对 N>=2 的后手
 //      返回 roundCount+1，使用当回合挨打不算窗内——406 只查上界，本号按 S25
 //      「callback 仍须检查下界」补齐）；
@@ -45,7 +45,7 @@
 //   slot 7  最近档位（0/1/2；-1 = 无）
 //   slot 8  最近名义治疗量（200/300/400；0 = 无；掷点失败置 0 不遗留）
 //   slot 9  最近实际治疗量（heal_amount 后立即读 ws.last_heal_amount）
-//   slot 10 最近拒绝原因（0 无 / 1 窗未开始 / 2 窗已过期 / 3 非红伤 / 4 零落血 /
+//   slot 10 最近拒绝原因（0 无 / 1 窗未开始 / 2 窗已过期 / 3 非红伤 /
 //          5 非对手来源 / 6 入口掷点失败）
 //   slot 11 最近受击事件回合 + 1（0 = 无；S25「0 是缺值」口径）
 //   slot 12 治疗尝试数（过掷点、进入选档后）
@@ -53,6 +53,7 @@
 //   slot 14 申报档权 W1（50）／slot 15 申报档权 W2（30）——注册时写，对账用
 // 领域基座 `1012960000` 新增前已 grep 全库无撞（tools/check_storage_keys.py 过）。
 #include "common.h"
+#include "limited_skill.h"
 
 #include <utils/sbs_rand.h>
 
@@ -121,13 +122,16 @@ EffectResult effect_1296_nature_blessing_window(BattleContext* ctx, const Effect
     set_storage_int_local(ctx, key1296(owner, 14), kBandW1);
     set_storage_int_local(ctx, key1296(owner, 15), kBandW2);
 
-    // 守卫单注册：重放使用只刷窗界/P，不叠观察者（406「重放技能刷新窗口不叠观察者」同款）
-    if (!ctx->plugin_storage.count(key1296(owner, 3))) {
-        set_storage_int_local(ctx, key1296(owner, 3), 1);
-        ctx->event_center_.register_watcher(
-            EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-            /*once=*/false,
-            [owner](BattleContext* c, const BattleEvent& ev) {
+    // 玛洛迪斯篇 M3-3：两回合内受击，绑定施放者，重施刷新，下场或被断即失效。
+    set_storage_int_local(ctx, key1296(owner, 3), 1);
+    register_round_effect(ctx, State::BATTLE_ROUND_START, owner, 1296, rounds, {owner},
+        [](BattleContext*, const EffectArgs&) { return EffectResult::kOk; });
+    const int epoch = ctx->round_effect_valid_id[owner];
+    // 同一登场保留过期诊断；断回合与下场须停止响应。重施替换同源监听。
+    for (auto type : limited_skill::kAttackedEvents) {
+        limited_skill::cancel(ctx, owner, 1296, type);
+        ctx->event_center_.register_watcher(type, owner, ctx->roundCount, 0, false,
+            [owner, epoch](BattleContext* c, const BattleEvent& ev) {
                 if (!c || ev.target != owner || !g_core || !g_core->heal_amount) {
                     return;
                 }
@@ -138,6 +142,7 @@ EffectResult effect_1296_nature_blessing_window(BattleContext* ctx, const Effect
                 // ── 窗界（下界 + 上界；S25「callback 仍须检查下界」）──
                 const int start2 = storage_int_local(c, key1296(owner, 0), -1);
                 const int end2 = storage_int_local(c, key1296(owner, 1), -1);
+                if (epoch != c->round_effect_valid_id[owner] && c->roundCount < end2) return;
                 set_storage_int_local(c, key1296(owner, 11), c->roundCount + 1);
                 if (end2 < 0) {
                     return;   // 从未建窗（防御；正常路径守卫保证建窗先于事件）
@@ -150,13 +155,11 @@ EffectResult effect_1296_nature_blessing_window(BattleContext* ctx, const Effect
                     set_storage_int_local(c, key1296(owner, 10), 2);   // 窗已过期
                     return;
                 }
-                // ── 「实际受到攻击伤害」过滤（e_reflect.cpp:47 同款）──
-                if (ev.damage_kind != static_cast<int>(DamageKind::NORMAL)) {
-                    set_storage_int_local(c, key1296(owner, 10), 3);   // 粉/真/属性直伤
-                    return;
-                }
-                if (ev.amount <= 0) {
-                    set_storage_int_local(c, key1296(owner, 10), 4);   // 零落血（0 伤命中）
+                // ── 「受到攻击」判据（817 同款，0 伤害命中也算）──
+                if (!limited_skill::attacked(c, ev, owner, 1296)) {
+                    if (ev.type == EventType::EVENT_TAKE_DAMAGE) {
+                        set_storage_int_local(c, key1296(owner, 10), 3);   // 粉/真/属性直伤
+                    }
                     return;
                 }
                 set_storage_int_local(c, key1296(owner, 10), 0);   // 合格：清上次拒绝原因
@@ -207,8 +210,7 @@ EffectResult effect_1296_nature_blessing_window(BattleContext* ctx, const Effect
                 // 原语回传 HealResult 枚举而非数值——实际量立即读 last_heal_amount
                 // （S25：后续事件会改写全局槽，须当场取走）
                 set_storage_int_local(c, key1296(owner, 9), c->ws.last_heal_amount[owner]);
-            },
-            WatcherScope::TEAM);
+            }, WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner], 1296, BattleCallbackCopy::Audited);
     }
     return EffectResult::kOk;
 }

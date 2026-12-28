@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K417 逐宠定制池二批 —— 德布比特 4499 回体Ⅰ/失体Ⅰ标记族（6 宏落地）
 // （看板 K417，a01-k417 2026-11-06，worktree ~/.agent-workspaces/workspaces/sbs-local/k417，
 //  分支 feat/k417；场景号段 7950-7959，场景 test/scenario/scenario_7950_debubite_pool.cpp。
@@ -217,10 +218,13 @@ EffectResult effect_1966_clear_marker_damage_window(BattleContext* ctx,
     if (k417_marker_held(ctx, kShiTiBase, target)) {
         // 固定伤害、百分比伤害增伤：粉伤管线 AMP 节点（1469 直系，窗 [R+1, R+2)）。
         const int expire = start + 1;
+        // 与时长同步登记可断的回合效果，断掉后旧管线回调立即失效。
+        const int bound_epoch = ctx->round_effect_valid_id[owner];
+        ctx->rule_center_.grant_carrier(owner, 1966, 1, start, EffectScope::ON_STAGE, bound_epoch);
         ctx->register_pink_damage_effect(
             PinkDamagePhase::AMP, owner,
-            [owner, pink_pct, start, expire](BattleContext* c, int bucket_owner) {
-                if (!c || bucket_owner != owner) {
+            [owner, bound_epoch, pink_pct, start, expire](BattleContext* c, int bucket_owner) {
+                if (!c || c->round_effect_valid_id[owner] != bound_epoch || bucket_owner != owner) {
                     return;
                 }
                 PinkDamageResolved& p = c->resolvedPink;

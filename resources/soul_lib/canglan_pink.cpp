@@ -1,3 +1,5 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
+#include <primitives/battle_primitives.h>
 // 粉伤 · 时点族（怒涛·沧岚 2343 护盾锁粉、箫澈 2099 悲龙之鸣）
 //
 // （2026-09-17 从 lib_1.cpp 按家族拆分；代码零改动，行为由全量场景回归守护。）
@@ -55,20 +57,61 @@ inline int nutao_effective_water(BattleContext* ctx, int side) {
     return cur > lock ? cur : lock;
 }
 
-// 沧岚被击败 → 泪清零（watcher 挂 EVENT_DEATH）。
-void nutao_clear_tears_on_death(BattleContext* ctx, int owner) {
+// 沧岚这一只被击败 → 对手全队的泪和自己的水清零（watcher 挂 EVENT_DEATH）。队友阵亡不清。
+void nutao_clear_marks_on_death(BattleContext* ctx, int owner) {
+    const int slot = ctx->on_stage[owner];
     ctx->event_center_.register_watcher(
         EventType::EVENT_DEATH, owner, ctx->roundCount,
         /*duration_rounds=*/0, /*once=*/false,
-        [owner](BattleContext* wctx, const BattleEvent& ev) {
-            if (!wctx || ev.target != owner) {
+        [owner, slot](BattleContext* wctx, const BattleEvent& ev) {
+            if (!wctx || ev.target != owner || ev.slot != slot) {
                 return;
             }
-            nutao_pub_set(wctx->plugin_storage, kNutaoPubTears + owner, 0);
+            for (ElfPet& foe : wctx->seerRobot[1 - owner].elfPets) {
+                if (foe.soulmark_storage.erase(kNutaoPubTears + owner))
+                    sync_eternal_tear_suppress_mask(foe);  // 保留其他来源的抑制和旧印记
+            }
             nutao_pub_set(wctx->plugin_storage, kNutaoPubWater + owner, 0);
             nutao_pub_set(wctx->plugin_storage, kNutaoPubWaterLock + owner, 0);
         },
         WatcherScope::TEAM);
+}
+
+// 行动后扣 PP 前没有插件时点：命中走 ATTACK_DAMAGE 节点（技能效果已结算），
+// 未命中没有这一段，在使用事件里判。
+void nutao_free_pp_without_shield(BattleContext* ctx, int owner) {
+    if (ctx->getPet(owner).shield_bank_.total() <= 0) {
+        ctx->ws.skill_pp_cost_multiplier[owner] = 0;
+    }
+}
+
+// 使用攻击技能时（早于伤害结算和技能效果）：有盾 +1 永恒之水，当次攻击就享受增伤。
+constexpr int kUsedAttackKey = kCanglanMarkId * 100 + 94;   // on_stage_storage：最近一次使用攻击技能的回合
+void nutao_on_skill_used(BattleContext* ctx, int owner, const BattleEvent& ev) {
+    if (ev.actor != owner || !onstage_has_soul_mark(ctx, owner, kCanglanMarkId)) {
+        return;
+    }
+    if (!ctx->ws.skill_resolution_flags[owner].allowAttackDamagePipeline) {
+        nutao_free_pp_without_shield(ctx, owner);
+    }
+    ElfPet& me = ctx->getPet(owner);
+    // 1619 整招替换会先后发两次，一回合只认一次。
+    const auto used = me.on_stage_storage.find(kUsedAttackKey);
+    if (ev.used_attribute
+        || (used != me.on_stage_storage.end() && any_int_or(used->second) == ctx->roundCount)) {
+        return;
+    }
+    me.on_stage_storage[kUsedAttackKey] = ctx->roundCount;
+    const int before = nutao_effective_water(ctx, owner);
+    const int cur = nutao_pub_get(ctx->plugin_storage, kNutaoPubWater + owner);
+    if (me.shield_bank_.total() <= 0 || cur >= 8) {
+        return;
+    }
+    nutao_pub_set(ctx->plugin_storage, kNutaoPubWater + owner, cur + 1);
+    if (cur + 1 >= 8) {
+        nutao_pub_set(ctx->plugin_storage, kNutaoPubWaterLock + owner, 8);
+    }
+    ctx->ws.damage_add_pct[owner] += 25 * (nutao_effective_water(ctx, owner) - before);
 }
 
 // MOVE_RIGHT（先手权判定时点）：护盾先制 +1、水增伤、泪的无视（≥3 穿盾 / ≥4 穿攻击免疫）。
@@ -94,7 +137,7 @@ EffectResult soulmark_2343_move_right(BattleContext* ctx, const EffectArgs& args
         ctx->ws.damage_add_pct[owner] += 25 * water;
     }
     // ③ 蚀砚之泪 ≥3 滴：对手护盾效果失效 → 本次攻击无视护盾（ws 每回合 reset，逐次置位）。
-    const int tears = nutao_pub_get(ctx->plugin_storage, kNutaoPubTears + owner);
+    const int tears = nutao_tears(ctx, owner);
     if (tears >= 3) {
         ctx->ws.ignore_shield[owner] = true;
     }
@@ -109,27 +152,21 @@ EffectResult soulmark_2343_move_right(BattleContext* ctx, const EffectArgs& args
     return EffectResult::kOk;
 }
 
-// ROUND_START：不处于护盾状态 → 本回合所有技能不消耗 PP（把消耗乘数清零）。
-EffectResult soulmark_2343_round_start(BattleContext* ctx, const EffectArgs& args) {
+// 不处于护盾状态 → 本次技能不消耗 PP（把消耗乘数清零）。
+EffectResult soulmark_2343_free_pp(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
     }
     const int owner = resolve_owner_from_args(ctx, args);
-    if (owner < 0 || owner > 1) {
+    if (owner < 0 || owner > 1 || ctx->getPet(owner).soulMark.id != kCanglanMarkId) {
         return EffectResult::kOk;
     }
-    ElfPet& me = ctx->getPet(owner);
-    if (me.soulMark.id != kCanglanMarkId) {
-        return EffectResult::kOk;
-    }
-    if (me.shield_bank_.total() <= 0) {
-        ctx->ws.skill_pp_cost_multiplier[owner] = 0;
-    }
+    nutao_free_pp_without_shield(ctx, owner);
     return EffectResult::kOk;
 }
 
 // AFTER_ACTION（FIRST/SECOND 两半场各挂一条）：
-//   用了攻击技能 → 有盾 +1 永恒之水（达 8 锁定）；无盾 → 对手 +1 滴蚀砚之泪。
+//   真的用了攻击技能且此刻无盾 → 对手 +1 滴蚀砚之泪。
 EffectResult soulmark_2343_after_action(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -142,31 +179,10 @@ EffectResult soulmark_2343_after_action(BattleContext* ctx, const EffectArgs& ar
     if (me.soulMark.id != kCanglanMarkId) {
         return EffectResult::kOk;
     }
-    // 本回合选的是不是攻击技能（roundChoice 面板下标 [0]=动作 [1]=技能**槽位**，
-    // bailuo_guidi_4444.cpp 同款读法）。
-    bool used_attack = false;
-    if (ctx->roundChoice[owner][0] == 1 /*SELECT_SKILL*/) {
-        const int idx = ctx->roundChoice[owner][1];
-        if (idx >= 0 && idx < 5) {
-            used_attack = me.skills[idx].type != SkillType::Attribute;
-        }
-    }
-    if (!used_attack) {
-        return EffectResult::kOk;
-    }
-    if (me.shield_bank_.total() > 0) {
-        const int cur = nutao_pub_get(ctx->plugin_storage, kNutaoPubWater + owner);
-        if (cur < 8) {
-            nutao_pub_set(ctx->plugin_storage, kNutaoPubWater + owner, cur + 1);
-            if (cur + 1 >= 8) {
-                nutao_pub_set(ctx->plugin_storage, kNutaoPubWaterLock + owner, 8);
-            }
-        }
-    } else {
-        const int tears = nutao_pub_get(ctx->plugin_storage, kNutaoPubTears + owner);
-        if (tears < 4) {
-            nutao_pub_set(ctx->plugin_storage, kNutaoPubTears + owner, tears + 1);
-        }
+    const auto used = me.on_stage_storage.find(kUsedAttackKey);
+    if (used != me.on_stage_storage.end() && any_int_or(used->second) == ctx->roundCount
+        && me.shield_bank_.total() <= 0) {
+        nutao_add_tears(ctx, owner, 1);
     }
     return EffectResult::kOk;
 }
@@ -191,7 +207,8 @@ EffectResult soulmark_2343_arm_phase_end(BattleContext* ctx, const EffectArgs& a
         EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount,
         /*duration_rounds=*/0, /*once=*/false,
         [owner](BattleContext* wctx, const BattleEvent& ev) {
-            if (!wctx || ev.target != owner || ev.amount <= 0) {
+            if (!wctx || ev.target != owner || ev.amount <= 0
+                || ev.damage_kind != static_cast<int>(DamageKind::NORMAL)) {
                 return;
             }
             if (!onstage_has_soul_mark(wctx, owner, kCanglanMarkId)) {
@@ -224,13 +241,22 @@ EffectResult soulmark_2343_phase_end(BattleContext* ctx, const EffectArgs& args)
                             EffectScope::ON_STAGE, /*counts=*/1,
                             /*source_effect_id=*/kCanglanMarkId);
     } else {
+        const int before = me.hp;
         const int heal = max_hp * 25 / 100;
         if (heal > 0 && g_core && g_core->heal_amount) {
             g_core->heal_amount(ctx, owner, heal);
         }
-        if (heal > 0 && g_core && g_core->deal_pink_damage) {
-            g_core->deal_pink_damage(ctx, 1 - owner, heal, DamageKind::PERCENT_VALUE, owner);
+        if (me.hp > before && g_core && g_core->deal_pink_damage) {
+            g_core->deal_pink_damage(ctx, 1 - owner, me.hp - before, DamageKind::PERCENT_VALUE, owner);
         }
+    }
+    if (nutao_effective_water(ctx, owner) > 0 &&
+        nutao_tears(ctx, owner) > 0) {
+        // 战斗阶段已结束。与 2075 同属下降锁，接下来两轮生效。
+        ctx->rule_center_.grant_immune(1 - owner, static_cast<int>(ImmunityType::STAT_DROP_LOCK),
+            coverage_all(), 0, 2, ctx->roundCount + 1, 0, false, EffectScope::ON_STAGE,
+            -1, 0, kCanglanMarkId, static_cast<int>(ImmunityTier::Modern),
+            nullptr, nullptr, true, ctx->round_effect_valid_id[owner]);
     }
     ctx->ws.nutao_took_attack_damage[owner] = false;   // 回合界清旗
     return EffectResult::kOk;
@@ -259,10 +285,8 @@ EffectResult soulmark_2343_on_enter(BattleContext* ctx, const EffectArgs& args) 
     //      不能被别人叠上来的护盾把上限一起抬高。duration=0 = 破盾前持续。
     ctx->getPet(owner).shield_bank_.add(ShieldBank::kSoulShieldPriority, kCanglanEnterShield,
                                         /*source_id=*/kCanglanMarkId, /*duration=*/0);
-    // 补完段：本次在场的永恒之水清零（<8 道下场不保留；8 道锁定部分在独立槽不动）+
-    // 挂"沧岚被击败 → 泪/水全清"watcher（官方"沧岚被击败时消失"）。
+    // 本次在场的永恒之水清零（<8 道下场不保留；8 道锁定部分在独立槽不动）。
     nutao_pub_set(ctx->plugin_storage, kNutaoPubWater + owner, 0);
-    nutao_clear_tears_on_death(ctx, owner);
     // ② 「受到的固定伤害、百分比伤害不超过此护盾的数值」→ 粉伤管线 CAP 阶段。
     auto& storage = ctx->getPet(owner).soulmark_storage;
     constexpr int kSlotKey = kCanglanMarkId * 100 + 91;
@@ -270,6 +294,11 @@ EffectResult soulmark_2343_on_enter(BattleContext* ctx, const EffectArgs& args) 
         return EffectResult::kOk;   // 已注册（换宠回场不重复注册）
     }
     storage[kSlotKey] = true;
+    nutao_clear_marks_on_death(ctx, owner);
+    ctx->event_center_.register_watcher(
+        EventType::EVENT_SKILL_USED, owner, ctx->roundCount, /*duration_rounds=*/0, /*once=*/false,
+        [owner](BattleContext* wctx, const BattleEvent& ev) { nutao_on_skill_used(wctx, owner, ev); },
+        WatcherScope::TEAM);
     ctx->register_pink_damage_effect(
         PinkDamagePhase::CAP, owner,
         [owner](BattleContext* c, int bucket_owner) {
@@ -299,26 +328,19 @@ EffectResult soulmark_2343_on_enter(BattleContext* ctx, const EffectArgs& args) 
     return EffectResult::kOk;
 }
 
-// ── 箫澈 2099 · 悲龙之鸣（**本轮只做粉伤触发的那一支**）──
-// 原文（effect_icon.pet_id=[4496], effect_id=2099, args「300 1 3 300 1 3 1」）：
-//   「每次自身受到≥300的攻击伤害则会触发哀霆之声：免疫下1次受到的固定伤害、百分比伤害
-//     且附加对手最大体力1/3的百分比伤害；
-//     每次自身受到≥300的固定伤害、百分比伤害则会触发悲龙之鸣：免疫下1次受到的攻击伤害
-//     且恢复自身最大体力的1/3；
-//     战斗阶段结束时，若当回合自身均未受到攻击伤害、固定伤害、百分比伤害，
-//     则消除对手回合类效果和能力提升状态…（哀霆之声与悲龙之鸣在自身体力为0时不会触发）」
-//
-// ★ 这是 `EVENT_TAKE_PINK_DAMAGE` 的**首个消费者**，也是「**多段粉逐段判定**」的活例：
-//   事件**每段各发一次**，于是"每次受到≥300"天然按段判定——
-//   4 段各 300 会触发 4 次；合并成 1200 只触发 1 次。两者不是一回事。
-// ★ 判据是事件里的 `amount` = **实际扣血量**（体力真的降了多少），不是抗性前的原始量：
-//   用户 2026-09-15 口径——这类检测就是即时算一段粉、当场应用、再看体力有没有降。
-//   推论（已被护罩吃掉的那一段**不发事件**）：靠护罩抵消掉的粉伤**不触发**悲龙之鸣，
-//   而"护罩吃掉一部分、剩下一点落到本体"则会触发（触发量按**落到本体的那部分**算）。
-// ★ 未做：哀霆之声（红伤触发，需要"下1次固定/百分比伤害免疫"的**次数型粉免**——
-//   现有 `pink_immune` 只是一个 bool，没有次数语义）；战斗阶段结束子句。
-// （`attack_damage_coverage()` 是跨家族共享件，拆分时上移到 common.h）
-
+// 2099 受伤分支与无伤分支分别按实际扣血、战斗阶段结束结算。
+constexpr int kLastDamage = 209993;
+EffectResult end2099(BattleContext* c,const EffectArgs& a) {
+    const int s=resolve_owner_from_args(c,a);
+    auto& store=c->getPet(s).on_stage_storage;
+    if(store.count(kLastDamage) && any_int_or(store.at(kLastDamage))==c->roundCount)
+        return EffectResult::kOk;
+    bool broken=g_core->break_round_effects(c,1-s)==BreakResult::SUCCESS;
+    if(g_core->clear_stat_boosts(c,1-s)>0 || broken)
+        g_core->apply_anomaly_checked(c,1-s,choose_soul_range(*c,2099,0,s,1-s,0,1)?6:0,
+                                    random_anomaly_duration(),s,100,ChanceSource::SoulMark);
+    return EffectResult::kOk;
+}
 constexpr int kXiaocheMarkId = 2099;
 constexpr int kXiaochePinkThreshold = 300;
 
@@ -336,6 +358,20 @@ EffectResult soulmark_2099_arm_beilong(BattleContext* ctx, const EffectArgs& arg
         return EffectResult::kOk;   // arm 一次（TEAM 永久）
     }
     storage[kSlotKey] = true;
+    ctx->event_center_.register_watcher(EventType::EVENT_TAKE_DAMAGE,owner,ctx->roundCount,0,false,
+        [owner](BattleContext* c,const BattleEvent& e) {
+            if(e.target!=owner || e.amount<=0 || !onstage_has_soul_mark(c,owner,2099)) return;
+            auto kind=static_cast<DamageKind>(e.damage_kind);
+            if(kind!=DamageKind::NORMAL && kind!=DamageKind::FIXED &&
+               kind!=DamageKind::PERCENT && kind!=DamageKind::PERCENT_VALUE) return;
+            auto& pet=c->getPet(owner);
+            pet.on_stage_storage[kLastDamage]=c->roundCount;
+            if(kind!=DamageKind::NORMAL || e.amount<300 || pet.hp<=0) return;
+            c->grant_immunity(owner,ImmunityType::PINK_DAMAGE,coverage_all(),0,0,0,false,
+                              EffectScope::ON_STAGE,1,2099);
+            g_core->deal_pink_damage(c,1-owner,resolve_pet_max_hp(c->getPet(1-owner))/3,
+                                     DamageKind::PERCENT_VALUE,owner);
+        },WatcherScope::TEAM);
     ctx->event_center_.register_watcher(
         EventType::EVENT_TAKE_PINK_DAMAGE, owner, ctx->roundCount,
         /*duration_rounds=*/0, /*once=*/false,
@@ -371,9 +407,9 @@ EffectResult soulmark_2099_arm_beilong(BattleContext* ctx, const EffectArgs& arg
 
 // ── 效果注册（静态自注册：dlopen 时进本 dylib 的表）──
     // 怒涛·沧岚 2343（2026-09-24 补完）：
-    //   ENTER_EXIT_STAGE = 登场 400 盾 + 粉伤 CAP + 泪清零 watcher + 受击旗 watcher；
-    //   ROUND_START = 无盾回合免 PP 消耗；MOVE_RIGHT = 盾先制/水增伤/泪无视；
-    //   AFTER_ACTION×2 = 攻击后水+1 或 泪+1；ROUND_END = 受攻伤/未受分支。
+    //   ENTER_EXIT_STAGE = 登场 400 盾 + 粉伤 CAP + 阵亡清印记/用技能加水/受击旗 watcher；
+    //   ATTACK_DAMAGE×2 = 无盾免 PP 消耗；MOVE_RIGHT = 盾先制/水增伤/泪无视；
+    //   AFTER_ACTION×2 = 无盾攻击后泪+1；ROUND_END = 受攻伤/未受分支。
     // ⚠️ on_enter 必须 early=true（官方"登场时获得400点护盾"= 每次登场重发；
     //    非 early 的 ENTER_EXIT_STAGE 节点只在开局执行一次，切上场后盾不再回来
     //    ——2026-09-26 精灵王线登场语义批次统一修正，见 scenario_130 A 组）。
@@ -381,15 +417,13 @@ EffectResult soulmark_2099_arm_beilong(BattleContext* ctx, const EffectArgs& arg
                          /*once=*/false, /*early=*/true),
                         SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_2343_arm_phase_end,
                          /*once=*/false, /*early=*/false),
-                        SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_2343_round_start),
+                        SoulMarkNodeRef(State::BATTLE_FIRST_ATTACK_DAMAGE, &soulmark_2343_free_pp),
+                        SoulMarkNodeRef(State::BATTLE_SECOND_ATTACK_DAMAGE, &soulmark_2343_free_pp),
                         SoulMarkNodeRef(State::BATTLE_FIRST_MOVE_RIGHT, &soulmark_2343_move_right),
                         SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION, &soulmark_2343_after_action),
                         SoulMarkNodeRef(State::BATTLE_SECOND_AFTER_ACTION, &soulmark_2343_after_action),
                         SoulMarkNodeRef(State::BATTLE_ROUND_END, &soulmark_2343_phase_end)});
-    // 箫澈 2099（**只做悲龙之鸣——粉伤触发的那一支**）：
-    //   OPERATION_ENTER_EXIT_STAGE 注册 EVENT_TAKE_PINK_DAMAGE watcher（TEAM 永久），
-    //   判定 `ev.amount`（实际扣血）**逐段**是否 ≥300。
-    SOUL_PROGRAM(2099, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_2099_arm_beilong,
-                         /*once=*/false, /*early=*/false)});
+    SOUL_PROGRAM(2099, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_2099_arm_beilong,false,false),
+                        SoulMarkNodeRef(State::BATTLE_ROUND_END, &end2099)});
 
 }  // namespace

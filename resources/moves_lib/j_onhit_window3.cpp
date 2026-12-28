@@ -1,6 +1,7 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J32 · 受击窗响应族三 —— 84×9 / 427×20（2026-10-02，worktree ../agents/j32）
 //
-// 家族语义（effect_info 官方模板），两条都是"{0}回合内受到直接攻击 → 惩罚对手"：
+// 家族语义（effect_info 官方模板），84 为受击；427 为自己直接攻击：
 //
 // 84（arg_count=2）"{0}回合内受到物理攻击时有{1}%概率将对手麻痹"：
 //   - 受击 watcher（817 同款：EVENT_TAKE_DAMAGE、TEAM scope、InRounds {0} 回合、
@@ -13,7 +14,7 @@
 //     {0}∈{3,5}）。
 // 427（arg_count=2）"{0}回合内每次直接攻击都会使对手防御和特防{1}"：
 //   - 同款 watcher；"直接攻击"= NORMAL 红伤（每次 qualifying 独立结算 → 可叠，钳 -6）；
-//   - 弱化 = stat_drop(攻击者, 槽2/槽3, |{1}|, actor=自身)（弱化原语吃免弱——对手施加
+//   - 弱化 = stat_drop(对手, 槽2/槽3, |{1}|, actor=自身)（弱化原语吃免弱——对手施加
 //     的弱化走正规通道，actor 如实声明；全库 {1} 实载 -1，负号守卫）。
 //   - 实例：启明祝愿 26502 [3,-1]、破甲之风 21880 [3,-1]（全库 20 载体，{1} 全为 -1）。
 //
@@ -83,27 +84,22 @@ EffectResult effect_427_onhit_double_drop_window(BattleContext* ctx, const Effec
     if (!g_core || !g_core->stat_drop) {
         return EffectResult::kOk;
     }
-    const int amount = -delta;
+    // 「每次直接攻击都会使对手」没有“受到”。当招和后续主动红伤各结一次。
+    // 注册在伤害前，重复施放更新同一只精灵的截止轮，离场或断回合后失效。
+    auto& mem=ctx->getPet(self).on_stage_storage;
+    mem[42701]=ctx->roundCount+rounds;
+    mem[42702]=ctx->round_effect_valid_id[self];
+    mem[42703]=-delta;
+    ctx->rule_center_.grant_carrier(self,427,rounds,ctx->roundCount,EffectScope::ON_STAGE,ctx->round_effect_valid_id[self]);
+    if(!mem.emplace(42704,true).second)return EffectResult::kOk;
     ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
-        [self, amount](BattleContext* c, const BattleEvent& ev) {
-            if (!c || !g_core || !g_core->stat_drop) {
-                return;
-            }
-            if (ev.target != self
-                || ev.damage_kind != static_cast<int>(DamageKind::NORMAL)
-                || ev.amount <= 0) {
-                return;
-            }
-            const int attacker = ev.actor;
-            if (attacker < 0 || attacker > 1 || attacker == self) {
-                return;
-            }
-            // 防御（槽2）与特防（槽3）各降 amount（可叠，原语自钳 -6）。
-            (void)g_core->stat_drop(c, attacker, 2, amount, self);
-            (void)g_core->stat_drop(c, attacker, 3, amount, self);
-        },
-        WatcherScope::TEAM);
+        EventType::EVENT_TAKE_DAMAGE,self,ctx->roundCount,0,false,
+        [self](BattleContext* c,const BattleEvent& e){
+            if(e.actor!=self||e.target!=1-self||e.damage_kind!=int(DamageKind::NORMAL)||e.amount<=0)return;
+            auto& data=c->getPet(self).on_stage_storage;
+            if(c->roundCount>=any_int_or(data[42701])||c->round_effect_valid_id[self]!=any_int_or(data[42702]))return;
+            for(int stat:{2,3})g_core->stat_drop(c,e.target,stat,any_int_or(data[42703]),self);
+        },WatcherScope::ON_STAGE,ctx->watcher_valid_id[self],427,BattleCallbackCopy::Audited);
     return EffectResult::kOk;
 }
 

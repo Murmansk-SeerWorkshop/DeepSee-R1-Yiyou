@@ -1,3 +1,4 @@
+-- Modified by twangrbag for DeepSee R-Sim (2026).
 -- K487 · 选择期路由扩行五批：回合窗回血+血量先制族 1 行（953）（2026-11-19，
 -- worktree ~/.agent-workspaces/workspaces/sbs-local/k487，分支 feat/k487）
 -- 授权来源：E 板 K487 行明写「血量门先制+{3}（616 先例直系）」——条件先制族唯一
@@ -59,6 +60,10 @@
 
 .bail on
 BEGIN TRANSACTION;
+
+-- 同一事务重放时先移走本批四条，保留原来的 39 行精确验收，失败可整体回滚。
+DELETE FROM custom_skill_selection_routes
+WHERE effect_id IN (2025,2192,2302,2349) AND evidence LIKE 'pets-a/%';
 
 -- ═══ 扩 1 行（INSERT OR IGNORE 幂等；完整性靠目标态断言兜底）════════════════
 INSERT OR IGNORE INTO custom_skill_selection_routes
@@ -134,4 +139,10 @@ SELECT '[verify] 引用面: ' || COUNT(*) || ' 处引用 / ' || COUNT(DISTINCT m
 FROM moves m, json_each(m.side_effect) j
 WHERE j.value IN (SELECT effect_id FROM custom_skill_selection_routes);
 
+-- 固有先制必须在选择期装槽。仅取官方零参模板，运行时条件见 pets_a.cpp。
+INSERT INTO custom_skill_selection_routes(effect_id,phase,state,arg_adapter,schema_version,evidence)
+SELECT id,'selection','FIRST_MOVE_RIGHT','plain',1,'pets-a/effectInfo#' || id
+FROM effect_info WHERE id IN (2025,2192,2302,2349) AND args_num=0;
+INSERT INTO j4_selroute7_assert(ok) SELECT count(*)=43 FROM custom_skill_selection_routes;
+SELECT '[verify] pets-a routes=' || count(*) FROM custom_skill_selection_routes;
 COMMIT;

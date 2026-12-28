@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K428 · 莫缇 4923 补散批 —— 1561/1908/2121/2459 四宏落地 + 2536/2537 留续单记档
 // （看板 K428，a01-k428 2026-11-07，worktree ~/.agent-workspaces/workspaces/sbs-local/k428，
 //  分支 feat/k428；场景号段 8130-8139，场景 test/scenario/scenario_8130_moti_pool.cpp。
@@ -77,8 +78,8 @@
 //       ws.skill_power_view += 凭证值、扣 1 次（862 同款时点，d5_D21 2108 直系）。
 //       ⚠️ d5_D21 2108 只注册了 FIRST_SKILL_EFFECT 单态（后手局消费节点空跑的潜在
 //       缺口，记档）——本宏 FIRST/SECOND 双态都挂。凭证 slot 门（武装时在场槽位，
-//       换宠后非原宠不消费——"自身下{1}次使用"字面）+ tick TEAM scope（盾在宠身上
-//       活过换宠，watcher 1387 同款 TEAM；凭证武装后换宠再回仍可消费，记档）。
+//       换宠后非原宠不消费——"自身下{1}次使用"字面）+ tick TEAM scope（已获得的凭证沿用原规则；
+//       未破的盾与监听一起在离场时作废，见 Fight Lab engine.mjs 1733–39）。
 //   - 1908 受语主裁决：两分支动作都是"百分比伤害"，受益主语缺省 = **对手**——
 //     "受到X最大体力1/N的百分比伤害"句式 1416/1456 显式"使对手受到**自身**最大体力
 //     1/{0}…"（pool=自身、receiver=对手）、1095 缺省 receiver=条件主语；自身受击族
@@ -94,7 +95,7 @@
 //     粉伤通道 = deal_pink_damage(PERCENT_VALUE, 值=pool 整除分母)（917 翻案记档
 //     同式：吃百分比抗性/护罩，1236/1072/1574 同通道）。
 //   - 2121 = 1892 吸取形直系（crawford_skills.cpp:335；deal_pink_damage(FIXED)+
-//     按实际扣血 heal_amount——吸取回血与伤害落地**耦合**，不落不回，坑集 #9
+//     按应吸的量 heal_amount，坑集 #9
 //     drain_hp 无条件回血解耦坑的规避法）+ 2108/2496 AFTER_ACTION 桥（"未击败对手"
 //     须攻击结算后判，d5_D21 2108"未击败"同款桥）：
 //     · 量 = 对手最大体力×{0}/100；SKILL_EFFECT（命中分支）武装当回合 AFTER_ACTION
@@ -165,6 +166,7 @@
 //   - 1538 内核缺口（派发明示勿碰）、2536/2537 蜃都状态机（见留续单裁决）——本单未触碰。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <algorithm>
 #include <memory>
@@ -233,17 +235,16 @@ void k428_1561_wire_power_tick(BattleContext* ctx, int owner) {
                  &k428_1561_power_tick);
         auto ce = std::make_unique<ContinuousEffect>(e, st, owner, -1, ctx->roundCount);
         ce->source_id_ = 1561;
-        ce->scope_ = EffectScope::TEAM;   // 盾在宠身上活过换宠——消费 tick 同寿命
+        ce->scope_ = EffectScope::TEAM;   // 只消费已获得的凭证；未破的盾不发凭证
         ctx->register_skill_effect(st, owner, std::move(ce));
     }
 }
 
 // ═══════════════ 1561 盾破 watcher（1387 直系 + 本源盾结果口径判）═════════════
 void k428_1561_arm_break_watcher(BattleContext* ctx, int owner) {
-    if (storage_int_local(ctx, key1561(owner, 6)) == 1) {
+    if (!ctx->getPet(owner).on_stage_storage.emplace(key1561(owner, 6), 1).second) {
         return;   // 接线幂等
     }
-    set_storage_int_local(ctx, key1561(owner, 6), 1);
     ctx->event_center_.register_watcher(
         EventType::EVENT_SHIELD_BROKEN, owner, ctx->roundCount, /*duration_rounds=*/0,
         /*once=*/false,
@@ -267,7 +268,7 @@ void k428_1561_arm_break_watcher(BattleContext* ctx, int owner) {
             set_storage_int_local(c, key1561(owner, 4), 0);
             set_storage_int_local(c, key1561(owner, 5), c->on_stage[owner]);
         },
-        WatcherScope::TEAM);
+        WatcherScope::ON_STAGE, ctx->watcher_valid_id[owner]);
 }
 
 // ═══════════════ 1561 —— 双方最大体力差护盾（最高{0}）+ 破盾威力凭证 ══════════
@@ -375,20 +376,11 @@ EffectResult effect_1908_split_percent_damage(BattleContext* ctx, const EffectAr
     return EffectResult::kOk;
 }
 
-// ═══════════════ 2121 共享件：吸取尝试（1892 直系：落多少回多少，不落不回）════
+// ═══════════════ 2121 共享件：吸取尝试════
 // 返回 received（实际扣血量）。审计写入调用方负责。
 int k428_2121_attempt_drain(BattleContext* ctx, int owner, int opp, int pct) {
     const int amount = max_hp_of(ctx, opp) * pct / 100;
-    if (amount <= 0 || !g_core || !g_core->deal_pink_damage) {
-        return 0;
-    }
-    const int before = ctx->getPet(opp).hp;
-    (void)g_core->deal_pink_damage(ctx, opp, amount, DamageKind::FIXED, owner);
-    const int received = before - ctx->getPet(opp).hp;
-    if (received > 0 && g_core->heal_amount) {
-        (void)g_core->heal_amount(ctx, owner, received);   // 吸取 = 按体力实际变化回
-    }
-    return received;
+    return absorb_hp::take(ctx, owner, opp, amount, DamageKind::PERCENT_VALUE).lost;
 }
 
 // ── 2121 延续 tick（NextRounds 1 回合窗；每回合一次守卫 + slot 门 + 不要求用技）──
@@ -411,8 +403,8 @@ EffectResult k428_2121_extend_tick(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     set_storage_int_local(ctx, key2121(owner, 3), ctx->roundCount);
-    // 己方在场精灵本体门：换宠即断（slot 门）+ 原宠存活门。
-    if (ctx->on_stage[owner] != slot || ctx->getPet(owner).hp <= 0) {
+    // 破命白夜行写明己方在场精灵，延续由接替者领取（词条356、463）。
+    if (ctx->getPet(owner).hp <= 0) {
         set_storage_int_local(ctx, key2121(owner, 2), 0);
         return EffectResult::kOk;
     }
@@ -434,15 +426,16 @@ EffectResult k428_2121_extend_tick(BattleContext* ctx, const EffectArgs& args) {
     }
     set_storage_int_local(ctx, key2121(owner, 1), 0);
     // 再败再延（NextRounds 1 回合；"延续至下回合"逐次成立，记档）。
-    for (const State st :
-         {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
+    {
+        const State trigger = State::BATTLE_ROUND_END;
         Effect e(2121, 0, owner, 1, EffectArgs(std::vector<int>{owner, opp, pct, slot}),
                  &k428_2121_extend_tick);
         const int start =
             ctx->round_effect_start_round(owner, 1, EffectWindowKind::NextRounds);
-        auto ce = std::make_unique<ContinuousEffect>(e, st, owner, 1, start);
+        auto ce = std::make_unique<ContinuousEffect>(e, trigger, owner, 1, start);
         ce->source_id_ = 2121;
-        ctx->register_skill_effect(st, owner, std::move(ce));
+        ce->scope_ = EffectScope::TEAM;
+        ctx->register_skill_effect(trigger, owner, std::move(ce));
     }
     return EffectResult::kOk;
 }
@@ -484,16 +477,19 @@ EffectResult k428_2121_probe(BattleContext* ctx, const EffectArgs& args) {
     set_storage_int_local(ctx, key2121(owner, 1), 0);
     set_storage_int_local(ctx, key2121(owner, 2), 1);
     set_storage_int_local(ctx, key2121(owner, 4), slot);
+    // 本轮已尝试过。桶只检查到期上界，不能让本轮轮末提前消费次轮延续。
+    set_storage_int_local(ctx, key2121(owner, 3), ctx->roundCount);
     // 延续武装：NextRounds 1 回合（round_effect_start_round 折算，后手不少算）。
-    for (const State st :
-         {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
+    {
+        const State trigger = State::BATTLE_ROUND_END;
         Effect e(2121, 0, owner, 1, EffectArgs(std::vector<int>{owner, opp, pct, slot}),
                  &k428_2121_extend_tick);
         const int start =
             ctx->round_effect_start_round(owner, 1, EffectWindowKind::NextRounds);
-        auto ce = std::make_unique<ContinuousEffect>(e, st, owner, 1, start);
+        auto ce = std::make_unique<ContinuousEffect>(e, trigger, owner, 1, start);
         ce->source_id_ = 2121;
-        ctx->register_skill_effect(st, owner, std::move(ce));
+        ce->scope_ = EffectScope::TEAM;
+        ctx->register_skill_effect(trigger, owner, std::move(ce));
     }
     return EffectResult::kOk;
 }
@@ -580,13 +576,11 @@ EffectResult effect_2459_swap_levels_gates(BattleContext* ctx, const EffectArgs&
     }
     set_storage_int_local(ctx, key2459(owner, 2), foe_down ? 1 : 0);
     set_storage_int_local(ctx, key2459(owner, 3), self_up ? 1 : 0);
-    // 门1：对手处于能力下降 → 免疫下{0}次受到的攻击（972 直系 DAMAGE counts 票）。
+    // 门1：对手处于能力下降 → 免疫下{0}次受到的攻击（与 570 一样阻止攻击）。
     if (foe_down) {
-        ctx->grant_immunity(owner, ImmunityType::DAMAGE, coverage_all(),
-                            /*anomaly_mask=*/0, /*duration_rounds=*/0,
-                            /*source_id=*/2459, /*soul_immunity=*/false,
-                            EffectScope::ON_STAGE, /*counts=*/counts,
-                            /*source_effect_id=*/2459);
+        // 魔灵王篇 M1-3，交换后获得不可穿的次数盔。
+        g_core->seal_skill(ctx, owner, 1 - owner, 2459, false, true, counts, 0,
+                           false, -1, EffectScope::ON_STAGE, false, 100, false);
         set_storage_int_local(ctx, key2459(owner, 4), counts);
     }
     // 门2：自身处于能力提升 → 下回合攻击伤害+{1}%（NextRounds 1 回合窗，776 同式

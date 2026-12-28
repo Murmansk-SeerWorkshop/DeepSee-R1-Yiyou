@@ -1,6 +1,8 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef SBS_BATTLE_CLONE_H
 #define SBS_BATTLE_CLONE_H
 
+#include <fsm/battleFsm.h>
 #include <memory>
 #include <string>
 
@@ -54,7 +56,7 @@ private:
     BattleCloneResult submit_action(int player, BattleCloneAction action, int index, bool one_state);
     static std::unique_ptr<BattleCloneBranch> start_local(
         const SeerRobot* robots, unsigned int seed, int max_rounds,
-        bool effect_arg_fail_fast, std::string& error);
+        bool effect_arg_fail_fast, bool pvp, BattleFsm::LogMode log_mode, std::string& error);
     std::unique_ptr<Impl> impl_;
     friend class BattleClone;
     friend class LocalBattleControl;

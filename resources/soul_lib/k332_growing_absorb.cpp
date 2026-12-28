@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K332 增长吸取族 —— effect 688（1 宏 / 1 行）
 //（仙化灵龙 2974 args[9,9,3,1]；号段 4880-4889，worktree ../agents/k332，
 //  2026-10-21）
@@ -11,12 +12,13 @@
 // 实现（板行处方：K302 拆原语 + K296 账本拼装）：
 //   BATTLE_ROUND_END 桶（"战斗阶段结束"）：分子账本（plugin_storage）首挂 db[0]/
 //   db[1]（首回合吸收 1/9），每回合 += db[0]/db[1]，钳 db[2]（上限分子）；
-//   dmg = 对手 max × 分子 / db[0]（吸取不越过对手存量，K302 口径）→
+//   dmg = 对手 max × 分子 / db[0]（恢复按应吸的量，K302 口径）→
 //   deal_pink_damage(FIXED) + heal_amount 等量。boss 无效 → 节点旗。
 // 注册：SOUL_PROGRAM(688) 单节点，SOUL_PROGRAM 总数 +1（只增不改）。
 // 场景回归：test/scenario/scenario_4880_growing_absorb.cpp（号段 4880-4889）。
 
 #include "common.h"
+#include "../absorb.h"
 
 #include <primitives/battle_primitives.h>
 
@@ -65,15 +67,7 @@ EffectResult k332_688_round_end(BattleContext* ctx, const SoulNodeArgs& a) {
     num = (num + step > cap_num) ? cap_num : num + step;
     ctx->plugin_storage[key] = num;
     const int foe_max = resolve_pet_max_hp(foe);
-    int dmg = foe_max * num / denom;
-    if (dmg > foe.hp) {
-        dmg = foe.hp;   // 吸取不越过对手存量（K302 口径）
-    }
-    if (dmg <= 0) {
-        return EffectResult::kOk;
-    }
-    (void)g_core->deal_pink_damage(ctx, opp, dmg, DamageKind::FIXED, owner);
-    (void)g_core->heal_amount(ctx, owner, dmg);
+    (void)absorb_hp::take(ctx, owner, opp, foe_max * num / denom, DamageKind::PERCENT_VALUE);
     return EffectResult::kOk;
 }
 

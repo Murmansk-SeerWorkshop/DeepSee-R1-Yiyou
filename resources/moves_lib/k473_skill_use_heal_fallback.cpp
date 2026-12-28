@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K473 · 技柔回血+回退族 —— 2230×6（2026-11-17，worktree
 // ~/.agent-workspaces/workspaces/sbs-local/k473，分支 feat/k473，
 // 基点 fda62989 含 K453-K471 先例；场景 test/scenario/scenario_8600_k473.cpp，
@@ -37,19 +38,8 @@
 //
 // ══ 实现口径（套路目录 §零决策树①：同形套路照抄先例；三线拼合 2026-11-17
 //   全部 file:行 现验）══
-//   · **窗 = InRounds 族 + 当回合首跳**（K462 1855/J302 1393 定案直系：
-//     resources/moves_lib/k462_second_move_anomaly_heal_window.cpp:65-72
-//     "后手不顺延：触发点是'自己使用技能'，不是回合开始"——2230 触发点同为
-//     "使用技能"，施放本身即触发实例）：首跳=施放当回合内联回血+回退
-//     （施放本身即"使用技能"，两 movers 一致）；后续 2..{0} 回合由
-//     register_next_rounds_effect（common.h:218 显式 start=R+1）×(rounds-1)
-//     补，tick 挂 **BATTLE_FIRST/SECOND_SKILL_EFFECT 双桶**（owner=self；
-//     桶只跑行动方——K468 1457 AFTER_ACTION 双桶 52 教训同构；相对区间守卫
-//     (cast, cast+rounds-1]（K462 同款——同时挡施放回合伪进（同趟回访：
-//     cast 时点在 SKILL_EFFECT 桶执行途中注册，tick 键=(id<<32)|id 恒大于
-//     one-shot 计数键、同趟必回访，timed_bucket.cpp:28 活迭代+守卫无害）
-//     与窗后过期））。重施放 = 同 (source_id,effect_id) 键覆盖旧锚
-//     （timed_bucket.h:40 同源去重），窗口刷新不叠加。
+//   · 起点按 InRounds。首跳若在本回合，当场结算一次。后手顺延时保留完整
+//     窗长。其余各跳挂自己的 SKILL_EFFECT，排除同趟重入，同源刷新不叠加。
 //   · **触发面 = SKILL_EFFECT 桶执行本身**（每桶趟=一次技能释放：HIT/miss/
 //     SKILL_INVALID 分支 registerSkillEffects 全 true、effect.h:48 仅
 //     EFFECT_INVALID 关闸——"使用技能"口径 miss 也算，K461 1645
@@ -235,7 +225,7 @@ void k473_2230_apply_once(BattleContext* ctx, int self, int opp, int heal_denom,
 }
 
 // SKILL_EFFECT 桶 tick：相对区间守卫（K462 同款）→ 单次执行体。
-// 行参 [self, opp, heal_denom, chance, anomaly, cast_round, rounds]
+// 行参 [self, opp, heal_denom, chance, anomaly, cast_round, last_round]
 //（cast 时打包，无 owner/target 前缀）。
 EffectResult k473_2230_skill_effect_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 7) {
@@ -247,14 +237,10 @@ EffectResult k473_2230_skill_effect_tick(BattleContext* ctx, const EffectArgs& a
     const int chance = args.int_args[3];
     const int anomaly = args.int_args[4];
     const int cast_round = args.int_args[5];
-    const int rounds = args.int_args[6];
-    if (self < 0 || self > 1 || opp < 0 || opp > 1 || self == opp) {
-        return EffectResult::kOk;
-    }
-    // 相对区间守卫（J171 1462 同款）：只认 (cast, cast+rounds-1]——施放回合首跳
-    // 已落（挡同趟回访伪进），窗后过期（挡多跑）；不依赖 isExpired 的注册面下界。
-    // 门在一切 rand 消费之前：被跳过 tick 零抽（随机序列不受污染）。
-    if (ctx->roundCount <= cast_round || ctx->roundCount > cast_round + rounds - 1) {
+    const int last_round = args.int_args[6];
+    // 施放时在同一桶内新建的条目可能本趟就被再次遍历。
+    if (self < 0 || self > 1 || opp != 1 - self ||
+        ctx->roundCount <= cast_round || ctx->roundCount > last_round) {
         return EffectResult::kOk;
     }
     k473_2230_apply_once(ctx, self, opp, heal_denom, chance, anomaly);
@@ -286,18 +272,15 @@ EffectResult effect_2230_skill_use_heal_or_anomaly(BattleContext* ctx, const Eff
     set_storage_int_local(ctx, audit_key_of(k2230AuditBase, self, 5), anomaly);
     const int cast_round = ctx->roundCount;
     set_storage_int_local(ctx, audit_key_of(k2230AuditBase, self, 11), cast_round);
-    // 首跳（施放当回合：InRounds 族含当回合，施放本身即"使用技能"，K462 1855
-    // J302 1393 定案——后手不顺延，触发点是"自己使用技能"）。
-    k473_2230_apply_once(ctx, self, opp, heal_denom, chance, anomaly);
-    // 后续 2..{0} 跳（NextRounds start=R+1 显式取起；SKILL_EFFECT 双桶覆盖
-    // 先/后手两侧，桶只跑行动方；相对守卫见 tick）。
-    if (rounds > 1) {
-        for (const State st :
-             {State::BATTLE_FIRST_SKILL_EFFECT, State::BATTLE_SECOND_SKILL_EFFECT}) {
-            (void)register_next_rounds_effect(ctx, st, self, /*effect_id=*/2230, rounds - 1,
-                                              {self, opp, heal_denom, chance, anomaly,
-                                               cast_round, rounds},
-                                              &k473_2230_skill_effect_tick);
+    const int start = ctx->round_effect_start_round(self, rounds);
+    const bool immediate = start == cast_round;
+    if (immediate) k473_2230_apply_once(ctx, self, opp, heal_denom, chance, anomaly);
+    const int remaining = rounds - int(immediate);
+    if (remaining > 0) {
+        for (State st : {State::BATTLE_FIRST_SKILL_EFFECT, State::BATTLE_SECOND_SKILL_EFFECT}) {
+            register_next_rounds_effect(ctx, st, self, 2230, remaining,
+                {self, opp, heal_denom, chance, anomaly, cast_round, cast_round + remaining},
+                &k473_2230_skill_effect_tick);
         }
     }
     return EffectResult::kOk;

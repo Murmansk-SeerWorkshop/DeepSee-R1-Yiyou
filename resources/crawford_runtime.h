@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #ifndef CRAWFORD_RUNTIME_H
 #define CRAWFORD_RUNTIME_H
 
@@ -13,12 +14,10 @@
 //       soul 侧读——跨 dylib 只走 fundamental type（int 的 typeinfo 全局唯一）。
 //     - kCrawfordOnStageRuntimeKey → CrawfordRuntime（**仅 soul 侧 any_cast**；
 //       两个 RTLD_LOCAL 插件之间自定义类型 typeinfo 不统一，互读必 bad_any_cast）。
-//   ★ 跨战斗持久的监听句柄 → `ElfPet::soulmark_storage`（下场保留槽）。
 //   ★ 技能侧窗口状态（CrawfordMovesState）→ 仍走 plugin_storage（moves 侧独占）。
-//   ★ 协议II·限的"对手下次攻击 -50%" 待响应旗 → plugin_storage int 槽（跨 dylib）。
-//     **绑定克雷自身**（2026-09-20 口径）：主动切换/阵亡离场即撤销（soul 侧
-//     EVENT_SWAP / EVENT_DEATH 监听 revoke_opp_reduce），再上场不恢复；
-//     已 pending 时重复获得（超越式复读）只覆盖不叠加（moves 侧幂等）。
+//   ★ 协议II·限的"对手下次攻击 -50%" 待响应旗 → plugin_storage int 槽。
+//     绑在对手身上：记下对手当时的登场版本，对手换下即失效，克雷离场不影响；
+//     没用掉时重复获得只覆盖不叠加。
 //   ★ 不需要 CoreApi 开槽：on_stage_storage / soulmark_storage 是 ElfPet 公有成员，
 //     插件经头文件直取（canglan soulmark_storage / heal_drain on_stage_storage 同款先例）。
 #include <any>
@@ -53,22 +52,11 @@ struct CrawfordMovesState {
 // ElfPet::on_stage_storage（本次上场）：
 constexpr int kCrawfordOnStageRuntimeKey = 4644;     // CrawfordRuntime（soul any_cast）
 constexpr int kCrawfordOnStageConstructsKey = 4645;  // int 构造位图（跨 dylib）
-// ElfPet::soulmark_storage（下场保留）：
-constexpr int kCrawfordSoulmarkWatcherKey = 4646;    // EVENT_TAKE_DAMAGE 监听句柄（int）
 // plugin_storage（跨 dylib int 槽 + moves 独占结构体）：
 constexpr int kCrawfordMovesKeyBase = 4645;          // CrawfordMovesState 键 = *100 + side
 constexpr int kCrawfordPubOppReduceBase = 4644100;   // +side：限的"对手下次攻击-50%"待响应
-                                                     // +100+side：写进的减伤桶槽位（撤除用）
-
-// ── "-50%"消费监听句柄（soulmark_storage，int——跨在场保留）──
-inline int crawford_take_damage_watcher(const ElfPet& pet) {
-    auto it = pet.soulmark_storage.find(kCrawfordSoulmarkWatcherKey);
-    return it == pet.soulmark_storage.end() ? 0 : std::any_cast<int>(it->second);
-}
-
-inline void crawford_set_take_damage_watcher(ElfPet& pet, int id) {
-    pet.soulmark_storage[kCrawfordSoulmarkWatcherKey] = id;
-}
+                                                     // +100+side：对手当时的登场版本
+                                                     // +200+side：减伤条目已登记
 
 // ── 构造位图（on_stage_storage，int——跨 dylib 读写）──
 inline int crawford_constructs(const ElfPet& pet) {

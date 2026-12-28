@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J208 · 先手吸取+当回合封攻族 —— 1 宏/10 载体（2026-10-22）
 //
 // 家族语义（effect_info 模板即权威）：
@@ -7,9 +8,7 @@
 //   - SKILL_EFFECT：`acting_side_is_first(ctx)` 门（本回合先手方；J194 1295 同判据）。
 //   - 吸取半边 = drain_hp_amount(self, opp, max_hp(opp)/{0})（原语：目标掉固定伤害、
 //     actor 恢复等量；走粉伤相与 heal_impl——免粉/封回血各自生效）。
-//   - 封攻半边 = RuleCenter DAMAGE 免疫票：grant_immune(self, DAMAGE, duration=1,
-//     register=当前回合, source_effect_id=1867)——"当回合"窗口 [R,R+1)，对手本回合
-//     后续攻击的 BLOCK 相被免伤票挡下（794 回合窗同型；沧岚抑制门自动覆盖）。
+//   - 攻击方当回合不能造成攻击伤害，时点一览第18项。克制后置，四泪不穿。
 //   - 审计槽 plugin_storage[k1867AuditBase+self] = 本次吸取量（场景精确断言）。
 //
 // 载体切片（side_effect.arg_count 顺序切分，2026-10-22 脚本核算）：
@@ -53,12 +52,9 @@ EffectResult effect_1867_first_drain_seal_attack(BattleContext* ctx, const Effec
         // drain_hp = 目标掉 max_hp(target)/denom 固定伤害、actor 恢复等量（clamp 到 max_hp）。
         (void)g_core->drain_hp(ctx, self, opp, denom);
     }
-    // "当回合对手无法造成攻击伤害"：DAMAGE 免疫票（窗口 [R,R+1)，先手方本回合后续受击生效）。
-    ctx->rule_center_.grant_immune(
-        self, static_cast<int>(ImmunityType::DAMAGE), ~0ULL, /*anomaly_mask=*/0,
-        /*duration_rounds=*/1, ctx->roundCount, /*source_id=*/0, /*soul=*/false,
-        EffectScope::ON_STAGE, /*source_slot=*/-1, /*counts=*/0,
-        /*source_effect_id=*/1867);
+    // 绑在对手的可断窗口，归零由攻击管线统一处理。
+    ctx->rule_center_.grant_carrier(opp, 1867, 1, ctx->roundCount, EffectScope::ON_STAGE,
+                                    ctx->round_effect_valid_id[opp]);
     return EffectResult::kOk;
 }
 

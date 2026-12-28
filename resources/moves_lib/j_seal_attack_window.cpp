@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J183 封攻击技窗族 —— effect 1923（1 宏 / 10 技）
 //                                                                          （2026-10-07，worktree ../agents/j183）
 //
@@ -14,7 +15,7 @@
 // 实现：SKILL_EFFECT 时点 → seal_skill(attribute=false, attack=true, count=1 假值、
 //   duration_rounds=db[0]（纯回合型，695/781 形），非 hit_invalid——「无效」= 走技能无效
 //   补偿口径（chaos_sorensen 1011 属性版同通道、936/695 先例；1217/936 与 781 的
-//   命中失效分歧按 1217/936 取"无效"）。penetrable=true。
+//   命中失效分歧按 1217/936 取"无效"）。术语三 L71–73 明列为不可穿盔。
 //
 // 三查记录（2026-10-07）：①内核 grep 1923 无硬编码；②effect_info 模板即权威；
 //   ③registry.moves 无 1923、moves_lib 无 1923——真缺口。
@@ -39,7 +40,7 @@ EffectResult effect_1923_seal_attack_window(BattleContext* ctx, const EffectArgs
     }
     g_core->seal_skill(ctx, /*source=*/owner, /*target=*/target, /*effect_id=*/1923,
                        /*attribute=*/false, /*attack=*/true, /*count=*/1,
-                       /*duration_rounds=*/rounds, /*penetrable=*/true,
+                       /*duration_rounds=*/rounds, /*penetrable=*/false,
                        /*source_slot=*/-1, EffectScope::ON_STAGE,
                        /*hit_invalid=*/false, /*chance_pct=*/100,
                        /*consumed_when_pierced=*/false);

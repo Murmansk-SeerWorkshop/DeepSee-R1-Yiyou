@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 场景 8510 —— K464 两族（2166 击败恢复增益 / 1669 阵容存活数翻倍门，
 // moves_lib/k464_defeat_restore_allboost.cpp + k464_allboost_lineup_amp.cpp）
 //（2026-11-13，worktree ~/.agent-workspaces/workspaces/sbs-local/k464；号段 8510-8519）
@@ -10,9 +11,7 @@
 //     回血 = heal_max_hp_fraction（1/{0} 缺口喂，吃 HEAL_BLOCK）；全属性 = 六槽
 //     逐项 stat_change 真写；存活门 = hp<=0 早退（K453 T8413 亡语同波同款）。
 //   - 1669 = SKILL_EFFECT 立即结算；存活数 = 己方 6 槽 hp>0 计数（含自身）；
-//     线性翻倍 total = {0} + ({0}×N×{1})/100（整数除法 floor）；六槽逐项真写。
-//   - 白盒审计槽：plugin_storage 键 1021660000/1016690000 子块（与 k464_*.cpp
-//     常量手工同步）；概率类无——全部无随机精确断言。
+//     1669「效果翻倍」只翻一次，固定种子覆盖两档。
 //   - 击杀驱动 = 970/8400 同款（foe NONE 不还手 + 事前把对手在场宠 hp 直改为 1）；
 //     must_hit=1 + accuracy=100 全员钉死（命中链确定性）；暴击率全 0。
 //   - 载体共效应中和：37311 的 1208（无下降可反转 no-op）/1709（AFTER_ACTION 桥
@@ -450,82 +449,46 @@ int main() {
         std::cout << "  [T8516] 2166 跨回合不携带+生命周期 通过\n";
     }
 
-    // ══ T8517 1669 档位差分（28289 苍鹭幻翎 {0}=1,{1}=50）：存活 1..6 七档 ══
-    // total = 1 + (1×N×50)/100 → N=1..6 依次 1,2,2,3,3,4（floor 线性）。
+    // 1669「每有1只存活精灵{1}%效果翻倍」：固定种子组内逐局核对六项，再核对两档覆盖。
+    auto check_lineup = [](int skill, int n, int pct, bool guaranteed, const char* tag) {
+        bool single = false, doubled = false;
+        for (int i = 1; i <= 24; ++i) {
+            ScenarioBattle b(make_party(carrier_pet(1, "甲", skill, 300, 3000, 99999)),
+                             make_party(plain_pet(2, "敌", 100, 1, 99999)));
+            BattleContext& ctx = b.ctx();
+            ctx.seed_rng(i * 91007);
+            b.start();
+            kill_bench(b, 0, 6 - n);
+            int before[6];
+            snapshot_levels(ctx, 0, before);
+            run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::NONE, 0);
+            const bool base_only = ctx.ability_levels[0][0] == before[0] + 1;
+            const int expected = base_only && !guaranteed ? 1 : 2;
+            check_levels(ctx, 0, before, expected, tag);
+            single |= base_only;
+            doubled |= !base_only;
+            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 0)), n, "己方存活数");
+            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 1)), expected, "增益与六项一致");
+            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 2)), 1, "基础增益");
+            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 3)), pct, "每只翻倍概率");
+        }
+        CHECK(doubled, tag << " 须出现翻倍");
+        CHECK_EQ(single, !guaranteed, tag << " 未达必翻时须出现未翻倍");
+        std::cout << tag << " 技能=" << skill << " 存活=" << n
+                  << " 单倍=" << single << " 双倍=" << doubled << "\n";
+    };
+    // 辉弥天野每只20%（场景9161），三只两档、五只必翻。
+    check_lineup(27950, 3, 20, false, "T8517");
+    check_lineup(27950, 5, 20, true, "T8517");
+    // 苍鹭幻翎每只50%，一只时对手六只全活也不能令己方必翻。
     for (int n = 1; n <= 6; ++n) {
-        const int bench_dead = 6 - n;
-        const int expect = 1 + (n * 50) / 100;
-        ScenarioBattle b(make_party(carrier_pet(1, "甲", kC28289, 300, 3000, 99999)),
-                         make_party(plain_pet(2, "敌", 100, 1, 99999)));
-        b.start();
-        BattleContext& ctx = b.ctx();
-        kill_bench(b, 0, bench_dead);
-        int before[6];
-        snapshot_levels(ctx, 0, before);
-        run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::NONE, 0);
-        check_levels(ctx, 0, before, expect, "T8517");
-        CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 0)), n, "T8517 存活数读面");
-        CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 1)), expect, "T8517 实际总值");
-        CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 2)), 1, "T8517 基准={0}");
-        CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 3)), 50, "T8517 翻倍点={1}");
-        std::cout << "  [T8517 N=" << n << "] 1669 档位 total=" << expect << " 通过\n";
+        check_lineup(kC28289, n, 50, n >= 2, "T8517");
     }
-
-    // ══ T8518 1669 floor 锁与逐载体切片：27497 {1}=10 / 38322 {1}=25 / 对手面负测 ══
-    {
-        {   // {1}=10 全存活 N=6：1 + 60/100 = 1（floor 锁：ceil/四舍五入变异必红）
-            ScenarioBattle b(make_party(carrier_pet(1, "甲", kC27497, 300, 3000, 99999)),
-                             make_party(plain_pet(2, "敌", 100, 1, 99999)));
-            b.start();
-            BattleContext& ctx = b.ctx();
-            int before[6];
-            snapshot_levels(ctx, 0, before);
-            run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::NONE, 0);
-            check_levels(ctx, 0, before, 1, "T8518.a");
-            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 1)), 1, "T8518.a floor：总值仍=1");
-            std::cout << "  [T8518.a] 1669 {1}=10 floor 锁 通过\n";
-        }
-        {   // {1}=25 N=3：1 + 75/100 = 1（未过进位档）
-            ScenarioBattle b(make_party(carrier_pet(1, "甲", kC38322, 300, 3000, 99999)),
-                             make_party(plain_pet(2, "敌", 100, 1, 99999)));
-            b.start();
-            BattleContext& ctx = b.ctx();
-            kill_bench(b, 0, 3);
-            int before[6];
-            snapshot_levels(ctx, 0, before);
-            run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::NONE, 0);
-            check_levels(ctx, 0, before, 1, "T8518.b");
-            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 1)), 1, "T8518.b N=3 总值=1");
-            std::cout << "  [T8518.b] 1669 {1}=25 N=3 通过\n";
-        }
-        {   // {1}=25 N=4：1 + 100/100 = 2（恰过进位档）
-            ScenarioBattle b(make_party(carrier_pet(1, "甲", kC38322, 300, 3000, 99999)),
-                             make_party(plain_pet(2, "敌", 100, 1, 99999)));
-            b.start();
-            BattleContext& ctx = b.ctx();
-            kill_bench(b, 0, 2);
-            int before[6];
-            snapshot_levels(ctx, 0, before);
-            run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::NONE, 0);
-            check_levels(ctx, 0, before, 2, "T8518.c");
-            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 0)), 4, "T8518.c 存活数=4");
-            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 1)), 2, "T8518.c N=4 总值=2");
-            std::cout << "  [T8518.c] 1669 {1}=25 N=4 通过\n";
-        }
-        {   // 对手面负测：己方 N=1（5 替补倒）而对手 6 只全存活 → 仍只 +1
-            ScenarioBattle b(make_party(carrier_pet(1, "甲", kC28289, 300, 3000, 99999)),
-                             make_party(plain_pet(2, "敌", 100, 1, 99999)));
-            b.start();
-            BattleContext& ctx = b.ctx();
-            kill_bench(b, 0, 5);
-            int before[6];
-            snapshot_levels(ctx, 0, before);
-            run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::NONE, 0);
-            check_levels(ctx, 0, before, 1, "T8518.d");
-            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 0)), 1, "T8518.d 读面=己方 N=1");
-            std::cout << "  [T8518.d] 1669 对手面负测 通过\n";
-        }
-    }
+    // 浴血奋战每只10%，细胞分裂每只25%，按各自原文判定必翻边界。
+    check_lineup(kC27497, 6, 10, false, "T8518.a");
+    check_lineup(kC38322, 3, 25, false, "T8518.b");
+    check_lineup(kC38322, 4, 25, true, "T8518.c");
+    check_lineup(kC28289, 1, 50, false, "T8518.d");
 
     // ══ T8519 1669 镜像 + 两族键段共存 + 满级钳制 + 重复施放叠加 ══
     {
@@ -537,12 +500,13 @@ int main() {
             int before1[6];
             snapshot_levels(ctx, 1, before1);
             run_round(b, BattleFsm::ActionType::NONE, 0, BattleFsm::ActionType::SELECT_SKILL, 0);
-            check_levels(ctx, 1, before1, 4, "T8519.a 对手方 N=6 → +4");
+            // 1669「效果翻倍」六只存活也只翻一次。
+            check_levels(ctx, 1, before1, 2, "T8519.a 对手方 N=6 → +2");
             for (int i = 0; i < 6; ++i) {
                 CHECK_EQ(ctx.ability_levels[0][i], 0, "T8519.a 己方不动");
             }
             CHECK_EQ(stor(ctx, audit_key(kA1669Base, 1, 0)), 6, "T8519.a 对手方读面 N=6");
-            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 1, 1)), 4, "T8519.a 对手方总值=4");
+            CHECK_EQ(stor(ctx, audit_key(kA1669Base, 1, 1)), 2, "T8519.a 对手方总值=2");
             std::cout << "  [T8519.a] 1669 镜像 通过\n";
         }
         {   // 两族键段共存：同宠先施 38322（1669 +2）再施 37745 击败（2166 回 1/2+1）
@@ -568,8 +532,7 @@ int main() {
             CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 4)), 1, "T8519.b 1669 计数不被 2166 污染");
             std::cout << "  [T8519.b] 两族键段共存 通过\n";
         }
-        {   // 满级钳制：slot2 预置 +5 → N=4 的 +2 整笔越顶被 AT_CAP 拒（原语到顶不变更，
-            // 坑集 §1② 合法通过态）；其余槽 +2；重复施放叠加、slot2 恒 5
+        {   // 术语八 L19、28：先相加再限到 +6。+5 加 2 后到顶，再次施放仍为 +6。
             ScenarioBattle b(make_party(carrier_pet(1, "甲", kC38322, 300, 3000, 99999)),
                              make_party(plain_pet(2, "敌", 100, 1, 99999)));
             b.start();
@@ -581,20 +544,19 @@ int main() {
             run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::NONE, 0);
             for (int i = 0; i < 6; ++i) {
                 if (i == 2) {
-                    CHECK_EQ(ctx.ability_levels[0][i], 5,
-                             "T8519.c slot2 5+2 越顶 → AT_CAP 整笔拒（保持 5，合法通过态）");
+                    CHECK_EQ(ctx.ability_levels[0][i], 6, "T8519.c slot2 5+2 到上限 6");
                 } else {
                     CHECK_EQ(ctx.ability_levels[0][i], before[i] + 2, "T8519.c 其余槽 +2");
                 }
             }
             CHECK_EQ(stor(ctx, audit_key(kA1669Base, 0, 1)), 2, "T8519.c 审计总值=2（钳制不改审计）");
-            // 重复施放：其余槽再 +2 叠加、slot2 恒 5
+            // 重复施放：其余槽再 +2 叠加、slot2 恒 6
             int mid[6];
             snapshot_levels(ctx, 0, mid);
             run_round(b, BattleFsm::ActionType::SELECT_SKILL, 0, BattleFsm::ActionType::NONE, 0);
             for (int i = 0; i < 6; ++i) {
                 if (i == 2) {
-                    CHECK_EQ(ctx.ability_levels[0][i], 5, "T8519.c 重复施放 slot2 恒 5");
+                    CHECK_EQ(ctx.ability_levels[0][i], 6, "T8519.c 重复施放 slot2 恒 6");
                 } else {
                     CHECK_EQ(ctx.ability_levels[0][i], mid[i] + 2, "T8519.c 重复施放叠加");
                 }

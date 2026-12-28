@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J 组 J71 · 全属性/PP归零族 —— 2 宏/32 载体（2026-10-03，worktree ../agents/j71）
 //
@@ -9,7 +10,7 @@
 //   - 1145 = all_stats_up 双侧（common.h 同款六槽含命中，g_core->stat_change 真原语
 //     本体/视图一并同步；966 兜底/J1 1234 反向先例）。int_args=[owner,target,up]。
 //   - 912 = 负槽门（J63 431 同判据：对手六槽任一 <0）→ 随机 {0} 个技能 PP 归零
-//     （1114 同款：候选=pp>0 槽、sbs_rand 不重复抽取、直写 pp=0）。门关 → 无操作。
+//     （1114 同款：候选=pp>0 槽、sbs_rand 不重复抽取、走清空原语）。门关 → 无操作。
 //
 // 载体切片（unity 库 json_each 精确匹配 16+16 计账；两族无纯链——场景走"兄弟全实现
 // 且良性"链）：
@@ -81,7 +82,7 @@ EffectResult effect_912_drop_gate_zero_pp(BattleContext* ctx, const EffectArgs& 
     }
     for (int k = 0; k < count && !candidates.empty(); ++k) {
         const int pick = choose_skill_range(*ctx, 912, 0, owner, target, 0, static_cast<int>(candidates.size()) - 1);
-        opp_pet.skills[static_cast<std::size_t>(candidates[pick])].pp = 0;
+        (void)g_core->pp_zero_slot(ctx, target, candidates[pick], owner);
         candidates.erase(candidates.begin() + pick);
     }
     return EffectResult::kOk;

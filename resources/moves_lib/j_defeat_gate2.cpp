@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J12 · 未击败门族二 —— 964×28 / 719×28 / 920×26 / 956×24（2026-10-02，worktree ../agents/j12）
 //
 // 家族语义（effect_info 官方模板）：共同门 = "未击败对手"——击败与否在伤害落地后才可知
@@ -158,6 +159,8 @@ EffectResult j12_956_postskill_fixed_tick(BattleContext* c, const EffectArgs& a)
     if (!c || !g_core || !g_core->fixed_damage || !a.int_args || a.int_count < 3) {
         return EffectResult::kOk;
     }
+    // AFTER_ACTION 枚举时可以遇到刚插入的下一轮条目。只在指定回合结算。
+    if (a.int_count < 4 || c->roundCount != a.int_args[3]) return EffectResult::kOk;
     const int self = a.int_args[0];
     const int opp = a.int_args[1];
     const int amount = a.int_args[2];
@@ -195,10 +198,12 @@ EffectResult j12_956_postskill_arm(BattleContext* c, const EffectArgs& a) {
     if (self < 0 || self > 1 || amount <= 0) {
         return EffectResult::kOk;
     }
-    const std::vector<int> payload{self, 1 - self, amount};
+    const std::vector<int> payload{self, 1 - self, amount, c->roundCount + 1};
+    // 连续用招时先后两轮的窗口在桶内短暂共存，避免新条目覆盖待支付的上一轮。
+    const int key = kNode956Fixed + (c->roundCount & 1);
     for (const State st :
          {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_next_rounds_effect(c, st, self, kNode956Fixed, /*rounds=*/1, payload,
+        register_next_rounds_effect(c, st, self, key, /*rounds=*/1, payload,
                                     &j12_956_postskill_fixed_tick);
     }
     return EffectResult::kOk;

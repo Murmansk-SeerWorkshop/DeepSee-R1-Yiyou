@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K441 · K440 头注留档六族落地五族 + 一族排除记档（2026-11-09，worktree k441，
 // 基点 = main-local 最新含 K440 三族；registry moves=1498 / soul=411 起算）
 //
@@ -392,7 +393,7 @@ EffectResult effect_941_hp_pct_anomaly(BattleContext* ctx, const EffectArgs& arg
 // ═══════════════════════════════════════════════════════════════════════════
 // 2100 —— 自身处于护盾状态时造成的攻击伤害翻倍（零参）
 // 门 = shield_bank_.total() > 0（1487 直系判据、J53 裁定：护罩不算）；
-// 翻倍 = ws.damage_add_pct[owner] += 100（1328/d5_D6 AMP 加算直写直系）。
+// 翻倍是乘算（和 1328 同一处写法）。
 // ═══════════════════════════════════════════════════════════════════════════
 EffectResult effect_2100_shield_gate_double(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 2100, args, "需要 ctx");
@@ -406,9 +407,7 @@ EffectResult effect_2100_shield_gate_double(BattleContext* ctx, const EffectArgs
     set_storage_int_local(ctx, audit_key(k2100AuditBase, owner, 0), shield > 0 ? 1 : 0);
     set_storage_int_local(ctx, audit_key(k2100AuditBase, owner, 1), shield);
     if (shield > 0) {
-        // 翻倍 = 通用增伤 +100%（AMP 加法通道；SKILL_EFFECT 时点在伤害管线 AMP 之前，
-        // 1328 同路。damage_add_pct 按攻击方索引 → 只放大自身的攻击伤害）。
-        ctx->ws.damage_add_pct[owner] += 100.0f;
+        amp_extra(ctx, owner, 100);
         set_storage_int_local(ctx, audit_key(k2100AuditBase, owner, 2),
                               storage_int_local(ctx, audit_key(k2100AuditBase, owner, 2), 0) + 1);
     }

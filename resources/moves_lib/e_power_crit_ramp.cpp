@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // E8 · 递增/随机威力族批产（2026-09-29，工单：docs_local/docs/05-任务清单/E组批量效果工单.md E8）
 //
@@ -15,31 +16,33 @@
 // ★ 604 = `ws.skill_power_view[owner]` 变威力通道（SkillView 写入即打"变威力"标记，
 //   伤害管线前以当前状态重算覆盖，battleWorkspace.h §SkillView）。SKILL_EFFECT 时点写
 //   即惠及本次攻击（重算在时点桶之后）——与 795 递增增伤同刻。威力值 = min(rand[lo,hi]
-//   + step×(uses-1), cap)。uses 计数走 795/2396 同款 plugin_storage 每用 +1（"连续使用"
-//   不做中断清零，与 795 家族口径一致，记档）；rand 消耗一次（威力域随机，非概率事件，
+//   + step×(uses-1), cap)。同 9，换用其他技能即断连（15318）。
+//   rand 消耗一次（威力域随机，非概率事件，
 //   不走概率闸门，与伤害浮动同性质）。
-// ★ 696 = 暴击率加算通道 `ws.crit_rate_add`（百分点；"rate = base×mod + add，add>0 即
-//   引爆"，battleWorkspace.h）。★首用偏差★：暴击掷点在 query_usage ①.5，**先于**
-//   SKILL_EFFECT 效果链——本次使用的 +{0}% 落不到本次掷点（1782 有盾先制/1002 条件先制
-//   同款引擎约束，记档）。因此成长值必须跨回合持久：首次使用时挂常驻 ROUND_START 重写器
-//   （TEAM 域 + on-stage 门，duration=-1 不可断），每回合写 min(pct+step×(uses-1), cap)
-//   到 crit_rate_add（ws 每回合 reset → 重写器每回合补，58 圣光气同套路）。uses 计数
-//   plugin_storage 每用 +1；"最高概率{2}%"封顶加算份额（rate≥100 引擎侧天然必暴）。
-#include "common.h"
-
+// 696 在选择期写本次暴击率，掷点发生在命中效果前。用技事件才计次数，
+// 不把未能行动、队友或下一招计入本招。选择期路由。
+#include "limited_skill.h"
+#include <array>
 #include <memory>
 #include <vector>
 
 namespace {
 
 constexpr int k604UsesKeyBase = 94060400;   // plugin_storage：604 每用计数（按 side 偏移）
-constexpr int k696UsesKeyBase = 94069600;   // plugin_storage：696 每用计数（按 side 偏移）
-constexpr int k696ArmedKeyBase = 94069650;  // plugin_storage：696 重写器幂等键（按 side 偏移）
-
-int counter_next(BattleContext* ctx, int key) {
-    const auto it = ctx->plugin_storage.find(key);
-    const int uses = (it == ctx->plugin_storage.end() ? 0 : any_int_or(it->second)) + 1;
-    ctx->plugin_storage[key] = uses;
+// 同一方每次真正用招，skill_use_seq 递增。改用别招或换人后不得继承连用档位。
+int consecutive_uses(BattleContext* ctx, int owner) {
+    const int slot = ctx->executing_skill_slot(owner);
+    if (slot < 0 || slot >= 5) return 1;
+    const int id = ctx->getPet(owner).skills[slot].id;
+    const int seq = ctx->skill_use_seq[owner];
+    using Last = std::array<int, 3>;
+    auto& history = ctx->plugin_storage[k604UsesKeyBase + 2 + owner];
+    auto& count = ctx->plugin_storage[k604UsesKeyBase + owner];
+    const auto* prev = std::any_cast<Last>(&history);
+    if (prev && *prev != Last{ctx->watcher_valid_id[owner], id, seq - 1}) count = 0;
+    history = Last{ctx->watcher_valid_id[owner], id, seq};
+    const int uses = any_int_or(count) + 1;
+    count = uses;
     return uses;
 }
 
@@ -55,7 +58,7 @@ EffectResult effect_604_random_power_ramp(BattleContext* ctx, const EffectArgs& 
     EFFECT_ARG_GUARD(owner >= 0 && owner <= 1, 604, args, "owner 越界");
     EFFECT_ARG_GUARD(lo >= 0 && hi >= lo && step >= 0 && cap >= lo, 604, args,
                      "参数域非法（要求 0<=lo<=hi、step>=0、cap>=lo）");
-    const int uses = counter_next(ctx, k604UsesKeyBase + owner);
+    const int uses = consecutive_uses(ctx, owner);
     const int ramp = step * (uses - 1);
     int power = choose_skill_range(*ctx, 604, 0, owner, args.int_args[1], lo, hi, ChanceSingleton::SkipDraw) + ramp;
     if (power > cap) {
@@ -65,75 +68,22 @@ EffectResult effect_604_random_power_ramp(BattleContext* ctx, const EffectArgs& 
     return EffectResult::kOk;
 }
 
-// ── 696 的常驻重写器：每回合把成长值写回 crit_rate_add ────────────────────────
-EffectResult effect_696_crit_ramp_tick(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx || !args.int_args || args.int_count < 5) {
-        return EffectResult::kOk;
-    }
-    const int owner = args.int_args[0];
-    const int slot = args.int_args[1];
-    const int pct = args.int_args[2];
-    const int step = args.int_args[3];
-    const int cap = args.int_args[4];
-    if (owner < 0 || owner > 1 || slot < 0 || slot > 5) {
-        return EffectResult::kOk;
-    }
-    if (ctx->on_stage[owner] != slot) {
-        return EffectResult::kOk;   // 携带者不在场不写（crit_rate_add 是 side 级槽，别惠及队友）
-    }
-    const auto it = ctx->plugin_storage.find(k696UsesKeyBase + owner);
-    const int uses = it == ctx->plugin_storage.end() ? 0 : any_int_or(it->second);
-    if (uses <= 0) {
-        return EffectResult::kOk;
-    }
-    ctx->ws.crit_rate_add[owner] +=
-        static_cast<float>(std::min(pct + step * (uses - 1), cap));
-    return EffectResult::kOk;
-}
-
-// ── 696 —— 暴击率成长（每次使用递增，跨回合持久）──────────────────────────────
 EffectResult effect_696_crit_rate_ramp(BattleContext* ctx, const EffectArgs& args) {
-    EFFECT_ARG_GUARD(ctx != nullptr, 696, args, "需要 ctx");
-    EFFECT_ARG_GUARD(args.int_count >= 5, 696, args, "需要 [owner,target,pct,step,cap]");
-    const int owner = args.int_args[0];
-    const int pct = args.int_args[2];
-    const int step = args.int_args[3];
-    const int cap = args.int_args[4];
-    EFFECT_ARG_GUARD(owner >= 0 && owner <= 1, 696, args, "owner 越界");
-    EFFECT_ARG_GUARD(pct >= 0 && step >= 0 && cap >= 0, 696, args, "参数域非法");
-    (void)counter_next(ctx, k696UsesKeyBase + owner);   // 每用 +1（重写器现读现写）
-    // 常驻重写器（每侧只挂一次；携带者槽位捕获，on-stage 门在 tick 内判）。
-    const int armed_key = k696ArmedKeyBase + owner;
-    if (ctx->plugin_storage.count(armed_key)) {
-        return EffectResult::kOk;
-    }
-    ctx->plugin_storage[armed_key] = 1;
-    int slot = -1;
-    for (int i = 0; i < 6; ++i) {
-        for (const Skills& s : ctx->seerRobot[owner].elfPets[i].skills) {
-            if (s.rawEffectRecords.end()
-                != std::find_if(s.rawEffectRecords.begin(), s.rawEffectRecords.end(),
-                                [](const official_data::SkillEffectRecord& r) {
-                                    return r.effect_id == 696;
-                                })) {
-                slot = i;
-                break;
-            }
-        }
-        if (slot >= 0) {
-            break;
-        }
-    }
-    if (slot < 0) {
-        return EffectResult::kOk;
-    }
-    Effect e(696, 0, owner, -1, EffectArgs(std::vector<int>{owner, slot, pct, step, cap}),
-             &effect_696_crit_ramp_tick);
-    auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_ROUND_START, owner,
-                                                 /*duration=*/-1, ctx->roundCount);
-    ce->source_id_ = 696;
-    ce->scope_ = EffectScope::TEAM;   // 活过换宠；duration<0 不可被断回合
-    ctx->register_skill_effect(State::BATTLE_ROUND_START, owner, std::move(ce));
+    EFFECT_ARG_GUARD(args.int_count >= 5, 696, args, "缺首发、步长、上限");
+    const int s = args.int_args[0], slot = ctx->roundChoice[s][1];
+    if (slot < 0 || slot >= 5) return EffectResult::kOk;
+    const int move = ctx->getPet(s).skills[slot].id;
+    const int key = 94069600 + move;
+    const int uses = any_int_or(ctx->getPet(s).on_stage_storage[key]);
+    const int rate = std::min(args.int_args[2] + uses * args.int_args[3], args.int_args[4]);
+    ctx->ws.crit_rate_add[s] += rate;
+    limited_skill::watch(ctx,s,696,EventType::EVENT_SKILL_USED,WatcherScope::ON_STAGE,1,
+        [s,move,key](BattleContext* c,const BattleEvent& ev) {
+            if (ev.actor != s || ev.skill_id != move) return false;
+            auto& count = c->getPet(s).on_stage_storage[key];
+            count = any_int_or(count) + 1;
+            return true;
+        });
     return EffectResult::kOk;
 }
 

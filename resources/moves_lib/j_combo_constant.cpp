@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J314 · 连击无参常量族 ride —— 1608 / 1609 / 1610（2026-10-29，worktree ../agents/j314）
 // J326 头注校正（2026-11-05）：主干来源由「内核常量旁路」改为「DB 行参+规则表」，
 //   rider 算法一字不动（J326 仅同步注释；本文件三个函数体 J314 原样）。
@@ -18,8 +19,8 @@
 //       tick → effect_move_right_priority_bonus（843/499 先制通道，common.h 共享体）；
 //       preemptive_level 在 MOVE_RIGHT memset 后写，下一回合首手判定即读它）
 //     1609 布布犬：下回合自身**攻击**造成的伤害翻倍（631 直系：NextRounds(1) ROUND_START
-//       tick → ws.damage_add_pct[owner] += 100——「双倍/翻倍」= 通用增伤 +100%，
-//       193/890 同通道；damage_add_pct 是 **owner 造成伤害** 的 AMP 通道
+//       tick → amp_extra(ctx, self, 100)——「双倍/翻倍」= 非通用增伤，独立 ×2，
+//       193/890 同通道；这是 **owner 造成伤害** 的 AMP_EXTRA 通道
 //       （bucket_owner==attackerId 才生效），ws 每回合 reset 天然单回合有效）
 //     1610 布布熊：下回合**对手**属性技能失效     （1438/K311 直系：seal_skill(
 //       source=owner, target=对手, attribute=true, attack=false, count=0（不限次数）,
@@ -50,7 +51,7 @@
 // 先例：970（NextRounds MOVE_RIGHT 先制 tick，j_reversal_misc_gates）、631（NextRounds
 //   ROUND_START 增伤 tick，j_cure_next_amp）、1438（seal_skill 属性封窗，
 //   j_negative_seal_attribute）、K311 323（封属=SEAL_ATTRIBUTE+补偿口径，soul_lib）、
-//   193（「双倍」=damage_add_pct+100，j_status_double_damage）。
+//   193（「双倍」=乘算，j_status_double_damage）。
 // 场景回归：test/scenario/scenario_7480_combo_constant.cpp（号段 7480-7489）+
 //   test/scenario/scenario_7910_combo_rules_data.cpp（J326 行参/规则/覆盖/禁用/负测，7910-7919）。
 
@@ -67,7 +68,7 @@ EffectResult j314_1609_amp_tick(BattleContext* ctx, const EffectArgs& args) {
     if (self < 0 || self > 1) {
         return EffectResult::kOk;
     }
-    ctx->ws.damage_add_pct[self] += 100.0f;   // 翻倍 = 通用增伤 +100%（193/890 通道）
+    amp_extra(ctx, self, 100);
     return EffectResult::kOk;
 }
 

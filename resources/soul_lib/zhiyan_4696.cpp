@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 绮影罗心·织焰 4696 魂印 —— 烧伤换血
 //
 // 官方魂印（effect_icon 2300）：
@@ -16,6 +17,7 @@
 //     （走 heal 原语：吃封回血——包括希拓烧伤锁疗的封锁）。
 //   ★ (boss无效)：引擎暂无 boss 概念，不设例外。
 #include "common.h"
+#include "../swarm66A.h"
 #include <effects/burn_perception.h>
 #include "../burn_trio_runtime.h"
 
@@ -45,6 +47,7 @@ bool opponent_used_skill(const BattleContext* ctx, int side) {
 
 // ── 换血本体：双方任意一方处于（有效）烧伤 → 交换体力值百分比 ──
 void zhiyan_swap_hp(BattleContext* ctx, int side) {
+    if(stars66::frostArmor(ctx,1-side))return;
     const int opp = 1 - side;
     if (!is_burn_effective(ctx, side) && !is_burn_effective(ctx, opp)) {
         return;

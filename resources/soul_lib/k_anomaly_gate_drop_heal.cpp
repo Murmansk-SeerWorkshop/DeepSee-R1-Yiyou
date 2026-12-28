@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K373 异常门降属+已损恢复+动态概率威力翻倍族 —— effect 856（1 宏 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 856，2026-10-24）：
@@ -128,7 +129,7 @@ EffectResult k856_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             if (it == c->plugin_storage.end() || any_int_or(it->second, 0) != 1) {
                 return;   // 本回合回合开始时自身无异常 → 门闭
             }
-            d.final = d.final * (100 - reduce_pct) / 100;
+            d.reduce_extra(reduce_pct);
         });
     return EffectResult::kOk;
 }

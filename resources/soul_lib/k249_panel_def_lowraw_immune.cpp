@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K249 · 面板双防+低伤门免异常族 —— effect 775（1 宏 1 行）
 //                                                            （2026-10-13，夜跑 k-prod-6，worktree ../agents/k249）
 //
@@ -12,8 +13,7 @@
 //     权威基线直加）；
 //   - 低伤门免异常 = EVENT_TAKE_DAMAGE watcher arm-once（K1 766 门：ev.actor==own +
 //     ATTACK_DAMAGE 时点）→ ws.raw_attack_damage < db[1] → grant_immunity(ANOMALY,
-//     mask 0=全异常, duration 2, ON_STAGE)——⚠️ 时长校准（K245 记档：duration 计入
-//     施加当回合）：AFTER_ACTION 施加、duration 2 → 覆盖下回合（R1 末授予 → R2 有效）；
+//     mask 0=全异常，下回合单轮窗口）。
 //   - raw 台账 = ws.raw_attack_damage（"攻击技能造成的伤害"，K1 766 同源）；
 //   - tips 无 boss 子句，不做 boss 门（记档）。
 //
@@ -25,6 +25,7 @@
 // 场景回归：test/scenario/scenario_3990_panel_def_lowraw_immune_775.cpp（号段 3990-3999）。
 
 #include "common.h"
+#include "next_round_immunity.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -129,12 +130,7 @@ EffectResult soulmark_775_arm(BattleContext* ctx, const EffectArgs& args) {
             if (raw < 0 || raw >= raw_gate) {
                 return;   // 低伤门：raw < db[1]（严格小于）
             }
-            // duration 2 = 计入施加当回合（K245 记档）→ 覆盖下回合
-            wctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(),
-                                 /*anomaly_mask=*/0, /*duration_rounds=*/2,
-                                 /*source_id=*/kMark, /*soul_immunity=*/false,
-                                 EffectScope::ON_STAGE, /*counts=*/0,
-                                 /*source_effect_id=*/kMark, ImmunityTier::Modern);
+            grant_next_anomaly_immunity(wctx, owner, 1, kMark, kMark, false);
         },
         WatcherScope::TEAM);
     return EffectResult::kOk;

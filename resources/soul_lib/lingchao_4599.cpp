@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 灵巢之主·索杰德尔 4599 —— 命起/魂落 标记机 + 击败转移族（完整版）
 //
 // 官方魂印（4399 图鉴问答页 pet_id 4599；机制解析 = 语料 idx=389）：
@@ -12,21 +13,10 @@
 //      命起则恢复所有技能1点PP值，层数相等时己方免疫下次受到的异常状态
 //   ④ 击败对手时，对手下场后所处的异常状态、能力下降状态转移给下只出战精灵
 //
-// 实现口径（2026-09-20，机制解析 idx=389 逐条对过）：
-//   - 层数存宿主 soulmark_storage（下场保留）；**阵亡即丢**（idx=389 #1：被穿死后复活
-//     层数清零，0 威力技能可再拿——EVENT_DEATH watcher 清零）。
-//   - 威力阈值 = 40 ×（命起+魂落）——两条标记各写"+40 威力阈值"，和恒 4 → 恒 160。
-//     「免疫威力低于 n 的攻击」的 n 取它（idx=389 #3：实际是当回合免疫威力低于阈值的
-//     攻击，且**补偿盔可被穿盔响应**——引擎 BLOCK 条目按面板威力判，穿盔穿透近似 v1）。
-//   - ②触发面板威力判据同 2212/854 口径（roundChoice 取技能、变威力看视图不看条件）；
-//     「未触发」判定沿用米斯蒂克拍板口径：落对手身上或弹回自己身上落了都算触发。
-//   - ③④互斥于击败归因（find_defeated_foe_slot）；③额外要求对手未死亡（#4）。
-//   - ④转移：**裸施加**（apply_anomaly_raw，免控/免弱/抗性全穿——「转移不属于赋予」）、
-//     剩余回合照搬、**剩余 <1 的 1 回合族不吃到**（#5：检测靠后）。
-//   - 出战免疫的"上只精灵下场时异常"快照：死亡路径走 EVENT_DEATH（清异常前，精确）；
-//     主动切换路径走回合末采样（换宠发生在操作阶段，异常自回合末不变）。
-// 待做：第五技能（交换层数/未击败变威力/先制）属 moves_lib 技能线。
+// effect_des 241/242；灵巢篇 实测。
+// 攻防分别按魂落、命起计，进攻在技能后，防守在命中前。平层免疫可传。
 #include "../lingchao_layers.h"
+#include "../moves_lib/add09_carrier.h"
 
 #include "common.h"
 
@@ -46,11 +36,6 @@ constexpr int kMingqiKey = kLingchaoMingqiKey;   // 宿主 storage：命起层�
 constexpr int kHunluoKey = kLingchaoHunluoKey;   // 宿主 storage：魂落层数
 constexpr int kArmGuardKey = 990459923;      // plugin_storage[+side]：arm/watcher/block 接线守卫
 constexpr int kLastAnomaliesKey = 990459925; // plugin_storage[+side]：上只己方宠异常快照
-constexpr int kArmorRoundKey = 990459927;    // plugin_storage[+side]：补偿盔生效回合
-constexpr int kArmorThresholdKey = 990459928;
-// 弹控睡眠打醒旗：命起分支 REFLECTED 且弹上了自己 → 盔拦下这一击时把灵巢的睡眠清掉
-// （plugin_storage[+灵巢方] = 生效回合）。
-constexpr int kArmorWakeKey = 990459929;// plugin_storage[+side]：补偿盔威力阈值
 constexpr int kTransferPendingBase = 990459931; // +foe：击败转移挂账
 constexpr int kTransferWatchBase = 990459941;   // +foe：转移 watcher 旗
 
@@ -72,41 +57,10 @@ void set_layers(BattleContext* ctx, int side, int slot, int mingqi, int hunluo) 
     storage[kHunluoKey] = hunluo;
 }
 
-int power_threshold(BattleContext* ctx, int side, int slot) {
-    return kThresholdPerLayer
-         * (get_layers(ctx, side, slot, kMingqiKey) + get_layers(ctx, side, slot, kHunluoKey));
-}
-
-// 宿主定位（任一侧；只剔消逝、阵亡照算）+ 在场门（他在场才有 ②③ 的行为；arm 是 ROSTER 不受此限）。
-int host_slot_of(BattleContext* ctx, int side) {
-    for (int slot = 0; slot < 6; ++slot) {
-        if (ctx->seerRobot[side].elfPets[slot].soulMark.id == kLingchaoMarkId) {
-            return slot;
-        }
-    }
-    return -1;
-}
-
-// 灵巢所在方（-1 = 双方背包都没有他）。
-int lingchao_side_of(BattleContext* ctx) {
-    for (int side = 0; side <= 1; ++side) {
-        if (host_slot_of(ctx, side) >= 0) {
-            return side;
-        }
-    }
-    return -1;
-}
-
-// 「未触发」判定（2026-09-20 用户口径修正）：**只看对手最终状态**——对手身上最终有睡眠
-// 才算触发。REFLECTED（弹控把睡眠弹给灵巢自己）一律算未触发 → 上盔；且弹上去的睡眠会
-// 随"对手攻击打到盔上"被打醒（BLOCK 条目的 wake 逻辑，见 kArmorWakeKey）。
-// 免控/抗性挡下同理 = 未触发。
 bool sleep_landed(BattleContext* ctx, int foe_side, int actor, ApplyAnomalyResult r) {
     (void)ctx;
     (void)actor;
-    return r == ApplyAnomalyResult::SUCCESS || r == ApplyAnomalyResult::REPLACED_EXISTING
-        || r == ApplyAnomalyResult::DURATION_EXTENDED
-        || r == ApplyAnomalyResult::CONVERTED;
+    return anomaly_triggered(r);
 }
 
 // 施加睡眠（正常通道）并返回是否落上。
@@ -177,13 +131,8 @@ EffectResult soulmark_4599_arm(BattleContext* ctx, const EffectArgs& args) {
             }
             const int side = ev.target;
             const int slot = wctx->find_mark_in_roster(side, kLingchaoMarkId);
-            if (slot < 0) {
-                return;
-            }
-            // 阵亡即丢（复活的 0 威力技能再拿，第五技能线待做）。
-            set_layers(wctx, side, slot, 0, 0);
-            // 死亡快照：己方这只宠下场时的异常（转给出战免疫用）。
-            if (wctx->on_stage[side] == slot) {
+            if (slot < 0 || (ev.slot >= 0 && ev.slot != wctx->on_stage[side])) return;
+            {
                 std::vector<int> ids;
                 for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
                     if (g_core && g_core->has_active_anomaly
@@ -197,131 +146,37 @@ EffectResult soulmark_4599_arm(BattleContext* ctx, const EffectArgs& args) {
         WatcherScope::TEAM);
 
     // ② 命起补偿盔：当回合免疫威力 < 阈值 的攻击（BLOCK 阶段条目，面板威力判）。
-    ctx->register_damage_effect(
-        DamagePhase::BLOCK, owner, DamageEffectCategory::BLOCK,
-        [](BattleContext* c, int bucket_owner) {
-            if (!c || bucket_owner < 0 || bucket_owner > 1) {
-                return;
-            }
-            DamageSnapshot& d = c->resolvedDamage;
-            if (d.defenderId != bucket_owner || d.attackerId < 0 || d.attackerId > 1) {
-                return;
-            }
-            auto rd = c->plugin_storage.find(kArmorRoundKey + bucket_owner);
-            if (rd == c->plugin_storage.end()
-                || any_int_or(rd->second) != c->roundCount) {
-                return;   // 盔不在本回合
-            }
-            // 面板威力 < 阈值才挡（变威力改视图，条件看面板——854/2212 口径）。
-            auto th = c->plugin_storage.find(kArmorThresholdKey + bucket_owner);
-            if (th == c->plugin_storage.end()) {
-                return;
-            }
-            const int idx = c->roundChoice[d.attackerId][1];
-            if (idx < 0 || idx >= static_cast<int>(c->getPet(d.attackerId).skills.size())) {
-                return;
-            }
-            if (c->getPet(d.attackerId).skills[static_cast<std::size_t>(idx)].power
-                >= any_int_or(th->second)) {
-                return;
-            }
-            // 弹控反射的睡眠：攻击打到盔上 → 灵巢被打醒（end_round=当前回合 → 立即失效）。
-            // ⚠️ 放在伤害门前：0 威力攻击 final=0 也算"打到盔上"，官方口径照醒。
-            auto wk = c->plugin_storage.find(kArmorWakeKey + bucket_owner);
-            if (wk != c->plugin_storage.end()
-                && any_int_or(wk->second) == c->roundCount && g_core
-                && g_core->set_abnormal_status_end_round) {
-                g_core->set_abnormal_status_end_round(
-                    c, bucket_owner, static_cast<int>(AbnormalStatusId::Sleep), c->roundCount);
-                c->plugin_storage.erase(wk);
-            }
-            if (!d.isRed || d.final <= 0) {
-                return;
-            }
-            d.base = 0;
-            d.afterAdd = 0;
-            d.afterMul = 0;
-            d.final = 0;
-        });
-
     return EffectResult::kOk;
 }
 
-// ── ② 命中前判定（FIRST/SECOND_BEFORE_SKILL_HIT，STAGE）──────────
-// 官方口径（idx=389 #2）：本效果在对方技能**命中时之前**触发——"先结算睡眠，再结算
-// 霍光第五效果"。所以判定挂命中前时点：对手选完技能、威力已可知，睡眠经施加原语在
-// 命中前落地；失败（免控/抗性/弹回未落）→ 立即注册当回合补偿盔，BLOCK 条目拦下这一击。
-// 睡眠若落在对手出手流程内，行动开始时的控制判定已过 → 本回合照常出手、睡眠影响后续
-// 回合（引擎控制检查在 ACTION_START，2026-09-20 用户问询确认）。
-EffectResult soulmark_4599_power_gate(BattleContext* ctx, const EffectArgs& args) {
-    if (!ctx) {
+// 镜像节点挂在攻击方，宿主自己的节点只在行动后运行。两边都带灵巢也不会混用层数。
+EffectResult soulmark_4599_power_gate(BattleContext* c,const EffectArgs& a) {
+    const int s=resolve_owner_from_args(c,a), slot=resolve_subject_slot_from_args(a);
+    if(s<0 || s>1 || slot<0 || c->on_stage[s]!=slot || c->getPet(s).hp<=0)
         return EffectResult::kOk;
-    }
-    const int owner = resolve_owner_from_args(ctx, args);
-    const int self_slot = resolve_subject_slot_from_args(args);
-    if (owner < 0 || owner > 1 || self_slot < 0 || ctx->on_stage[owner] != self_slot) {
+    const int t=1-s;
+    const bool defend=c->currentState==State::BATTLE_FIRST_BEFORE_SKILL_HIT ||
+                      c->currentState==State::BATTLE_SECOND_BEFORE_SKILL_HIT;
+    const int mover=defend?t:s, index=c->roundChoice[mover][1];
+    if(index<0 || index>=5 || c->roundChoice[mover][0]!=1 ||
+       (!defend && !c->ws.skill_used[s]))return EffectResult::kOk;
+    const auto& move=c->getPet(mover).skills[index];
+    const int mq=get_layers(c,s,slot,kMingqiKey),hl=get_layers(c,s,slot,kHunluoKey);
+    const int layers=defend?mq:hl;
+    if(move.type==SkillType::Attribute || layers<=0 || move.power>layers*kThresholdPerLayer)
         return EffectResult::kOk;
-    }
-    // 当前出手方 = 本条命中前时点所属出手流程的 mover。
-    int mover;
-    if (ctx->currentState == State::BATTLE_FIRST_BEFORE_SKILL_HIT) {
-        mover = ctx->is_second_mover(0) ? 1 : 0;
-    } else {
-        if (ctx->is_second_mover(0) == ctx->is_second_mover(1)) {
-            return EffectResult::kOk;   // 先手权未结算：无第二动流程
-        }
-        mover = ctx->is_second_mover(0) ? 0 : 1;
-    }
-    const bool self_attacking = (mover == owner);
-    // 只认攻击技能 + 面板威力 ≤ 0（2212/854 口径：变威力改视图，条件看面板）。
-    // ⚠️ 这里**不能读 ws.skill_type_view**——它是命中时才物化的（`ON_SKILL_HIT` 写完，
-    //    命中前时点仍是上一回合/默认值），会把属性技（如命诞如虚）误判成攻击技，
-    //    进而错误触发魂落分支（2026-09-20 场景 101 B 组实测踩到）。读**技能静态类型**。
-    const int idx = ctx->roundChoice[mover][1];
-    if (idx < 0 || idx >= static_cast<int>(ctx->getPet(mover).skills.size())) {
-        return EffectResult::kOk;
-    }
-    const Skills& used = ctx->getPet(mover).skills[static_cast<std::size_t>(idx)];
-    if (used.type == SkillType::Attribute || used.power > 0) {
-        return EffectResult::kOk;
-    }
-
-    const int mingqi = get_layers(ctx, owner, self_slot, kMingqiKey);
-    const int hunluo = get_layers(ctx, owner, self_slot, kHunluoKey);
-    const int foe = 1 - owner;
-
-    if (!self_attacking) {
-        // 命起分支：命起-1 → 睡眠 → 未触发则当回合盔（阈值 40×层和）。
-        if (mingqi <= 0) {
-            return EffectResult::kOk;
-        }
-        set_layers(ctx, owner, self_slot, mingqi - 1, kLayerSum - (mingqi - 1));
-        if (!try_sleep(ctx, mover, owner)) {
-            ctx->plugin_storage[kArmorRoundKey + owner] = ctx->roundCount;
-            ctx->plugin_storage[kArmorThresholdKey + owner] =
-                power_threshold(ctx, owner, self_slot);
-            // 弹控把睡眠弹给了灵巢自己 → 盔拦下这一击时打醒他（对手最终没睡 = 未触发）。
-            if (g_core && g_core->has_active_anomaly
-                && g_core->has_active_anomaly(ctx, owner,
-                                              static_cast<int>(AbnormalStatusId::Sleep))) {
-                ctx->plugin_storage[kArmorWakeKey + owner] = ctx->roundCount;
-            }
-        }
-    } else {
-        // 魂落分支：魂落-1 → 睡眠 → 未触发则粉 1/3 最大体力。
-        if (hunluo <= 0) {
-            return EffectResult::kOk;
-        }
-        set_layers(ctx, owner, self_slot, kLayerSum - (hunluo - 1), hunluo - 1);
-        if (!try_sleep(ctx, foe, owner) && g_core && g_core->deal_pink_damage) {
-            const int max_hp = resolve_pet_max_hp(ctx->getPet(foe));
-            g_core->deal_pink_damage(ctx, foe, max_hp / 3, DamageKind::PERCENT_VALUE, owner);
-        }
+    const int next=mq+(defend?-1:1);
+    set_layers(c,s,slot,next,kLayerSum-next);
+    if(c->getPet(t).hp<=0 || try_sleep(c,t,s))return EffectResult::kOk;
+    if(defend){
+        c->rule_center_.grant_seal(s,slot,kLingchaoMarkId,t,SealKind::SEAL_ATTACK,
+            0,1,true,EffectScope::ON_STAGE,nullptr,c->round_effect_valid_id[s],false,c->roundCount);
+    }else{
+        g_core->deal_pink_damage(c,t,resolve_pet_max_hp(c->getPet(t))/3,DamageKind::PERCENT_VALUE,s);
     }
     return EffectResult::kOk;
 }
 
-// ── ① 出战免疫（early+STAGE 登场节点）：2 回合免疫"己方上只精灵下场时所处的异常" ──
 EffectResult soulmark_4599_enter_immunity(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -399,12 +254,7 @@ EffectResult soulmark_4599_not_defeat(BattleContext* ctx, const EffectArgs& args
         g_core->heal_amount(ctx, owner, max_hp / 4);
     }
     if (hunluo >= mingqi) {
-        ElfPet& self = ctx->seerRobot[owner].elfPets[self_slot];
-        for (Skills& s : self.skills) {
-            if (s.pp >= 0) {
-                s.pp += 1;   // 恢复所有技能 1 点 PP（-1 = 无限制，跳过）
-            }
-        }
+        g_core->pp_restore(ctx,owner,1,false);
     }
     if (mingqi == hunluo) {
         // 己方免疫下次受到的异常状态（次数型次免，命中一次消费）。
@@ -412,7 +262,7 @@ EffectResult soulmark_4599_not_defeat(BattleContext* ctx, const EffectArgs& args
         //    撞键会互相覆盖（次免 counts=1 vs 出战免疫窗口票是两笔并存的账）。
         ctx->grant_immunity(owner, ImmunityType::ANOMALY, coverage_all(), /*anomaly_mask=*/0,
                             /*duration_rounds=*/0, /*source_id=*/45990001,
-                            /*soul_immunity=*/false, EffectScope::ON_STAGE, /*counts=*/1,
+                            /*soul_immunity=*/false, EffectScope::TEAM, /*counts=*/1,
                             /*source_effect_id=*/45990001);
     }
     return EffectResult::kOk;
@@ -464,8 +314,9 @@ EffectResult soulmark_4599_defeat_transfer(BattleContext* ctx, const EffectArgs&
         ctx->plugin_storage[flag_key] = true;
         ctx->event_center_.register_watcher(
             EventType::EVENT_ENTER_STAGE, foe, ctx->roundCount,
-            /*duration_rounds=*/0, /*once=*/true,
-            [](BattleContext* wctx, const BattleEvent& ev) {
+            /*duration_rounds=*/0, /*once=*/false,
+            [foe](BattleContext* wctx, const BattleEvent& ev) {
+                if(ev.actor!=foe)return;
                 if (!wctx) {
                     return;
                 }
@@ -482,7 +333,7 @@ EffectResult soulmark_4599_defeat_transfer(BattleContext* ctx, const EffectArgs&
                 }
                 DefeatTransfer pending = std::any_cast<DefeatTransfer&>(it->second);
                 wctx->plugin_storage.erase(it);
-                wctx->plugin_storage.erase(kTransferWatchBase + foe_side);
+
 
                 if (!g_core) {
                     return;
@@ -507,12 +358,12 @@ SOUL_PROGRAM(kLingchaoMarkId,
              {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_4599_arm,
                               /*once=*/false, /*early=*/false, SoulScope::ROSTER),
               SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_4599_enter_immunity,
-                              /*once=*/false, /*early=*/true, SoulScope::STAGE),
+                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_ROUND_END, &soulmark_4599_sample_anomalies,
                               /*once=*/false, /*early=*/false, SoulScope::ROSTER),
-              SoulMarkNodeRef(State::BATTLE_FIRST_BEFORE_SKILL_HIT, &soulmark_4599_power_gate,
+              SoulMarkNodeRef(State::BATTLE_FIRST_AFTER_ACTION, &soulmark_4599_power_gate,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
-              SoulMarkNodeRef(State::BATTLE_SECOND_BEFORE_SKILL_HIT, &soulmark_4599_power_gate,
+              SoulMarkNodeRef(State::BATTLE_SECOND_AFTER_ACTION, &soulmark_4599_power_gate,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_OPPONENT_DEFEAT_STATUS, &soulmark_4599_not_defeat,
                               /*once=*/false, /*early=*/false, SoulScope::STAGE),

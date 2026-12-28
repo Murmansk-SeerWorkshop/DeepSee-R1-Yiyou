@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J274 · 回合效果被消除减伤窗族 —— 1 宏/9 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -27,13 +28,14 @@
 // 场景回归：test/scenario/scenario_6070_break_effect_reduce_window.cpp（号段 6070-6079）。
 
 #include "common.h"
+#include "limited_skill.h"
 
 namespace {
 
 constexpr int kBreakBase = 991886000;   // +owner：断回合触发次数
 constexpr int kPctBase = 991886100;     // +owner：最近一次减伤百分比
 
-// ── 1886 第二跳：R+1 ROUND_START 写加算减伤槽（首空槽；正值=减伤）──
+// ── 1886 第二跳：R+1 ROUND_START 写乘算减伤槽（首空槽；正值=减伤）──
 EffectResult j274_reduce_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 2) {
         return EffectResult::kOk;
@@ -43,7 +45,7 @@ EffectResult j274_reduce_tick(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1 || pct < 0) {
         return EffectResult::kOk;
     }
-    int(&slots)[4] = ctx->ws.damage_reduce_add[owner];
+    int(&slots)[4] = ctx->ws.damage_reduce_mul[owner];   // 原文「额外减少」
     for (int i = 0; i < 4; ++i) {
         if (slots[i] == 0) {
             slots[i] = pct;
@@ -72,8 +74,8 @@ EffectResult effect_1886_break_effect_reduce_window(BattleContext* ctx,
 
     ctx->plugin_storage[kBreakBase + self] = 0;
     ctx->plugin_storage[kPctBase + self] = pct;
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_BREAK, self, ctx->roundCount, rounds, /*once=*/false,
+    // “自身”只覆盖这一次在场；被断事件本身必须能到达监听。
+    limited_skill::during(ctx, self, 1886, EventType::EVENT_BREAK, rounds,
         [self, next_rounds, pct](BattleContext* c, const BattleEvent& ev) {
             if (!c || ev.target != self) {
                 return;   // 只认"自身回合类效果被消除"
@@ -81,10 +83,10 @@ EffectResult effect_1886_break_effect_reduce_window(BattleContext* ctx,
             const int prev = any_int_or(c->plugin_storage[kBreakBase + self]);
             c->plugin_storage[kBreakBase + self] = prev + 1;
             c->plugin_storage[kPctBase + self] = pct;
-            register_next_rounds_effect(c, State::BATTLE_ROUND_START, self, 1886,
+            register_next_rounds_effect(c, State::BATTLE_ROUND_START, 1 - self, 1886,
                                         next_rounds, {self, pct}, &j274_reduce_tick);
         },
-        WatcherScope::TEAM);
+        /*breakable=*/false);
     return EffectResult::kOk;
 }
 

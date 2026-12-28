@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // 涂蝶 4861 —— 魂印「幕」系统（2026-09-22，登场先后批次任务 C）
 //
 // 官方文本（4399 图鉴 1009543 = DB effect_icon 2046 / effect 2468，两源一致）：
@@ -7,10 +8,8 @@
 //   （boss无效）。
 //
 // 三条子句的落点：
-//   ① 战斗开始（OPERATION_PROTECTION_1 部署节点，once-per-battle，ROSTER——启灵
-//      1581 deploy 同款时点：宿主在背包照常提供；PROTECTION_1 按房主→挑战方角色序
-//      两趟执行，登场先后规则 34dd7b9 已锁）→ 己方白幕授予 + 1号位技能名染色；
-//      若宿主是首发（本次部署即「登场」）→ 顺带结算②的登场子句。
+//   ① 战斗开始（OPERATION_ENTER_EXIT_STAGE，ROSTER）：己方先加白幕并按涂蝶
+//      一号位染色，再结算己方首发入场。首轮先换人也保留首发的入场结算。
 //   ② 登场时（首发 = 部署节点内；中切/补位 = EVENT_ENTER_STAGE watcher，
 //      perform_switch 统一发、按登场序 drain）→ 对方无任何颜色的幕（无幕或白幕）
 //      → 为对方添加白幕（无幕→白幕是初始授予，**不算**颜色改变）。
@@ -41,6 +40,8 @@
 //   · 1/3 取整 = 引擎惯例 floor（神印真伤分母、神照 30% 盾同款）。
 #include "common.h"
 #include "../tudie_runtime.h"
+#include <primitives/battle_primitives.h>
+#include "tudie_colors.h"
 
 namespace {
 
@@ -50,7 +51,7 @@ namespace {
 constexpr int kTudieMarkId = 2468;
 constexpr int kTudieRuntimeKey = 48612;   // 故意 ≠ 魂印 id（qiling 15811≠1581 同款）
 struct TudieRuntime {
-    bool deploy_done = false;  // PROTECTION_1 只在战斗开始执行 → 部署逻辑只做一次
+    bool deploy_done = false;  // ENTER_EXIT_STAGE 只在战斗开始执行 → 部署逻辑只做一次
 };
 
 // watcher 只挂一次旗（owner 级 plugin_storage bool——双方镜像对局时两个 holder
@@ -78,7 +79,7 @@ void tudie_4861_enter_grant(BattleContext* ctx, int owner) {
 }
 
 // ════════════════════════════════════════════════════════════════════
-// ① 战斗开始（PROTECTION_1 部署节点）+ ②的 watcher 挂载
+// ① 战斗开始（ENTER_EXIT_STAGE 部署节点）+ ②的 watcher 挂载
 // ════════════════════════════════════════════════════════════════════
 EffectResult tudie_4861_deploy(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 1) {
@@ -103,21 +104,16 @@ EffectResult tudie_4861_deploy(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     rt.deploy_done = true;
+    curtain_entry::install(ctx, owner);
+    curtain_entry::install(ctx, 1-owner);
 
-    // 战斗开始：为己方添加白幕（无幕→白，初始授予不算颜色改变）
     tudie::grant_white(ctx->plugin_storage, owner);
-    // 自身的 1 号位技能名中存在颜色 → 将己方的幕染为对应的颜色
-    // （1号位 = skills[0]；技能名是 Skills::name public 成员，插件直读——
-    //  启灵魂印直读 ElfPet/shield_bank_ 同款 ABI 边界）
     const int color = tudie::name_color(self.skills[0].name);
-    if (color > tudie::kWhite) {
+    if (color > tudie::kWhite)
         tudie::dye_curtain(ctx->plugin_storage, owner, color, ctx->roundCount);
-    }
-
-    // 首发精灵本次部署即「登场」→ 立即结算登场子句（后续登场走 watcher）
-    if (ctx->on_stage[owner] == holder) {
-        tudie_4861_enter_grant(ctx, owner);
-    }
+    // 首发没有 EVENT_ENTER_STAGE，换入和补位才由 watcher 结算。
+    curtain_entry::apply(ctx, owner);
+    if (ctx->on_stage[owner] == holder) tudie_4861_enter_grant(ctx, owner);
 
     // watcher（owner 级只挂一次）：中切/补位登场 → 登场子句。
     // ⚠️ EVENT_ENTER_STAGE 只在 perform_switch 发（含首回合双切的缓冲应用——
@@ -191,17 +187,17 @@ EffectResult tudie_4861_round_end(BattleContext* ctx, const EffectArgs& args) {
 
 // ── 效果注册（静态自注册：dlopen 时进本 dylib 的表）──
 // 涂蝶 4861「幕」系统：
-//   节点 A：OPERATION_PROTECTION_MECHANISM_1（once=false + deploy_done 守卫，ROSTER）
+//   节点 A：OPERATION_ENTER_EXIT_STAGE（once=false + deploy_done 守卫，ROSTER）
 //           — 战斗开始白幕/染色 + 首发登场子句 + 挂 EVENT_ENTER_STAGE watcher。
-//           ⚠️ scope 必须 ROSTER：涂蝶在背包时战斗开始照样给己方上幕（神印 ROSTER 同款）。
+//           ⚠️ scope 必须 ROSTER：在后备时也要初始化本方幕（神印 ROSTER 同款）。
 //   节点 B：BATTLE_ROUND_REDUCTION_NEW_ROUND_END（= 官方「回合结束后」，新版回合
 //           结束后时点）— 变色回合 == 当前回合 → 场内宿主回 1/3 + 全技能 1 PP。
 //           场景 112 B/C/D 锁定。
-SOUL_PROGRAM(kTudieMarkId, {SoulMarkNodeRef(State::OPERATION_PROTECTION_MECHANISM_1,
+SOUL_PROGRAM(kTudieMarkId, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE,
                          &tudie_4861_deploy,
-                         /*once=*/false, /*early=*/false, SoulScope::ROSTER),
+                         /*once=*/false, /*early=*/false, SoulScope::ROSTER, /*boss_invalid=*/true),
          SoulMarkNodeRef(State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END,
                          &tudie_4861_round_end,
-                         /*once=*/false, /*early=*/false, SoulScope::ROSTER)});
+                         /*once=*/false, /*early=*/false, SoulScope::ROSTER, /*boss_invalid=*/true)});
 
 }  // namespace

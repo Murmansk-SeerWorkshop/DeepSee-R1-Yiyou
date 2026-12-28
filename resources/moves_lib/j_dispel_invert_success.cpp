@@ -1,12 +1,13 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 #include <utils/sbs_rand.h>
 // J10 · 解弱/反转成功族 —— 13 宏/116 载体（2026-10-01，worktree ../agents/j10）
 //
 // 家族语义：**两道门槛 × 各自后缀**——
 //   反转门（6 宏）：stat_reversal(自身下降→提升) == REVERSED 才接后缀（733 先例）：
-//     955×12   吸取对手{0}点体力           → 点数吸取（fixed_damage + 按实际扣减回血，2274 口径）
-//     1043×17  {0}回合受到的伤害转化为体力  → TAKE_DAMAGE watcher InRounds 窗 1:1 heal（1343/1219 口径）
+//     955×12   吸取对手{0}点体力           → 点数吸取（固定伤害、独立回复）
+//     1043×17  {0}回合受到的伤害转化为体力  → 规范挡伤转化
 //     1069×8   {0}回合内躲避所有攻击        → ws.dodge_rate=1.0 直写 + ROUND_START 窗重写（426 pct=100 形）
-//     1350×9   对手下{0}回合攻击技能无效     → ATTACK_NULLIFY 票（2390 实证口径 rounds+2/register+1）
+//     1350×9   对手下{0}回合攻击技能无效     → 不可穿回合盔（术语三 L156–157）
 //     2297×3   自身全属性+{0}              → all_stats_up（stat_change 六槽真原语）
 //     2568×1   对手下{0}次属性技能无效       → seal_skill(attribute=true, count)（1115 计次形）
 //   解除门（7 宏）：clear_stat_drops(自身) > 0 才接后缀（1115 先例——清弱化不查免疫，
@@ -27,23 +28,17 @@
 // 场景回归：test/scenario/scenario_935_dispel_invert.cpp（935-939 号段）。
 
 #include "common.h"
+#include "damage_conversion.h"
+#include "../absorb.h"
 
 #include <memory>
 #include <vector>
 
 namespace {
 
-// ── 点数吸取（J4 2274 口径：固伤通道吃护盾/免粉，按实际扣减回血、回血吃封回血）──
+// ── 点数吸取（术语一「吸血」：目标抗性只降低伤害，施放者仍受封回血影响）──
 void j10_drain_points(BattleContext* ctx, int owner, int opp, int points) {
-    if (!g_core || !g_core->fixed_damage || !g_core->heal_amount) {
-        return;
-    }
-    const int before = ctx->getPet(opp).hp;
-    (void)g_core->fixed_damage(ctx, opp, points);
-    const int dealt = before - ctx->getPet(opp).hp;
-    if (dealt > 0) {
-        (void)g_core->heal_amount(ctx, owner, dealt);
-    }
+    (void)absorb_hp::take(ctx, owner, opp, points, DamageKind::FIXED);
 }
 
 // ── 随机挑 want 个不同技能槽 PP 归零（1235 兜底 batch_b 同款洗牌）──
@@ -94,17 +89,7 @@ EffectResult effect_1043_invert_convert(BattleContext* ctx, const EffectArgs& ar
     if (g_core->stat_reversal(ctx, self) != StatReversalResult::REVERSED) {
         return EffectResult::kOk;
     }
-    // InRounds 窗（含当回合，817 同款注册法），TEAM 作用域跨回合（1343 同款选型）。
-    ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, self, ctx->roundCount, rounds, /*once=*/false,
-        [self](BattleContext* c, const BattleEvent& ev) {
-            if (!c || ev.target != self || ev.amount <= 0 || !g_core
-                || !g_core->heal_amount) {
-                return;
-            }
-            (void)g_core->heal_amount(c, self, ev.amount);   // 1:1 全额转化（1219 口径）
-        },
-        WatcherScope::TEAM);
+    damage_conversion::install_rounds(ctx, self, 1043, ctx->round_effect_start_round(self, rounds), rounds);
     return EffectResult::kOk;
 }
 
@@ -143,7 +128,6 @@ EffectResult effect_1069_invert_dodge_all(BattleContext* ctx, const EffectArgs& 
 }
 
 // ── 1350 —— 反转成功则对手下{0}回合攻击技能无效 ──
-// 2390 实证口径（场景 890 T16）：rounds+2 / register=下回合 复合计账恰好覆盖"下{0}回合"。
 EffectResult effect_1350_invert_attack_nullify(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1350, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1350, args,
@@ -157,9 +141,9 @@ EffectResult effect_1350_invert_attack_nullify(BattleContext* ctx, const EffectA
     if (g_core->stat_reversal(ctx, self) != StatReversalResult::REVERSED) {
         return EffectResult::kOk;
     }
-    (void)ctx->rule_center_.grant_attack_nullify(
-        /*bearer=*/self, /*source_effect_id=*/1350, /*suppress=*/1 - self,
-        /*rounds=*/rounds + 2, /*register_round=*/ctx->roundCount + 1, EffectScope::ON_STAGE);
+    // 术语三 L156、200。攻击无效仍允许未命中补偿。
+    ctx->grant_skill_invalid(self, 1 - self, -1, 1350, SealKind::SEAL_ATTACK, 0, rounds,
+                             false, EffectScope::ON_STAGE, EffectWindowKind::NextRounds);
     return EffectResult::kOk;
 }
 

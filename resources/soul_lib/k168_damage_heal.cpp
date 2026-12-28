@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // K168 伤害回血族 —— effect 363（1 宏 / 2 行）
 //
 // 行清单（tools/soul_effects_dump.py 363，2026-10-06）：
@@ -18,13 +19,13 @@
 //（⚠️ 号段记档：看板行 2730-2739 与 J171 场景段撞号（author 分配竞态），本单场景
 //   改用 alloc 实配 3020-3029；看板行不回改，以本记档对账。）
 
+// 本人每次登场装一次在场管线。开场由登场桶执行，中途由换人入口补执行。
 #include "common.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
 
-constexpr int kWiredBase = 990168000;   // +宏*10+owner：管线已接线旗
 
 // 宿主行解析（K2 host_row 私副本）。
 struct HostRow {
@@ -62,24 +63,15 @@ int db_at(const HostRow& row, int idx, int fallback) {
     return fallback;
 }
 
-bool watcher_wired(BattleContext* ctx, int macro, int owner) {
-    const auto key = static_cast<unsigned long long>(kWiredBase + macro * 10 + owner);
-    if (ctx->plugin_storage.count(key)) {
-        return true;
-    }
-    ctx->plugin_storage.emplace(key, 1);
-    return false;
-}
-
 // ── 363 enter 节点：接线 DETECT 零状态票（攻击伤害 pct% 回血）──
 EffectResult k168_363_enter(BattleContext* ctx, const EffectArgs& args) {
     const int owner = resolve_owner_from_args(ctx, args);
-    if (owner < 0 || owner > 1 || watcher_wired(ctx, 363, owner)) {
+    if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
     const HostRow row = host_row(ctx, args, 363);
     const int pct = db_at(row, 0, 30);
-    ctx->register_default_damage_effect(
+    ctx->register_damage_effect(
         DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
         [owner, pct](BattleContext* c, int bucket_owner) {
             if (bucket_owner != owner) {
@@ -100,4 +92,4 @@ EffectResult k168_363_enter(BattleContext* ctx, const EffectArgs& args) {
 
 // ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +1（只增不改）────────────────
 SOUL_PROGRAM(363, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &k168_363_enter,
-                    /*once=*/false, /*early=*/true)});
+                    /*once=*/false, /*early=*/false)});

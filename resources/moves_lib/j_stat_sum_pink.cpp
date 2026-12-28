@@ -1,3 +1,4 @@
+// Modified by twangrbag for DeepSee R-Sim (2026).
 // J 组 J293 · 属性总和/速度段粉伤族 —— 2 宏/14 载体（2026-10-22，worktree feat/jbatch）
 //
 // 家族语义（effect_info 官方模板即权威）：
@@ -133,14 +134,30 @@ EffectResult effect_812_speed_stage_maxhp(BattleContext* ctx, const EffectArgs& 
     if (denom <= 0) {
         return EffectResult::kOk;   // 行参在位即消费：显式 0/负档 = 关闸（不注册）
     }
+    // 克劳里菲篇 实测：冥腐之沙华按反弱、速度快照、回满 PP、自然扣费结算。
+    const int slot = ctx->executing_skill_slot(owner);
+    if (slot >= 0 && slot < 5 && ctx->getPet(owner).skills[slot].id == 28702) {
+        const int levels = ctx->ability_level(owner, kAbilitySlotSpeed);
+        if (levels <= 0) return EffectResult::kOk;
+        const auto phase = State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END;
+        Effect e(812, 0, owner, 1, EffectArgs(std::vector<int>{owner, target, denom, levels}),
+            [](BattleContext* c, const EffectArgs& x) {
+                const auto* p = x.int_args;
+                const int amount = max_hp_of(c, p[1]) * p[3] / p[2];
+                g_core->deal_pink_damage(c, p[1], amount, DamageKind::PERCENT_VALUE, p[0]);
+                return EffectResult::kOk;
+            });
+        ctx->register_skill_effect(phase, owner, std::make_unique<ContinuousEffect>(e, phase, owner, 1, ctx->roundCount));
+        return EffectResult::kOk;
+    }
     // 常驻 ROUND_END（1995 形）：duration=-1；source_id 同源去重（重复使用刷新不叠加）；
     // scope 默认 ON_STAGE —— 换下场随 epoch 作废（"本次上场有效"）。
     Effect e(812, 0, owner, /*left_round=*/-1,
              EffectArgs(std::vector<int>{owner, target, denom}), &j293_812_round_end_tick);
-    auto ce = std::make_unique<ContinuousEffect>(e, State::BATTLE_ROUND_END, owner,
-                                                 /*duration=*/-1, ctx->roundCount);
+    const auto phase = State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END;
+    auto ce = std::make_unique<ContinuousEffect>(e, phase, owner, -1, ctx->roundCount);
     ce->source_id_ = 812;
-    ctx->register_skill_effect(State::BATTLE_ROUND_END, owner, std::move(ce));
+    ctx->register_skill_effect(phase, owner, std::move(ce));
     return EffectResult::kOk;
 }
 
