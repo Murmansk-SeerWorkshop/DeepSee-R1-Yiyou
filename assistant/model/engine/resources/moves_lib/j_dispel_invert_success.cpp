@@ -1,30 +1,30 @@
 #include <utils/sbs_rand.h>
-// J10 · 解弱/反转成功族 —— 13 宏/116 载体（2026-10-01，worktree ../agents/j10）
-//
-// 家族语义：**两道门槛 × 各自后缀**——
-//   反转门（6 宏）：stat_reversal(自身下降→提升) == REVERSED 才接后缀（733 先例）：
-//     955×12   吸取对手{0}点体力           → 点数吸取（固定伤害、独立回复）
-//     1043×17  {0}回合受到的伤害转化为体力  → 规范挡伤转化
-//     1069×8   {0}回合内躲避所有攻击        → ws.dodge_rate=1.0 直写 + ROUND_START 窗重写（426 pct=100 形）
-//     1350×9   对手下{0}回合攻击技能无效     → 不可穿回合盔（术语三 L156–157）
-//     2297×3   自身全属性+{0}              → all_stats_up（stat_change 六槽真原语）
-//     2568×1   对手下{0}次属性技能无效       → seal_skill(attribute=true, count)（1115 计次形）
-//   解除门（7 宏）：clear_stat_drops(自身) > 0 才接后缀（1115 先例——清弱化不查免疫，
-//     返回清掉的槽数，0 = 本无下降 = "解除未成功"）：
-//     1153×10  下{0}回合受到的伤害减少{1}点  → REDUCE_FLAT MITIGATE + plugin_storage 窗
-//             （408 同机制；"下N回合"= NextRounds 起点，与 408"含当回合"分流的记档）
-//     1183×11  {0}回合内造成的伤害提高{1}%   → ws.damage_add_pct 直写 + ROUND_START 窗重写（1111 形）
-//     1312×3   下{0}回合先制+{1}            → FIRST_MOVE_RIGHT ContinuousEffect（843 同构，
-//             NextRounds 起点折算；载荷接 common.h effect_move_right_priority_bonus）
-//     1352×9   自身全属性+{0}              → all_stats_up
-//     1392×10  消除对手回合类效果           → break_round_effects（1032/1234 门槛族同原语）
-//     1441×16  对手随机{0}个技能PP归零       → 洗牌取前 {0} 槽 pp_zero_slot（1235 兜底同款）
-//     1700×7   自身免疫下{0}次受到的异常     → ANOMALY 次免票（2059/2096 兜底同形）
-//
-// 前置三查（2026-10-01）：①内核 grep 13 id 无行为硬编码 ②effect_meta 无该批 id 声明
-//   ③moves_lib 无既有注册——全族真缺口。载体切片抽查全部吻合（955=[300/350]、
-//   1153=[回合,点数]、1183=[回合,%]…），全族 116 载体与工单一致。
-// 场景回归：test/scenario/scenario_935_dispel_invert.cpp（935-939 号段）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
 #include "damage_conversion.h"
@@ -35,12 +35,12 @@
 
 namespace {
 
-// ── 点数吸取（术语一「吸血」：目标抗性只降低伤害，施放者仍受封回血影响）──
+ 
 void j10_drain_points(BattleContext* ctx, int owner, int opp, int points) {
     (void)absorb_hp::take(ctx, owner, opp, points, DamageKind::FIXED);
 }
 
-// ── 随机挑 want 个不同技能槽 PP 归零（1235 兜底 batch_b 同款洗牌）──
+ 
 void j10_zero_random_pp_slots(BattleContext* ctx, int target, int want, int actor) {
     if (!ctx || !g_core || !g_core->pp_zero_slot || want <= 0) {
         return;
@@ -54,9 +54,9 @@ void j10_zero_random_pp_slots(BattleContext* ctx, int target, int want, int acto
     }
 }
 
-// ═══════════════ 反转门（stat_reversal == REVERSED）═══════════════
+ 
 
-// ── 955 —— 反转成功则吸取对手{0}点体力 ──
+ 
 EffectResult effect_955_invert_drain(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 955, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 955, args,
@@ -68,13 +68,13 @@ EffectResult effect_955_invert_drain(BattleContext* ctx, const EffectArgs& args)
         return EffectResult::kOk;
     }
     if (g_core->stat_reversal(ctx, self) != StatReversalResult::REVERSED) {
-        return EffectResult::kOk;   // 反转失败（本无下降）→ 不吸取
+        return EffectResult::kOk;    
     }
     j10_drain_points(ctx, self, 1 - self, points);
     return EffectResult::kOk;
 }
 
-// ── 1043 —— 反转成功则{0}回合受到的伤害转化为自身体力 ──
+ 
 EffectResult effect_1043_invert_convert(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1043, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1043, args,
@@ -92,7 +92,7 @@ EffectResult effect_1043_invert_convert(BattleContext* ctx, const EffectArgs& ar
     return EffectResult::kOk;
 }
 
-// 1069 tick：每回合把 dodge_rate 顶满（ws 每回合 reset → 窗口重写）。
+ 
 EffectResult j10_dodge_all_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 1) {
         return EffectResult::kOk;
@@ -101,11 +101,11 @@ EffectResult j10_dodge_all_tick(BattleContext* ctx, const EffectArgs& args) {
     if (self < 0 || self > 1) {
         return EffectResult::kOk;
     }
-    ctx->ws.dodge_rate[self] = 1.0f;   // "躲避所有攻击"（命中公式 dodge×100 封顶）
+    ctx->ws.dodge_rate[self] = 1.0f;    
     return EffectResult::kOk;
 }
 
-// ── 1069 —— 反转成功则{0}回合内躲避所有攻击 ──
+ 
 EffectResult effect_1069_invert_dodge_all(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1069, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1069, args,
@@ -119,14 +119,14 @@ EffectResult effect_1069_invert_dodge_all(BattleContext* ctx, const EffectArgs& 
     if (g_core->stat_reversal(ctx, self) != StatReversalResult::REVERSED) {
         return EffectResult::kOk;
     }
-    // 426 形：当回合立即生效 + ROUND_START 窗重写（ws 每回合 memset）。
+     
     ctx->ws.dodge_rate[self] = 1.0f;
     register_round_effect(ctx, State::BATTLE_ROUND_START, self, 1069, rounds, {self},
                           &j10_dodge_all_tick);
     return EffectResult::kOk;
 }
 
-// ── 1350 —— 反转成功则对手下{0}回合攻击技能无效 ──
+ 
 EffectResult effect_1350_invert_attack_nullify(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1350, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1350, args,
@@ -140,13 +140,13 @@ EffectResult effect_1350_invert_attack_nullify(BattleContext* ctx, const EffectA
     if (g_core->stat_reversal(ctx, self) != StatReversalResult::REVERSED) {
         return EffectResult::kOk;
     }
-    // 术语三 L156、200。攻击无效仍允许未命中补偿。
+     
     ctx->grant_skill_invalid(self, 1 - self, -1, 1350, SealKind::SEAL_ATTACK, 0, rounds,
                              false, EffectScope::ON_STAGE, EffectWindowKind::NextRounds);
     return EffectResult::kOk;
 }
 
-// ── 2297 —— 反转成功则自身全属性+{0} ──
+ 
 EffectResult effect_2297_invert_all_up(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 2297, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 2297, args,
@@ -164,7 +164,7 @@ EffectResult effect_2297_invert_all_up(BattleContext* ctx, const EffectArgs& arg
     return EffectResult::kOk;
 }
 
-// ── 2568 —— 反转成功则令对手下{0}次属性技能无效 ──
+ 
 EffectResult effect_2568_invert_seal_attribute(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 2568, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 2568, args,
@@ -178,18 +178,18 @@ EffectResult effect_2568_invert_seal_attribute(BattleContext* ctx, const EffectA
     if (g_core->stat_reversal(ctx, self) != StatReversalResult::REVERSED) {
         return EffectResult::kOk;
     }
-    (void)g_core->seal_skill(ctx, /*source=*/self, /*target=*/1 - self, /*effect_id=*/2568,
-                             /*attribute=*/true, /*attack=*/false, /*count=*/counts,
-                             /*duration_rounds=*/0, /*penetrable=*/true,
-                             /*source_slot=*/-1, EffectScope::ON_STAGE, /*hit_invalid=*/false,
-                             /*chance_pct=*/100, /*consumed_when_pierced=*/false);
+    (void)g_core->seal_skill(ctx,  self,  1 - self,  2568,
+                              true,  false,  counts,
+                              0,  true,
+                              -1, EffectScope::ON_STAGE,  false,
+                              100,  false);
     return EffectResult::kOk;
 }
 
-// ═══════════════ 解除门（clear_stat_drops > 0）═══════════════
+ 
 
-// 1153 的 REDUCE_FLAT 窗回调（窗口起止存 plugin_storage 的 shared_ptr，重复用=刷新，
-// 408 同机制；"下{0}回合"= NextRounds 起点）。
+ 
+ 
 EffectResult effect_1153_flat_reduce_gate(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1153, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 4, 1153, args,
@@ -203,16 +203,16 @@ EffectResult effect_1153_flat_reduce_gate(BattleContext* ctx, const EffectArgs& 
         return EffectResult::kOk;
     }
     if (g_core->clear_stat_drops(ctx, self) <= 0) {
-        return EffectResult::kOk;   // 解除失败（本无下降）→ 无减伤窗
+        return EffectResult::kOk;    
     }
-    using Win = std::pair<int, int>;   // [start, expire)
+    using Win = std::pair<int, int>;    
     const int key = 1153000 + self;
     const int start =
         ctx->round_effect_start_round(self, rounds, EffectWindowKind::NextRounds);
     auto win = std::make_shared<Win>(start, start + rounds);
     if (ctx->plugin_storage.count(key)) {
         *std::any_cast<std::shared_ptr<Win>>(ctx->plugin_storage[key]) = *win;
-        return EffectResult::kOk;   // 已有条目：只刷新窗口（408 同款）
+        return EffectResult::kOk;    
     }
     ctx->plugin_storage[key] = win;
     ctx->register_damage_effect(
@@ -223,13 +223,13 @@ EffectResult effect_1153_flat_reduce_gate(BattleContext* ctx, const EffectArgs& 
             }
             const int rc = c->roundCount;
             if (rc < win->first || rc >= win->second) {
-                return;   // 窗口外
+                return;    
             }
             DamageSnapshot& d = c->resolvedDamage;
             if (d.defenderId != self || !d.isRed || d.final <= 0) {
                 return;
             }
-            d.final -= points;   // 点数削减（MITIGATE：不可被"挡伤失效"无视）
+            d.final -= points;    
             if (d.final < 0) {
                 d.final = 0;
             }
@@ -237,7 +237,7 @@ EffectResult effect_1153_flat_reduce_gate(BattleContext* ctx, const EffectArgs& 
     return EffectResult::kOk;
 }
 
-// 1183 tick：每回合把"造成的伤害+{1}%"重写回 AMP 加算通道（ws 每回合 reset）。
+ 
 EffectResult j10_amp_up_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3) {
         return EffectResult::kOk;
@@ -251,7 +251,7 @@ EffectResult j10_amp_up_tick(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 1183 —— 解除成功则自身{0}回合内造成的伤害提高{1}% ──
+ 
 EffectResult effect_1183_dispel_amp_up(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1183, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 4, 1183, args,
@@ -267,14 +267,14 @@ EffectResult effect_1183_dispel_amp_up(BattleContext* ctx, const EffectArgs& arg
     if (g_core->clear_stat_drops(ctx, self) <= 0) {
         return EffectResult::kOk;
     }
-    // "{0}回合内"（InRounds 含当回合）：当回合直写（先手当回合即受益，426 同款）+ 窗重写。
+     
     ctx->ws.damage_add_pct[self] += pct;
     register_round_effect(ctx, State::BATTLE_ROUND_START, self, 1183, rounds,
                           {self, 1 - self, pct}, &j10_amp_up_tick);
     return EffectResult::kOk;
 }
 
-// ── 1312 —— 解除成功则自身下{0}回合先制+{1}（843 同构，NextRounds 起点折算）──
+ 
 EffectResult effect_1312_dispel_priority(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1312, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 4, 1312, args,
@@ -302,7 +302,7 @@ EffectResult effect_1312_dispel_priority(BattleContext* ctx, const EffectArgs& a
     return EffectResult::kOk;
 }
 
-// ── 1352 —— 解除成功则自身全属性+{0} ──
+ 
 EffectResult effect_1352_dispel_all_up(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1352, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1352, args,
@@ -320,7 +320,7 @@ EffectResult effect_1352_dispel_all_up(BattleContext* ctx, const EffectArgs& arg
     return EffectResult::kOk;
 }
 
-// ── 1392 —— 解除成功则消除对手回合类效果 ──
+ 
 EffectResult effect_1392_dispel_break_round(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1392, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 2, 1392, args,
@@ -337,7 +337,7 @@ EffectResult effect_1392_dispel_break_round(BattleContext* ctx, const EffectArgs
     return EffectResult::kOk;
 }
 
-// ── 1441 —— 解除成功则使对手随机{0}个技能PP值归零 ──
+ 
 EffectResult effect_1441_dispel_random_pp_zero(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1441, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1441, args,
@@ -355,7 +355,7 @@ EffectResult effect_1441_dispel_random_pp_zero(BattleContext* ctx, const EffectA
     return EffectResult::kOk;
 }
 
-// ── 1700 —— 解除成功则自身免疫下{0}次受到的异常状态 ──
+ 
 EffectResult effect_1700_dispel_anomaly_immune(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1700, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1700, args,
@@ -369,14 +369,14 @@ EffectResult effect_1700_dispel_anomaly_immune(BattleContext* ctx, const EffectA
     if (g_core->clear_stat_drops(ctx, self) <= 0) {
         return EffectResult::kOk;
     }
-    ctx->grant_immunity(self, ImmunityType::ANOMALY, coverage_all(), /*anomaly_mask=*/0,
-                        /*duration_rounds=*/0, /*source_id=*/1700, /*soul_immunity=*/false,
-                        EffectScope::ON_STAGE, /*counts=*/counts,
-                        /*source_effect_id=*/1700);
+    ctx->grant_immunity(self, ImmunityType::ANOMALY, coverage_all(),  0,
+                         0,  1700,  false,
+                        EffectScope::ON_STAGE,  counts,
+                         1700);
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
 SKILL_EFFECT(955, effect_955_invert_drain)
 SKILL_EFFECT(1043, effect_1043_invert_convert)

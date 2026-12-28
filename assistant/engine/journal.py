@@ -9,7 +9,6 @@ from pathlib import Path
 FIELDS=('hp','max_hp','hp_ratio','stages','statuses','signs','skills','bench_hp')
 STATS=('atk','sp_atk','def','sp_def','spd','acc')
 
-
 def save(root,bid,**data):
     append(root,bid,[data])
 
@@ -23,7 +22,6 @@ def append(root,bid,records):
             f.write(json.dumps(rec,ensure_ascii=False,allow_nan=False)+'\n')
         f.flush()
         os.fsync(f.fileno())
-
 
 def flatten(s):
     for field in ('pet_id','hp','max_hp','hp_ratio'):
@@ -39,7 +37,6 @@ def flatten(s):
                 yield f"{prefix}.{item.get('id',item.get('pet_id'))}.{v}",item[v]
                 if key=='bench_hp' and 'max_hp' in item:
                     yield f"bench_hp.{item['pet_id']}.max_hp",item['max_hp']
-
 
 def compare(pred,truth,causes):
     out=[]
@@ -64,16 +61,14 @@ def compare(pred,truth,causes):
                             delta=delta,candidates=causes))
     return out
 
-
 def read(folder):
     with (folder/'advisor.jsonl').open(encoding='utf-8') as f:
         for line in f:
             if line.endswith('\n'):
                 yield json.loads(line)
 
-
 def first_panels(facts):
-    # A first observed maximum is calibration data, not evidence of a damage rule.
+
     seen=set()
     for t,r in sorted(facts.items()):
         foe=r['observed']['enemy']['pet_id']
@@ -82,7 +77,6 @@ def first_panels(facts):
                 if d['side']=='enemy' and d['field']=='max_hp':
                     yield t
         seen.add(foe)
-
 
 def annotations(row):
     for text in row.get('gear',[]) if row['kind']=='start' else []:
@@ -93,7 +87,6 @@ def annotations(row):
         for d in row['diff']:
             side='我方' if d['side']=='player' else '对方'
             yield f"选招前 {side} #{d['pet_id']} {d['field']} · {d['engine']} → {d['observed']}"
-
 
 def report(folders):
     details={}
@@ -153,7 +146,6 @@ def report(folders):
         lines.extend(['','## '+title,'']+(['- '+entry for entry in entries] or ['无记录']))
     return '\n'.join(lines)+'\n'
 
-
 def finish(folder):
     tmp=folder/'review.new'
     tmp.write_text(report([folder]),encoding='utf-8')
@@ -162,7 +154,6 @@ def finish(folder):
     page=folder/'review.html.new'
     page.write_text(page_html(folder),encoding='utf-8')
     page.replace(folder/'review.html')
-
 
 def page_html(folder):
     from html import escape
@@ -178,7 +169,7 @@ def page_html(folder):
         if row['kind']=='end':
             winner=row['winner'];rounds=n
     if rounds is None:
-        # Replays may end on a disconnect. Do not invent a result or a final round.
+
         rounds=max(facts.keys() | picks.keys(),default=0)
     initial=set(first_panels(facts))
     issues=[[],[],[]]

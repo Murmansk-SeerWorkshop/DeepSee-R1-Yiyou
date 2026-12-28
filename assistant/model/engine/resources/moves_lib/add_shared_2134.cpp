@@ -1,4 +1,4 @@
-// 2134 烛痕，反转未成功不补血与PP。技效时补满，行动结束时仍扣本招 1 点。场景11701。
+ 
 #include "common.h"
 static EffectResult reverseAndRecover(BattleContext *c, const EffectArgs &a) {
     int s = a.int_args[0];

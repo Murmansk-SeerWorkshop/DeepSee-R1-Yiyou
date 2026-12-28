@@ -2,10 +2,10 @@
 #include "common.h"
 #include <cstdio>
 
-// 同一效果只有一份「下 N 次」。本次在场只接一次管线，后续施放刷新次数和参数。
-// 计数归实际精灵所有，克隆按值复制，换下时与 ON_STAGE 管线一起失效。
+ 
+ 
 namespace counted_damage {
-using Charge = std::pair<int, int>; // 剩余次数、该次施放的点数或百分比
+using Charge = std::pair<int, int>;  
 constexpr int key(int effect) { return 990000000 + effect * 100 + 7; }
 
 inline bool arm(BattleContext* ctx, int owner, int effect, int count, int value) {
@@ -28,7 +28,7 @@ inline bool display(const std::any& stored, DecodedValue& out) {
     return true;
 }
 
-// 897、1794 原文「额外减少」，独立累乘；其余为通用减伤；1162 为点数减伤。
+ 
 template<int Id>
 void reduce(BattleContext* ctx, int owner, int count, int value) {
     if (!arm(ctx, owner, Id, count, value)) return;
@@ -45,4 +45,4 @@ void reduce(BattleContext* ctx, int owner, int count, int value) {
             else d.reduce_general(charge->second);
         }, EffectScope::ON_STAGE, BattleCallbackCopy::Audited);
 }
-} // namespace counted_damage
+}  

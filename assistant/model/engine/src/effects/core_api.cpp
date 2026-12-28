@@ -1,11 +1,11 @@
-// core_api() — 填充 Core→插件 的函数指针集合（真实原语实现地址）。
-//
-// ⚠️ 填充纪律（2026-09-19 治理，替代旧的位置初始化列表）：
-//   - 全部**具名赋值**：槽声明顺序与赋值顺序解耦，往头文件中间插槽不再错位；
-//   - 首次初始化跑 first_empty_slot 完整性检查：漏填当场 abort 报槽名，
-//     不再是"插件侧判空 → 效果静默 no-op"的无声失败（旧位置列表时代曾连踩两次）。
-//   新增槽三步：① core_api.h 声明（NSDMI 自动 = nullptr，可按家族插中间）
-//              ② 下面具名赋值 ③ first_empty_slot 补一行检查。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 #include <plugin/core_api.h>
 
 #include <cstdio>
@@ -17,7 +17,7 @@
 #include <numerical-calculation/calculation.h>
 
 namespace {
-// 插件侧窗口家族查询：取不到 meta（未收录）→ 默认 InRounds。
+ 
 EffectWindowKind effect_window_kind_impl(int effect_id) {
     const EffectMeta* meta = EffectMetaCatalog::instance().find(effect_id);
     return meta ? meta->window : EffectWindowKind::InRounds;
@@ -36,8 +36,8 @@ bool roll_native_percent(BattleContext* ctx, ChanceSiteKind source, int rule_id,
     return ctx->roll_binary_percent(percent, site, source);
 }
 
-// 完整性检查：返回第一个未填充的槽名（全满返回 nullptr）。
-// ⚠️ 新增槽必须在这里补一行——检查列表与赋值列表共同构成"所有槽已显式接线"的证据。
+ 
+ 
 const char* first_empty_slot(const CoreApi& api) {
     if (!api.version) return "version";
     if (!api.roll_native_percent) return "roll_native_percent";
@@ -112,13 +112,13 @@ const char* first_empty_slot(const CoreApi& api) {
     if (!api.get_anomaly_view_layers) return "get_anomaly_view_layers";
     return nullptr;
 }
-}  // namespace
+}   
 
 const CoreApi& core_api() {
     static const CoreApi api = [] {
-        CoreApi a;  // 全槽 NSDMI = nullptr（见 core_api.h 填充纪律）
+        CoreApi a;   
         a.version = "1.0";
-        a.abi_version = kPluginAbiVersion;  // ABI 身份戳：插件装载即核对（verify_plugin_abi）
+        a.abi_version = kPluginAbiVersion;   
         a.api_size = sizeof(CoreApi);
         a.roll_native_percent = &roll_native_percent;
         a.roll_legacy_gate = [](BattleContext* ctx, int pass, int total, ChancePoint site, ChanceSingleton singleton) {
@@ -155,19 +155,19 @@ const CoreApi& core_api() {
         a.sample_legacy_range = [](BattleContext* ctx, int low, int high, ChanceSingleton singleton) {
             return ctx->sample_legacy_range(low, high, singleton);
         };
-        // 旧槽 = **未申报概率**的适配器（chance_pct=-1 → 闸门不介入，行为与改造前一致）。
-        // 插件迁到 *_checked 即受闸门管辖；不迁也不会错，只是漏管。
+         
+         
         a.apply_anomaly = [](BattleContext* ctx, int target, int anomaly_id, int duration_rounds,
                              int actor) {
             return apply_anomaly(ctx, target, anomaly_id, duration_rounds, actor,
-                                 /*chance_pct=*/-1, ChanceSource::Skill);
+                                  -1, ChanceSource::Skill);
         };
         a.apply_anomaly_checked = &apply_anomaly;
         a.apply_anomaly_ancient_checked = &apply_anomaly_ancient;
         a.apply_anomaly_raw_checked = &apply_anomaly_raw;
         a.break_round_effects = &break_round_effects;
-        // 双方对战中，旧插件的二参槽只用于消除对方提升。自清、双清必须显式传施放者。
-        // 归因和消除在同一处发生，避免按当前行动方猜测延迟回调的施放者。
+         
+         
         a.clear_stat_boosts = [](BattleContext* ctx, int target) {
             if (target < 0 || target > 1) return 0;
             return clear_stat_boosts_as(ctx, target, 1 - target);
@@ -205,16 +205,16 @@ const CoreApi& core_api() {
         a.apply_anomaly_ancient = [](BattleContext* ctx, int target, int anomaly_id,
                                      int duration_rounds, int actor) {
             return apply_anomaly_ancient(ctx, target, anomaly_id, duration_rounds, actor,
-                                         /*chance_pct=*/-1, ChanceSource::Skill);
+                                          -1, ChanceSource::Skill);
         };
         a.apply_anomaly_raw = [](BattleContext* ctx, int target, int anomaly_id,
                                  int duration_rounds, int actor) {
             return apply_anomaly_raw(ctx, target, anomaly_id, duration_rounds, actor,
-                                     /*chance_pct=*/-1, ChanceSource::Skill);
+                                      -1, ChanceSource::Skill);
         };
         a.drain_hp = &drain_hp;
         a.drain_hp_amount = &drain_hp_amount;
-        // ── 精灵生命周期（存活/死亡/消逝）──
+         
         a.count_dead = &count_dead;
         a.reduce_max_hp_pct = &reduce_max_hp_pct;
         a.raise_max_hp_pct = &raise_max_hp_pct;
@@ -230,22 +230,22 @@ const CoreApi& core_api() {
             if (c) c->suppress_extra_action(owner);
         };
         a.remove_death_interceptors = &remove_death_interceptors;
-        // ── 点数版体力上限削减/提升（2026-09-17）──
+         
         a.reduce_max_hp_flat = &reduce_max_hp_flat;
         a.raise_max_hp_flat = &raise_max_hp_flat;
-        // ── 属性伤害（2026-09-18）──
+         
         a.deal_attribute_damage = &deal_attribute_damage;
-        // ── 随机异常附加（2026-09-19）──
+         
         a.attach_random_anomalies = &attach_random_anomalies;
         a.reduce_active_anomaly_rounds = &reduce_active_anomaly_rounds;
         a.has_active_anomaly = [](BattleContext* c, int target, int status_id) {
             if (!c) {
                 return false;
             }
-            // K6 虚拟异常视图（查询时拉取）：任一来源层数 >0 → 视为不处于异常。
-            // 目标按方判定（荣光之裁等印记是 side 级）。内核结算面不走这里。
-            // 2026-10-24 转正：状态一等化到 anomaly_view_layers，
-            //
+             
+             
+             
+             
             for (const auto& entry : c->anomaly_view_layers) {
                 if (entry.side == target && entry.layers > 0) {
                     return false;
@@ -289,7 +289,7 @@ const CoreApi& core_api() {
         a.cure_anomalies = &cure_anomalies;
         a.deal_off_field_true_damage = &deal_off_field_true_damage;
 
-        // ── 重触发登场行为（2026-09-20，莫塔里安 4541 击杀节点首用）──
+         
         a.retrigger_entrance = [](BattleContext* c, int side, int slot) {
             if (!c || side < 0 || side > 1 || slot < 0 || slot > 5) {
                 return;

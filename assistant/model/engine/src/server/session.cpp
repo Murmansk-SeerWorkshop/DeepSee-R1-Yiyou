@@ -16,13 +16,13 @@ void log_sess(const char* level, int id, const std::string& msg) {
     std::fflush(stdout);
 }
 
-}  // namespace
+}   
 
 Session::Session(int id, const net::ConnectionPtr& conn, BattleService& service)
     : id_(id),
       conn_(conn),
       service_(service),
-      // 成帧上限 1MB：比它大的帧一律判非法并断连（防"声称 2GB 包"的内存放大）。
+       
       framer_(1u << 20, proto::kHeaderSize) {}
 
 Session::~Session() = default;
@@ -44,7 +44,7 @@ void Session::send_frame(const std::string& frame) {
     if (!conn_) {
         return;
     }
-    // Connection::write 自带跨线程投递：这里可能在战斗线程上被调用。
+     
     conn_->write(frame);
 }
 
@@ -64,8 +64,8 @@ void Session::on_read(const char* data, std::size_t len) {
         if (!proto::parse_header(frame, frame_len, header)) {
             return;
         }
-        // 长度前缀成帧保证了 frame_len == header.total_length（成帧器切的就是它），
-        // 所以 payload 直接按 header 算即可。
+         
+         
         const std::string payload(frame + proto::kHeaderSize, frame_len - proto::kHeaderSize);
         dispatch(header.command, header.uuid, payload);
     });
@@ -85,18 +85,18 @@ void Session::on_close() {
 void Session::dispatch(proto::Command cmd, std::uint32_t uuid, const std::string& payload) {
     switch (cmd) {
         case proto::Command::HELLO:
-            // 版本握手（2026-10-01）：回引擎自描述指纹，网关/前端连接即核对。
-            // payload 忽略（预留客户端自报版本）；uuid 也忽略——单连接单对局。
+             
+             
             (void)uuid;
             (void)payload;
             send_payload(proto::Command::HELLO, version_fingerprint_json());
             return;
 
         case proto::Command::INIT_BATTLE:
-            handle_init_battle(uuid, payload, /*json_form=*/false);
+            handle_init_battle(uuid, payload,  false);
             return;
         case proto::Command::INIT_BATTLE_JSON:
-            handle_init_battle(uuid, payload, /*json_form=*/true);
+            handle_init_battle(uuid, payload,  true);
             return;
 
         case proto::Command::SELECT_SKILL:
@@ -106,7 +106,7 @@ void Session::dispatch(proto::Command cmd, std::uint32_t uuid, const std::string
             return;
 
         case proto::Command::HEARTBEAT:
-            // 心跳不改状态，直接回一条空的 HEARTBEAT。
+             
             send_payload(proto::Command::HEARTBEAT, std::string());
             return;
 
@@ -171,7 +171,7 @@ void Session::dispatch(proto::Command cmd, std::uint32_t uuid, const std::string
                 send_error("no room");
                 return;
             }
-            // payload 可带一个 int32 指定玩家；不带则按"当前等着输入的那个玩家"。
+             
             const int player = payload.size() >= sizeof(std::int32_t)
                                    ? static_cast<int>(proto::read_u32_be(payload.data()))
                                    : -1;
@@ -222,7 +222,7 @@ void Session::handle_init_battle(std::uint32_t uuid, const std::string& payload,
                 send_error("lineup rejected: " + err);
             }
         } else {
-            // pvp：提交的是"自己这一边的阵容"，落到自己那座对应的边。
+             
             std::array<BattlePetMessage, 6> party{};
             if (!decode_party_json(payload, party, err)) {
                 send_error("bad party: " + err);
@@ -235,7 +235,7 @@ void Session::handle_init_battle(std::uint32_t uuid, const std::string& payload,
         return;
     }
 
-    // 兼容既有二进制格式：每只精灵 13 个 int32。solo 用；pvp 下用它作为"双方阵容"。
+     
     try {
         const BattleCreateRequest request = decode_battle_create_request(
             std::vector<char>(payload.begin(), payload.end()));
@@ -262,8 +262,8 @@ void Session::handle_action(std::uint32_t uuid, const std::string& payload) {
         return;
     }
 
-    // 座位归属与时机校验都在 Room 里做（它才知道谁在等、等的是哪个玩家）。
+     
     r->submit_action(seat_, a.robot, a.action_type, a.index);
 }
 
-}  // namespace server
+}   

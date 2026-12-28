@@ -9,13 +9,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FORMAT = 1
-LIMIT = 20_000_000          # GitHub 附件上限 25 MB（2026-12-27 查官方文档），留余量
-MAX_GAME = 100_000_000      # 单局原始日志超过这个就不装，防止吃光内存
+LIMIT = 20_000_000
+MAX_GAME = 100_000_000
 LOG_TAIL = 200_000
 ISSUE = 'https://github.com/twangrbag/DeepSee-R/issues/new'
 
-# ---- 字段允许清单 ----
-# N 数字　S 文字（清洗）　E 固定词　T 时刻秒　D 时刻文字　I 局号　M 刻印编号（形似获得时间）　V 版本串　B 报文正文
 def F(n='', s='', e='', **sub):
     return {**dict.fromkeys(n.split(), 'N'), **dict.fromkeys(s.split(), 'S'), **dict.fromkeys(e.split(), 'E'), **sub}
 
@@ -41,7 +39,7 @@ BATTLE = F('fight_type', e='rule_mode', battle_id='I', started_at='D', players=d
            _live=F('round partial', e='trigger', current=TWO, legal_actions=[ACT], legal_unknown=['S'],
                    pending_switches=[ACT], missing=['S']))
 SLOT = F('slot catch_time pet_id')
-# 大师赛的 room（房间号）故意不收。
+
 RULES = F('mode round left op op_num phase budget target', e='turn_side',
           sides=[F('hand last_op ban_done first', e='side', bans=['N'], picks=['N'], pets=[F('pet_id state cost')])],
           pool=[F('pet_id state', e='owner')])
@@ -52,7 +50,7 @@ ENTRY = F('id ok', s='name text why', e='side kind', value=F('num extra lv turns
 DIFF = [F('pet_id engine observed delta', s='field', e='side', candidates=['S'])]
 VERSION = F('step games milestone', shape=['N'], **dict.fromkeys(
     'engine_sha256 file sha256 tag model_name model_version dtype ids_sha256 release engine source_sha256'.split(), 'V'))
-ADVICE = F('turn win_prob model_ms replay_ms total_ms log_ms simulated', s='notice uncertain status inventoryWarning',
+ADVICE = F('turn win_prob model_ms replay_ms total_ms log_ms simulated', s='notice uncertain status inventoryWarning pool_hint mode_warning',
            e='type phase', battle_id='I', top=[PICK], legal=[PICK], selection=[PICK], raw_policy=[PICK],
            grid=[F('pet_id slot catch_time banned', s='label')], notes=['S'], gear=['S'], wear=['S'], hints=['S'],
            unscored=[ENTRY], excluded=[{**ACT, **F(s='reason action')}], draft_board=['N'],
@@ -60,7 +58,7 @@ ADVICE = F('turn win_prob model_ms replay_ms total_ms log_ms simulated', s='noti
 OBSERVED = F('recognized skill red col crit resist shield cover absorb prior before possible after best', s='status', e='side',
              **{k: ['N'] for k in 'ref power levels separate q0 range rolled q'.split()}, risk=['S'], support=['N'])
 ADVISOR = {**ADVICE, **F('server_round lead lost', s='reason labels clicked_label replaced baseline', e='kind winner',
-           utc='D', own=['N'], other=['N'], skills=[['N']], panels={'#': 'S'}, remaining={'#': 'N'}, state=TWO, swap=ACT,
+           opponent_only='N', choices=[F('pet_id proxy', s='name proxy_name reason')], utc='D', own=['N'], other=['N'], skills=[['N']], panels={'#': 'S'}, remaining={'#': 'N'}, state=TWO, swap=ACT,
            clicked=ACT, entries=[ENTRY], diff=DIFF, observed=TWO, predicted=TWO, observations=[('J', OBSERVED)],
            panel123=F('count pet_id', s='source', estimate=['N']),
            events=[F('actor amount damage_kind delta fsm skill stat target', e='kind')])}
@@ -71,14 +69,14 @@ FILES = {
     'packets': F('seq cmd server_seq bytes body_kept masked', e='direction', ts='T', body='B'),
     'unknown': F('seq cmd bytes masked at', s='reason', e='direction', ts='T', body='B'),
     'advice': F(ts='T', line=('J', ADVICE)),
-    # actions 在 settle 里分双方，在 public_turn 里是列表。
+
     'advisor': {**ADVISOR, 'actions': ('任一', [ACT], dict.fromkeys(('player', 'enemy'), {**ACT, 'arrival': ARRIVAL}))},
 }
-# E 类字段只收这些词。没见过的词不放，字段名记进说明。
+
 WORDS = set('''player enemy both draw skill switch item pass ban starter lineup fight replace sports other wild unknown 3v3
 expert cost battle_begin battle_snapshot bp_snapshot source_lost turn_end decision battle_end battle_start s2c c2s
 advice settle scene correction start stop gap end receipt public_turn replacement candidates buffs signs statuses marks
-stage damage heal enter stages engine_signs turns'''.split())
+stage damage heal enter stages engine_signs turns known_score estimate traits missing_candidates projection_error six_unconfirmed'''.split())
 def _names(t):
     if isinstance(t, dict):
         for k, v in t.items():
@@ -89,7 +87,6 @@ def _names(t):
 NAMES = {k for k in _names(FILES) if k != '#'}
 WORDS |= NAMES
 
-# ---- 文字里的个人信息 ----
 _REST = r'[^"\'<>|*?\r\n]*'
 FOUND = [
     ('邮箱', re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')),
@@ -114,7 +111,7 @@ def personal():
            '电脑名': [e.get('COMPUTERNAME'), e.get('USERDOMAIN'), platform.node().split('.')[0]]}
     if os.name == 'nt':
         n = ctypes.c_ulong(256); b = ctypes.create_unicode_buffer(256)
-        if ctypes.windll.secur32.GetUserNameExW(3, b, ctypes.byref(n)): got['用户名'].append(b.value)      # 显示名，常是真名
+        if ctypes.windll.secur32.GetUserNameExW(3, b, ctypes.byref(n)): got['用户名'].append(b.value)
     return [(kind, w) for kind, ws in got.items() for w in sorted({w.strip() for w in ws if w and w.strip()}, key=len, reverse=True)]
 
 def word_rule(w):
@@ -124,13 +121,10 @@ def known_word(s):
     """全由字段名、固定词和短数字拼成的标识，例如 turns[3].player.stages。"""
     return all(w in WORDS or w.isdigit() and len(w) < 7 for w in re.split(r'[.\[\]]+', s) if w)
 
-
 class Stop(Exception): pass
 class Refuse(Exception): pass
 DROP = object()
 
-
-# ---- 报文正文：布局照录制器 Messages.cs，只为找到要抹的字节 ----
 class Body:
     """抹掉昵称、跳过段、没名字的大数，席位只留 0/1/2/9，刻印编号重编。读不懂就抛 ValueError。"""
     def __init__(self, raw, marks=None):
@@ -150,7 +144,7 @@ class Body:
         self.need(n)
         if any(self.b[self.p:self.p + n]): self.b[self.p:self.p + n] = bytes(n); self.changed = True
         self.p += n
-    def x(self): self.zero(4)                                   # 录制器也不知道含义的数，一律清零
+    def x(self): self.zero(4)
     def uid(self): v = self.get(); self.put(v if v in (0, 1, 2, 9) else 9)
     def catch(self): v = self.get(); self.put(v if v < 1000 else 999)
     def mark(self):
@@ -219,7 +213,7 @@ class Body:
             self.n(1); v = self.get(); self.put(v if v in (0, 1, 2, 9, 100) else 9); self.n(1)
     def cost(self, query=False):
         if query: self.x()
-        self.n(1); self.zero(4); self.n(4)                      # 第二个是房间号
+        self.n(1); self.zero(4); self.n(4)
         for _ in range(2): self.uid(); self.zero(16); self.n(37); self.n(1); self.n(12); self.x(); self.n(1); self.n(1); self.n(6); self.x(); self.n(1)
     def run(self, cmd, up):
         f = {(2405, 1): lambda: self.n(1), (2406, 1): lambda: (self.catch(), self.n(1), self.x()), (2406, 0): self.item,
@@ -236,17 +230,14 @@ class Body:
         if self.p != len(self.b): raise ValueError('多出来的尾巴')
         return bytes(self.b)
 
-
 def stamp(s):
     m = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)', s)
     if not m: raise ValueError('时间写法')
     return datetime.fromisoformat(m[1] + '+00:00' if m[3] == 'Z' else m[1] + m[3]).timestamp() + float(m[2] or 0)
 
-
-# ---- 清洗 ----
 class Cleaner:
     def __init__(self, ids, words):
-        self.ids = ids                                          # 本机见过的全部局号（字符串）
+        self.ids = ids
         self.words = [(kind, word_rule(w)) for kind, w in words]
         self.root = re.compile('[\\\\/]'.join(map(re.escape, re.split(r'[\\/]+', str(ROOT)))), re.I)
         self.memo, self.unknown, self.dropped, self.bad = {}, {}, 0, 0
@@ -279,6 +270,15 @@ class Cleaner:
                 if y == 'N' and (x.__class__ is int and -1_000_000 < x < 1_000_000 or x.__class__ is bool): out[k] = x; continue
                 x = self.turnlist(x, path) if k == 'turns' and y.__class__ is list and y[0] is TURN else self.value(x, y, path + '.' + k)
                 if x is not DROP: out[k] = x
+            if t is ADVICE or t is FILES['advisor']:
+
+                for field in ('mode_warning','pool_hint','opponent_only','choices'):
+                    if field not in out:continue
+                    value=out.pop(field)
+                    if value is None:continue
+                    if not isinstance(out.get('notes'),list):out['notes']=[]
+                    text=value if isinstance(value,str) else json.dumps(value,ensure_ascii=False,separators=(',',':'))
+                    out['notes'].append(field+'='+text)
             return out
         if t.__class__ is list:
             if v.__class__ is not list: return self.note(path, '（类型不符）')
@@ -288,7 +288,7 @@ class Cleaner:
             return [None if x is DROP else x for x in out]
         if t.__class__ is tuple:
             if t[0] == '任一': return self.value(v, next((x for x in t[1:] if x.__class__ is v.__class__), t[1]), path)
-            if v.__class__ is str and v[:1] == '{':             # JSON 套在字符串里
+            if v.__class__ is str and v[:1] == '{':
                 try: inner = json.loads(v)
                 except ValueError: return self.note(path, '（读不懂）')
                 return json.dumps(self.value(inner, t[1], path), ensure_ascii=False, separators=(',', ':'))
@@ -314,7 +314,7 @@ class Cleaner:
         raise AssertionError(t)
     def since(self, v, path):
         s = round(v - self.t0, 3)
-        return s if abs(s) < 1.5e9 else self.note(path, '（时刻不对）')     # 差出几十年，还看得出日期
+        return s if abs(s) < 1.5e9 else self.note(path, '（时刻不对）')
     def turnlist(self, v, path):
         """快照是累计的，前面各回合几乎不变，直接用上一帧的结果。"""
         if v.__class__ is not list: return self.note(path + '.turns', '（类型不符）')
@@ -335,8 +335,6 @@ class Cleaner:
             except (ValueError, TypeError): d['body_kept'] = False; self.dropped += 1
         return d
 
-
-# ---- 一局 ----
 def rows(path, bad=None):
     """逐行读。最后一行没有换行符，说明还在写，不要。"""
     try: f = path.open('rb')
@@ -404,8 +402,6 @@ def startup(path, clean):
         out.append(head + clean._text(s))
     return ('\n'.join(out) + '\n').encode() if out else None
 
-
-# ---- 自查：从写好的 zip 重新读，不信前面的清洗 ----
 TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"(\s*:)?')
 NUMBER = re.compile(r'(?<![\w.])\d{7,}(?!\w)')
 BODY = re.compile(r'"body":"([^"]*)"')
@@ -440,7 +436,7 @@ def inspect(path, words=(), ids=()):
             got = look(name, words, ids)
             if got: return got, '文件名'
             text = z.read(info).decode('utf-8')
-            if name == '请先看.txt': continue                   # 固定文案
+            if name == '请先看.txt': continue
             if name == '说明.json':
                 d = json.loads(text)
                 got = next((g for g in (look(str(s), words, ids) for part in (d['没放的字段'],) for v in part.values() for s in v) if g), None)
@@ -460,8 +456,6 @@ def inspect(path, words=(), ids=()):
             if got: return got, name
 _HASH = re.compile(r'[0-9a-f]{64}')
 
-
-# ---- 说明 ----
 def capture():
     """录制器不留收包方式的记录。这里照它的判断（Tap.HasMonitor）看同一组接口在不在。"""
     if os.name != 'nt': return '没查到（不是 Windows）'
@@ -488,7 +482,7 @@ def release():
 README = '''这个压缩包里有什么
   {n} 局对局的日志：选人、每回合局面、战斗报文、小窗给过的建议和复盘结算。
   说明.json：包版本、模型名、引擎标识、Windows 版本号、收包方式、每局胜负和回合数。
-  两份启动日志，已清洗。
+  启动日志（如有），已清洗。
 
 已经去掉了什么
   米米号、昵称、Windows 用户名、电脑名、本机路径、IP。
@@ -507,8 +501,6 @@ README = '''这个压缩包里有什么
 发来就表示你同意我们用它改进模型和规则。
 '''
 
-
-# ---- 打包 ----
 def pack(logs, out, limit=LIMIT, words=None, stop=None):
     stop = stop or threading.Event()
     words = personal() if words is None else words
@@ -520,23 +512,23 @@ def pack(logs, out, limit=LIMIT, words=None, stop=None):
     played, undated = [], 0
     for p in folders:
         shot = p / 'snapshots.jsonl'
-        if not shot.is_file() or not shot.stat().st_size: continue      # 只选了人、没开打
+        if not shot.is_file() or not shot.stat().st_size: continue
         t0 = began(p)
         if t0 is None: undated += 1
         else: played.append((t0, p))
     played.sort(key=lambda x: x[0], reverse=True)
     if not played and not undated: return dict(type='empty')
     out.mkdir(exist_ok=True)
-    for old in out.glob('.打包中-*.tmp'): old.unlink()                  # 上次没做完留下的
+    for old in out.glob('.打包中-*.tmp'): old.unlink()
     code = ''.join(secrets.choice('abcdefghjkmnpqrstuvwxyz23456789') for _ in range(6))
     tmp = out / f'.打包中-{code}.tmp'
     info = {'格式': FORMAT, '包版本': meta['model_version'], '模型名': meta['model_name'], '引擎标识': meta['engine_sha256'],
             '存档摘要': meta['sha256'], 'Windows 版本号': windows(), '收包方式': capture(), '对局': []}
     def entry(z, name, data):
-        e = zipfile.ZipInfo(name)                                       # 固定 1980 年，不带打包时刻
+        e = zipfile.ZipInfo(name)
         e.compress_type = zipfile.ZIP_DEFLATED; e.external_attr = 0o644 << 16
         z.writestr(e, data, compresslevel=6)
-    used, full, big, unread = 60_000, False, 0, undated                 # 先给说明和文件目录留 60 KB
+    used, full, big, unread = 60_000, False, 0, undated
     try:
         with zipfile.ZipFile(tmp, 'x') as z:
             for name in ('startup.log', 'recorder-startup.log'):
@@ -590,6 +582,6 @@ def main():
         r = dict(type='error', text=text, detail=traceback.format_exc())
     print(json.dumps(r, ensure_ascii=False), flush=True)
     sys.stdout.flush()
-    os._exit(0)                                                 # 看着标准输入的线程不拦退出
+    os._exit(0)
 
 if __name__ == '__main__': main()

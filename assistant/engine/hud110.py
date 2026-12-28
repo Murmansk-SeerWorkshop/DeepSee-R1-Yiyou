@@ -1,4 +1,4 @@
-"""小窗唯一文案与出招保护。只读 84 原表、发布库、真服可见状态和已有识别结果。"""
+"""小窗唯一文案与出招保护。读取规则表、配置库和可见状态。"""
 import csv
 import json
 import re
@@ -6,7 +6,7 @@ from pathlib import Path
 from html import escape
 from functools import lru_cache
 import buffs85
-from signs85 import STAR_STATUS
+from signs85 import STAR_STATUS, split_pair
 
 def rows(name):
     with (Path(__file__).parent/'tables'/(name+'.csv')).open(encoding='utf-8-sig',newline='') as f:
@@ -48,7 +48,7 @@ def effects(mid):
     except (ValueError,KeyError,TypeError):return []
 
 def arg819(history,side,data):
-    # 图标没带第八项。只取同一方最近一次施放、六项能力完全匹配的官方 2320。
+
     for rec in reversed(history):
         for a in rec.get('actions',[]):
             if a.get('side')!=side:continue
@@ -78,7 +78,7 @@ def translate(b,side,history):
     except (KeyError,IndexError,TypeError):return label,'参数不全，原值 '+str(data)+'。'+txt,False
     if i==154:
         txt=f'{data[0]} 回合内对手用攻击技能，{data[1]}% 让对手{STATUS[data[2]]}'
-    # 4297/2534 是挂在被限方的施法者视角。保留官方句子，单独注明位置。
+
     if i not in (4297,2534):txt=person(txt,side)
     return label,txt,'{' not in txt and bool(txt)
 
@@ -89,11 +89,11 @@ def mark(v,side):
     parts=dict(x.split('_',1) for x in levels.split(' | ') if '_' in x)
     detail=parts.get(str(lv),'')
     if i==226:
-        # effect_icon 2567. The team's marker alone does not establish active immunity.
+
         if detail:
             return label,f"{SCOPE[side]}的神魂之器记录了{detail}。该方圣光灵神SP为神灵系时，免疫这些效果。",True
         return label,f"{SCOPE[side]}有神魂之器印记 #226，当前记录的效果不明。",False
-    # 官方表的同一句不显示两次。层数、特殊值另外如实列在名称旁。
+
     s='。'.join(dict.fromkeys(x for x in (base,detail) if x))
     if not s and levels:s=levels
     return label,person(s.replace('\\n','\n'),side),bool(s) and '{' not in s
@@ -118,17 +118,64 @@ def inventory(rt,current,state,history):
                 if not isinstance(v,dict) or 'id' not in v:continue
                 i=v['id'];why=''
                 if kind=='buffs':
-                    name,text,ok=translate(v,side,history)
-                    if str(i) not in parsed.get('buffs',{}) and not (i==289 and 'round_drain' in parsed):
-                        why='该来源或参数未同步到模拟器'
+
+                    shown=v
+                    if i==76 and str(i) in parsed.get('buffs',{}) and not any(v['data'][1:]):
+                        n,stats=parsed['buffs'][str(i)]
+                        shown=dict(v,data=[n,*stats])
+                    name,text,ok=translate(shown,side,history)
+                    if str(i) in parsed.get('buffs',{}) and i in buffs85.PASSIVE_TRAITS:
+                        args=parsed['buffs'][str(i)][1]
+                        if i==2003:text=f"{SIDES[side]}受到的攻击伤害减少{args[0]}%"
+                        elif i==2017:text=f"{SIDES[side]}受到攻击时有{args[0]}%概率减少{args[1]}点伤害"
+                        elif i==2151:text=f"{SIDES[side]}攻击命中时有{args[0]}‰的瞬杀概率"
+                        elif i==2274:text+=f"（{args[1]}%）"
+                    if i in buffs85.SILVER and str(i) in parsed.get('buffs',{}):
+                        text='银翼骑士套装，'+text+'（小窗按公开穿戴补算，训练未收录该套装）'
+                    if i==365 and str(i) in parsed.get('buffs',{}):
+                        n,(_,amount,unit)=parsed['buffs'][str(i)]
+                        actor,target=('你','对方') if side=='player' else ('对方','你')
+                        value=f'{target}最大体力的{amount}%' if unit else f'{amount}点固定伤害'
+                        text=f'{n}回合内{actor}使用技能附加{value}，体力低于{target}时翻倍'
+                    if i in parsed.get('expired_buffs',[]):
+                        text=f"{SCOPE[side]}的{name}已到期，剩{v['num']}回合"
+                    elif str(i) not in parsed.get('buffs',{}) and not (i==289 and 'round_drain' in parsed):
+                        why='来源或参数未核实，可能影响本回合结算'
+                        if i==76:why='能力变化参数全为零，无法还原防御等能力等级'
+                        elif i==812:why='武道衍化触发者未核实，可能影响能力提升'
+                        elif i==803:why='必定致命的剩余攻击次数未核实，可能影响伤害'
+                        elif i==824:why='被消除后的混乱未核实，可能影响能否出手'
+                        elif i==50:why='双防提升的生效回合未核实，可能影响受伤量'
+                        for pattern,impact in (('先制|先手','出手顺序'),('秒杀','秒杀概率'),('免疫|闪避|无效|失效','技能能否生效'),
+                                               ('切换','换人限制'),('恢复|吸取','双方剩余体力'),('伤害|威力','伤害估计'),
+                                               ('异常|麻痹|诅咒','异常状态'),('技能','出招代价')):
+                            if re.search(pattern,text):
+                                why='未核准来源或参数，可能影响'+impact
+                                break
                 elif kind=='statuses':
                     name=STATUS.get(i,'未收录');ok=i in STATUS;text=name+'，剩 '+str(v.get('turns'))+' 回合'
                     if not any(x['id']==i for x in parsed.get('statuses',[])):why='异常状态没有进入模拟器'
                 else:
                     if kind=='marks' and i in signs:continue
                     name,text,ok=mark(v,side)
-                    if kind!='signs' or not (rt.binding(v,p.get('pet_id')) or i==62 and parsed.get('immune')):
+                    phase=kind=='marks' and any(x.get('phase') and x['id']==i and
+                          x['lv']==v.get('num') and rt.binding(x,p.get('pet_id')) for x in parsed.get('signs',[]))
+                    if not phase and (kind!='signs' or not (rt.binding(v,p.get('pet_id')) or i==62 and parsed.get('immune'))):
                         why='只有阶段印记，未同步' if kind=='marks' else '没有对应的印记规则或持有者不符'
+                        if i in (70,71) and split_pair(p):why='阶段和结算印记不一致，不能确认是否同时持有，湮灭伤害未计'
+                        if i==8:why='神印缺本次主动切换的待扣标记，可能错算真伤'
+                        if i==118:
+                            left=buffs85.lit_awake(p,v) if kind=='signs' else None
+                            if left:
+                                text=f'{SIDES[side]}四颗雷辰已点亮，觉醒剩{left}回合，和觉醒印记共用一次效果'
+                                why=''
+                            else:why='雷辰特殊值的点亮顺序未确认，可能错算觉醒和先制'
+                        if i==202:
+                            if kind=='signs' and 'public_drones' in parsed:
+                                why=''
+                                text=f"{SIDES[side]}执行者剩{parsed['public_drones']}架，"+(
+                                    '面板加成只归环·源本体' if p['pet_id']==4258 else '本体已阵亡，仅继承免伤判定')
+                            else:why='执行者数量和已加面板无法分离，可能错算速度和伤害'
                 if not ok:
                     why='缺官方原文或参数'
                     text=f"{SCOPE[side]}有{KINDS[kind]} #{i}，暂时无法确认具体效果。"
@@ -147,9 +194,11 @@ def flags(current,state):
     a,b=active(me),active(foe)
     signs={v['id'] for v in foe.get('signs',[]) if v.get('lv')}
     base=set(buffs85.restrictions(state)[1])
-    if a & {352,4297,2534} or b & {292,899}:base.add('attr')
+    if state['player'].get('action_locked'):base.add('stuck')
+    if a & {352,4297,2534} or b & {292,899,2797}:base.add('attr')
     if a & {782,781} or 861 in b:base.add('attr_hit')
     if 332 in b:base.add('attack')
+    if {'4564','560'} & state['enemy'].get('buffs',{}).keys():base.add('immune')
     if a & {570,750}:base.add('dead')
     if b & {116,801,875,4515} and not a & {914,4108}:base.add('armor')
     if 195 in signs:base.discard('armor')
@@ -198,7 +247,10 @@ def warnings(current,state,left,blocked):
     public=state['enemy'].get('buffs',{})
     if '4585' in public:hints.append('对方属性技被封')
     if '4586' in public:hints.append('对方攻击技被封')
-    if '743' in state['player'].get('buffs',{}):hints.append('你免疫下次攻击')
+    own=state['player'].get('buffs',{})
+    if '900' in own:hints.append(f"你免疫攻击，剩{own['900'][0]}回合")
+    if {'2965','743','4639'} & own.keys():hints.append('你免疫下次攻击')
+    if '2965' in public:hints.append('对方会挡下次攻击，不能穿透')
     if 'stuck' in blocked:hints.append('你被控住了，放不出技能')
     else:
         if blocked & {'attr','attr_hit'}:hints.append('你的属性技命中效果失效' if 'attr_hit' in blocked else '你的属性技被封')
@@ -215,7 +267,7 @@ def warnings(current,state,left,blocked):
     if 'heal' in blocked:hints.append('你的回血效果被封' if 4605 in b else '你不能靠技能回血')
     if 'switch' in blocked:hints.append('你不能主动换人')
     if 'immune' in blocked:hints.append('对方免控，还会反弹异常' if 58 in b else '对方免控')
-    if 'armor' in blocked:hints.append('对方免疫攻击' if b & {813,822,4515} else '对方免疫下次攻击')
+    if 'armor' in blocked:hints.append('对方免疫攻击' if b & {813,822,4515,900} else '对方免疫下次攻击')
     if 841 in b:hints.append('对方下次挨打会回血')
     if b & {108,208,3933,3203,4549,4058,4627} or any(x['id']==353 and x.get('data',[None])[-1]==100 for x in foe.get('buffs',[])):
         hints.append('对方攻击伤害翻倍')
@@ -235,7 +287,6 @@ def empty_item(a,me):
         skills=me.get('skills')
         if not skills or any(caps.get(h['id']) is None or h['pp']<caps[h['id']] for h in skills):return False
     return True
-
 
 def comeback(a,state,blocks,history):
     """只用当前公开效果和这对精灵已打出的非暴击红伤，不试走下一回合。"""
@@ -266,19 +317,106 @@ def comeback(a,state,blocks,history):
         if code in (1265,1300) or code==191 and 'immune' not in blocks:return 4
     return 3 if attack and power else 2
 
+def unchanged_when_used(rt,move):
+    """只在已确定不能造成伤害时，排除仍能触发的行动后收益。独立分支不改主局。"""
+    def branch(choice):
+        try:
+            return rt.branch().play(dict(player=choice,enemy=dict(action_type='pass')))
+        finally:
+            rt.restore()
 
-def shortlist(result,state,blocks,history):
+    try:
+        actual=branch(move)
+        blank=branch(dict(action_type='pass'))
+
+        used=[e for e in actual['events'] if e['kind']=='skill' and e['actor']==0]
+        if len(used)!=1 or used[0]['skill']!=move['skill_id']:
+            return False
+        actual['events'].remove(used[0])
+        for state in (actual,blank):
+            for skill in state['player']['skills']:
+                if skill['id']==move['skill_id']:
+                    skill.pop('pp',None)
+        return actual==blank
+    except (AttributeError,OSError,KeyError,TypeError,ValueError):
+        return False
+
+def reserve_advice(rt,result,state,lives,blocks,history):
+    def reserve(side):
+        pet=state[side]
+        key=(side,pet['pet_id'])
+        if pet['hp'] and key not in lives.unclear:
+            return pet.get('published_reserve',{}).get('hp',lives.reserve.get(key))
+
+    notes=[SIDES[s]+'副位已空' for s in SIDES if reserve(s)==0]
+    skip=set()
+    foe=state['enemy']
+    if not notes or not foe['hp'] or 'signs' not in foe:
+        return skip,notes
+    if any(m.get('engine_mark') for m in foe['signs']):
+        return skip,notes
+    marks={m['id'] for m in foe['signs'] if m['lv']>0}
+    for move in result['raw_policy']:
+        mid=move.get('skill_id')
+        if mid not in moves:
+            continue
+        cat,power,_,raw,_=moves[mid]
+        lines=effects(mid)
+        if not lines or not any(code==2581 for code,_,_ in lines):
+            continue
+
+        if len(lines)!=len(json.loads(raw)):
+            continue
+        active=[]
+        for code,_,args in lines:
+            if code==2582:
+                continue
+            if code==2581 and len(args)==2:
+                if reserve('player')!=0:
+                    active.append('换位或未知')
+            elif code==2585 and len(args)==3:
+                if (207 in marks and args[0]>0) or (208 in marks and any(args[1:])):
+                    active.append('免攻')
+            else:
+                active.append('其他')
+        if '换位或未知' in active or '其他' in active:
+            continue
+        if '免攻' in active:
+            notes[0]+='，第五仍可免攻'
+            continue
+
+        if cat not in (1,2) or power!=0:
+            continue
+        suit=rt.gear[0][0]
+        if 'nodamage' not in blocks:
+            dawn=suit>=0 and rt.pool.cfg['suits'][suit]['id']==447
+            notes[0]+='，第五不免攻，'+('晨曦可打固伤' if dawn else '仍可能有伤害')
+            continue
+        if any(m.get('id')==208 and m.get('lv') for rec in history
+               for m in rec['state']['enemy'].get('signs',[])):
+            continue
+        if suit<0 or not any(a.get('skill_id')!=mid for a in result['raw_policy']):
+            continue
+        if unchanged_when_used(rt,move):
+            skip.add(mid)
+            notes[0]+='，第五点了没用'
+    return skip,notes
+
+def shortlist(result,state,blocks,history,skip=()):
     raw=result['raw_policy']
     useful=[a for a in raw if a['action_type']!='pass' and not empty_item(a,state['player'])]
-    # 多选回合首二差的实战中位数约 20 个百分点。空过必须领先原始第二名。
+
     if raw[0]['action_type']=='pass' and (len(raw)==1 or raw[0]['confidence']-raw[1]['confidence']>=.20):
         useful.insert(0,raw[0])
     if not useful:useful=[a for a in raw if a['action_type']=='pass']
-    # 按全部合法动作的均匀概率衡量偏差，避免头两名相近但尾部极低也重排。
+
     if len(raw)>1 and all(abs(a['confidence']*len(raw)-1)<=.20 for a in raw):
         useful.sort(key=lambda a:comeback(a,state,blocks,history) if a['action_type']!='pass' else 0,reverse=True)
+    if skip:
+        useful=[a for a in useful if a.get('skill_id') not in skip]
+        if not useful:
+            useful=[a for a in raw if a.get('skill_id') not in skip]
     if useful:result['top']=[a.copy() for a in useful[:3]]
-
 
 def consequence(a,current,blocked):
     kind=a['action_type']
@@ -330,11 +468,10 @@ def consequence(a,current,blocked):
     return '使用属性技能，不直接攻击'
 
 def inflicts(mid,status):
-    # 效果模板里的异常参数是从 0 开始的编号，印记 lv 从 1 开始。
-    # 匹配施加对象，避开“对手处于麻痹时”之类的条件及回合数、六项能力参数。
+
     clauses=[moves[mid][2]]
     for code,text,args in effects(mid):
-        if code==2320:continue  # 六项能力变化
+        if code==2320:continue
         clauses.append(text)
         for match in re.finditer(r'(?:对手|对方|目标|令其|使其)(\{\d+\}(?:、\{\d+\})*)(?=$|[，。；,]|\{\d+\}回合)',text):
             for index in re.findall(r'\d+',match[1]):
@@ -346,9 +483,8 @@ def inflicts(mid,status):
         if re.search(r'随机附加[^，。；]*'+status,text):return True
     return False
 
-
 def star_warning(result,enemy):
-    # 只装饰已完成排序的三张卡，不能改动 legal 或用于推演的状态。
+
     for mark in enemy.get('signs',[]):
         if mark.get('id')!=94 or mark.get('engine_mark'):continue
         name=STAR_STATUS.get(mark.get('lv'))
@@ -361,9 +497,8 @@ def star_warning(result,enemy):
                 a['effect']='控不住 · '+a['effect']
         break
 
-
 def decorate(result,entries,current,state,left,blocked,excluded):
-    # equipment() 的两侧公开说明中，未识别、缺失和明确未学三种情况分开。
+
     result['wear']=[]
     for info in result['gear']:
         suit=re.match(r'^(我方|对方)套装 (.+?)（未建模），',info)
@@ -381,7 +516,7 @@ def decorate(result,entries,current,state,left,blocked,excluded):
     result['notice']=' · '.join(hints+([SCOPE[ordered[0]['side']]+' · 这条没算进建议　'+ordered[0]['text']] if ordered else []))
 
 def timeline(folder,rows):
-    # 同回合先补位再选招，保留两种建议与当时那一帧的原文。
+
     turns={}
     for r in rows:
         t=r['turn'];k=r['kind']
@@ -446,8 +581,7 @@ def miss(pred,truth):
 def risk(result,previous,current):
     if previous:return previous
     for v in result.get('unscored',[]):
-        # 只看当回合仍未计入的公开项。来源不明的触发概率不当成必然。
-        # 常驻的小额数值加成单独留在复盘。
+
         i=v['id'];mine=v['side']=='player'
         owner='你' if mine else '对方'
         if v['kind']=='buffs':

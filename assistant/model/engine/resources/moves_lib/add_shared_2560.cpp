@@ -1,6 +1,6 @@
-// effect_info 2560。“回合内”与717同窗，先后手均含本招，免疫和抵抗同走回复。
+ 
 #include "use_window.h"
-#include "add09_carrier.h"
+#include "ade_d43d5761_carrier.h"
 namespace {
 EffectResult tick2560(BattleContext* c,const EffectArgs& a){
     auto v=a.int_args;

@@ -1,5 +1,5 @@
-// 1641 逆魂之握等。红伤结算后按出手方的能力提升和治疗前血线判两段。
-// 依据 effect_info 1641、场景 10303。复用 1249 的裸伤口径。
+ 
+ 
 #include "common.h"
 namespace {
 EffectResult settle1641(BattleContext* ctx,const EffectArgs& a){

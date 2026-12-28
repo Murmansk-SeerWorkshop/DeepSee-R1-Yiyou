@@ -1,9 +1,9 @@
-//
+ 
 #include "next_attack_36.h"
-#include <primitives/add02_skill_heal.h>
+#include <primitives/ade_fa7053b3_skill_heal.h>
 
 namespace {
-// 受击回调在技能桶外，查受术方的同一张票，其余仍走旧族的槽。
+ 
 void restore(BattleContext* c, int owner, int amount) {
     const int foe = 1 - owner;
     if (auto denominator = skill_heal::restriction(c, owner)) {
@@ -43,7 +43,7 @@ EffectResult recover(BattleContext* ctx, const EffectArgs& a) {
             const int left = std::any_cast<int>(count) - 1;
             if (left) count = left;
             else pet.on_stage_storage.erase(1793);
-            // 此时仍在判死前。正常恢复原语允许零血，拒绝已判死、封疗，处理减疗。
+             
             if (amount > limit)
                 restore(c, owner, pet.numericalBase[NumericalPropertyIndex::HP]);
             return left == 0;
@@ -52,5 +52,5 @@ EffectResult recover(BattleContext* ctx, const EffectArgs& a) {
         next_attack::arm_reflect(ctx, owner, std::any_cast<int>(it->second));
     return EffectResult::kOk;
 }
-} // namespace
+}  
 SKILL_EFFECT(1793, recover)

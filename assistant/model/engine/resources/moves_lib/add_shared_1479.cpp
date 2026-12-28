@@ -1,4 +1,4 @@
-// effect_info 1479 / 33403。献祭留下的封属需跨施法者死亡。
+ 
 #include "common.h"
 #include "../hamo_wing_runtime.h"
 #include "../monika_runtime.h"

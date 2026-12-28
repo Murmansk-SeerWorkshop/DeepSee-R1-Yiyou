@@ -1,4 +1,4 @@
-// 2247 最后存活，选择时实时查其他槽，11702。
+ 
 #include "common.h"
 static EffectResult lastPriority(BattleContext *c, const EffectArgs &a) {
     int s = a.int_args[0];

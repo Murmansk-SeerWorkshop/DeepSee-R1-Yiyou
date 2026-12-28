@@ -3,8 +3,8 @@
 #include "limited_skill.h"
 
 namespace foe_bound {
-//
-// 登场数据随换下清空。断回合和自然到期只撤销本招的份额，保留其他增减疗。
+ 
+ 
 inline void clear_reduction(BattleContext* c, int target, int id) {
     auto& data = c->getPet(target).on_stage_storage;
     auto it = data.find(id);
@@ -17,7 +17,7 @@ inline void reduce_recovery(BattleContext* c, int target, int id, int n, int pct
     clear_reduction(c, target, id);
     c->getPet(target).on_stage_storage[id] = pct;
     c->heal_mod_pct[target] -= pct;
-    // 沿用原窗口的截止时点。部分减疗在下一轮开始时复原，全额减疗在本轮末撤掉。
+     
     const bool next = pct < 100;
     const auto phase = next ? State::BATTLE_ROUND_START : State::BATTLE_ROUND_END;
     const int ticks = n + int(next);
@@ -38,4 +38,4 @@ inline void reduce_recovery(BattleContext* c, int target, int id, int n, int pct
             return true;
         });
 }
-} // namespace foe_bound
+}  

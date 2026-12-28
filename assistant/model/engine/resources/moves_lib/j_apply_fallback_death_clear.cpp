@@ -1,27 +1,27 @@
-// J107 · 申报制未触发/被击败清强化族 —— 1003×14 / 197×14（2026-10-03，worktree ../agents/j107）
-//
-// 家族语义（effect_info 官方模板 + 载体切片核对）：
-//
-// 1003（args_num=3）"命中后{0}%使对手{1}，未触发则使对手全属性-{2}"：
-//   - SKILL_EFFECT 直通：apply_anomaly_checked 申报制（{0}%，J3/J14 口径）；
-//     "未触发" = landed 三档取补（J70 同款）→ 六槽逐项 stat_drop(对手, {2})（938 循环）。
-//   - 实例：极浪奇天咒 30354 [80,15,1]、恒温熔解 37736 [80,2,1]（80% 档——场景走
-//     免疫确定性兜底 + 统计侧证双保险）。
-// 197（args_num=0）"{0}回合内若被对方击败，则对手所有能力加强状态消失"：
-//   - EVENT_DEATH watcher（once=true="被击败"接棒点，ev.target==自身，K3 330/J81 1319
-//     事件面直系）→ clear_stat_boosts(对手)（对手强化清零，J1 1683 反向面）；
-//   - 零参 → bind 补位；切片尾参 [2]/[3] 未绑定（参差记档）。
-//   - 实例：眩光之阵 26115 [197]|[2]、芙蓉清浅 33700 [197]|[3]（属性技纯链）。
-//
-// 动工前置三查（2026-10-03）：①内核 grep 1003/197 无硬编码 ②effect_meta 无分类牵连
-//   ③moves_lib 全 worktree 并集无注册——真缺口。切片：side_effect 表 arg_count
-//   1003=3/197=0 与 effect_info.args_num 一致；28 载体切片自洽。
-// 先例：J70（兜底分叉）、938（全属性降循环）、K3/J81（EVENT_DEATH watcher）、
-//   J16 1109（clear_stat_boosts 事件面）。
-// 场景回归：test/scenario/scenario_2010_apply_fallback_death_clear.cpp（2010 号段）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
-#include "add09_carrier.h"
+#include "ade_d43d5761_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
@@ -29,10 +29,10 @@
 
 namespace {
 
-}  // namespace
+}   
 
-// ── 1003 —— 命中后{0}%使对手{1}，未触发则使对手全属性-{2} ──
-// int_args = [owner, target, chance, anomaly, all_down]（args_num=3）。
+ 
+ 
 EffectResult effect_1003_chance_fallback_all_down(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1003, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 5, 1003, args,
@@ -65,8 +65,8 @@ EffectResult effect_1003_chance_fallback_all_down(BattleContext* ctx, const Effe
     return EffectResult::kOk;
 }
 
-// ── 197 —— 若被对方击败，则对手所有能力加强状态消失 ──
-// int_args = [owner, target]（args_num=0，bind 补位）。
+ 
+ 
 EffectResult effect_197_death_clear_boosts(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 197, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 2, 197, args,
@@ -77,8 +77,8 @@ EffectResult effect_197_death_clear_boosts(BattleContext* ctx, const EffectArgs&
         return EffectResult::kOk;
     }
     ctx->event_center_.register_watcher(
-        EventType::EVENT_DEATH, self, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/true,
+        EventType::EVENT_DEATH, self, ctx->roundCount,  0,
+         true,
         [self](BattleContext* c, const BattleEvent& ev) {
             if (!c || ev.target != self || !g_core || !g_core->clear_stat_boosts) {
                 return;

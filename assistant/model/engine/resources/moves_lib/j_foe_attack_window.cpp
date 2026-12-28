@@ -1,41 +1,41 @@
-// J97 · 对手攻后窗族 —— 1372×9 / 1614×6（2026-10-03，worktree ../agents/j97）
-//
-// 家族语义（effect_info 官方模板 + 载体切片核对）：
-//
-// 1372（args_num=3）"{0}回合内对手使用攻击技能后{1}%令对手{2}，未触发则消除对手
-//   回合类效果"：
-// 1614（args_num=4）"{0}回合内对手使用攻击技能后{1}%令对手{2}，未触发则令对手
-//   全属性-{3}"：
-//   - 窗 = InRounds({0}) 的对手侧 AFTER_ACTION tick（J43 767 同形两次注册：InRounds
-//     含当回合；行动方过滤+used_skill+**selected_skill_is_attack** 三门——"对手使用
-//     攻击技能后"）；
-//   - 掷骰 = apply_anomaly_checked 申报制（{1}%，J3/J14 口径）；"未触发" = landed
-//     三档取补（掷歪/免疫）→ 兜底分叉：
-//     1372 = break_round_effects(对手)（180 直通原语，SUCCESS/NO_EFFECTS/IMMUNE 均无
-//     后续子句）；1614 = 六槽逐项 stat_drop(对手, i, {3}, 自)（938 循环，查免弱）。
-//   - 实例：银光护盾 27203 [1239,1372,1475]|[1,2,3,100,5,3,50]（1239/1475 自侧票
-//     良性已注册）；风泽中孚 27716 [191,1614,1469]|[4,4,100,7,1,3,30]（1469 自侧良性）。
-//   ⚠️ 选载体避同链 922 反馈窗（天佑勇者族）：其 ROUND_END 清自身下降并等量反馈
-//     会把兜底 stat_drop 在回合末清掉（实测六槽归零），场景与实现均不可用此链。
-//
-// 动工前置三查（2026-10-03）：①内核 grep 1372/1614 无硬编码 ②effect_meta 无分类牵连
-//   ③moves_lib 全 worktree 并集无注册——真缺口。切片：side_effect 表 arg_count
-//   1372=3/1614=4 与 effect_info.args_num 一致；15 载体切片自洽。
-// 先例：J43 767（InRounds 对手侧窗形）、J70（兜底分叉）、J24 153（TAKE_DAMAGE 面）、
-//   180（break_round_effects 直通）、938（全属性降循环）。
-// 场景回归：test/scenario/scenario_1870_foe_attack_window.cpp（1870 号段）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
-#include "add09_carrier.h"
+#include "ade_d43d5761_carrier.h"
 #include "limited_skill.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
 
-// 窗 tick：对手用攻击技后 → {1}%令对手{2}；未触发 → 兜底。
-// payload = [owner, opp, rounds, chance, anomaly, kind, fallback]
-// （kind 0=1372 断回合 / 1=1614 全属性降）。
+ 
+ 
+ 
 EffectResult j97_foe_attack_tick(BattleContext* c, const EffectArgs& a) {
     if (!c || !g_core || !a.int_args || a.int_count < 7) {
         return EffectResult::kOk;
@@ -53,7 +53,7 @@ EffectResult j97_foe_attack_tick(BattleContext* c, const EffectArgs& a) {
         c->watcher_valid_id[self] != a.int_args[8] || c->round_effect_valid_id[self] != a.int_args[9]
         || c->roundCount < a.int_args[10] || c->roundCount >= a.int_args[10] + a.int_args[2]) return EffectResult::kOk;
     const bool attacked = executed_skill_this_round(c, opp) && executed_skill_is_attack(c, opp);
-    // 对方用攻击招则在对方行动后立刻判。其余情形等到轮末才确定没有攻击。
+     
     if ((c->currentState == State::BATTLE_ROUND_END) == attacked) return EffectResult::kOk;
     bool landed = false;
     if (attacked && chance > 0 && is_valid_abnormal_status_id(anomaly)
@@ -65,7 +65,7 @@ EffectResult j97_foe_attack_tick(BattleContext* c, const EffectArgs& a) {
     if (landed) {
         return EffectResult::kOk;
     }
-    // 未触发兜底
+     
     if (kind == 0) {
         if (g_core->break_round_effects) {
             (void)g_core->break_round_effects(c, opp);
@@ -80,13 +80,13 @@ EffectResult j97_foe_attack_tick(BattleContext* c, const EffectArgs& a) {
     return EffectResult::kOk;
 }
 
-// 1614 参照 1077：整轮没有使用攻击技能同样未触发，施放者下场、被断或目标下场则终止。
+ 
 void j97_arm_window(BattleContext* ctx, int id, int owner, const EffectArgs& args) {
     const int* p = args.int_args;
     const int opp = p[1];
     if (id == 1372) {
-        // 绑自身回合类，对手换人后仍在；对手用了攻击技能才判，没附上异常即断其回合类
-        //（Fight Lab《梅赫维特》M1-4）。行动后再结算，这一击断掉自己回合类时不再响应。
+         
+         
         limited_skill::during(ctx, owner, 1372, EventType::EVENT_SKILL_USED, p[2],
             [owner, opp, chance = p[3], anomaly = p[4]](BattleContext* c, const BattleEvent& ev) {
                 if (ev.actor != opp || ev.used_attribute) return;
@@ -107,18 +107,18 @@ void j97_arm_window(BattleContext* ctx, int id, int owner, const EffectArgs& arg
     register_round_effect(ctx, State::BATTLE_ROUND_END, owner, id, p[2], payload, &j97_foe_attack_tick);
     for (auto st : {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
         Effect e(id, 0, opp, p[2], EffectArgs(payload), &j97_foe_attack_tick);
-        // 此处只是对方行动时点的转发，不是对方持有的可断窗口。
-        // 有效期和断回合均跟上面的施放者窗口，避免补偿断掉自己的监听。
+         
+         
         auto ce = std::make_unique<ContinuousEffect>(e, st, opp, -1, start);
         ce->source_id_ = id;
         ctx->register_skill_effect(st, opp, std::move(ce));
     }
 }
 
-}  // namespace
+}   
 
-// ── 1372 —— {0}回合内对手使用攻击技能后{1}%令对手{2}，未触发→消除对手回合类 ──
-// int_args = [owner, target, rounds, chance, anomaly]（args_num=3）。
+ 
+ 
 EffectResult effect_1372_foe_attack_window_break(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1372, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 5, 1372, args,
@@ -135,8 +135,8 @@ EffectResult effect_1372_foe_attack_window_break(BattleContext* ctx, const Effec
     return EffectResult::kOk;
 }
 
-// ── 1614 —— 同门，未触发→对手全属性-{3} ──
-// int_args = [owner, target, rounds, chance, anomaly, all_down]（args_num=4）。
+ 
+ 
 EffectResult effect_1614_foe_attack_window_stats(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1614, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 6, 1614, args,

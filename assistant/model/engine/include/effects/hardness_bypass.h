@@ -1,7 +1,7 @@
 #pragma once
 #include <fsm/battleContext.h>
 
-// 晚于坚硬结算的变威力，只穿本次攻击。用技能序号限定，不能跨到同回合的额外行动。
+ 
 namespace hardness_bypass {
 constexpr int key = 990210830;
 

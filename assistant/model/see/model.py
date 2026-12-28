@@ -46,7 +46,7 @@ def softmax(x):
 def cat(*xs):return np.concatenate(xs,axis=-1)
 def seq(*xs):return np.concatenate(xs,axis=1)
 def gelu(x):
-    # 标准正态分布的精确 erf 形式。NumPy 没有内置 erf。
+
     e=np.fromiter(map(math.erf,(x/math.sqrt(2)).flat),np.float32,count=x.size)
     return x*.5*(1+e.reshape(x.shape))
 
@@ -54,6 +54,7 @@ class Policy:
     def __init__(self,shape,vocab,weights):
         self.d,self.layers,self.heads=shape
         self.w=weights
+        self.blocks=['extra_rules']+[f'following_rules.{i}' for i in range(len(layout.collected()['rule_blocks'])-1)]
         if any(k.startswith('critic.') for k in weights):raise ValueError('需要独立价值网络')
         self.lookup={}
         for k,ids in vocab.items():
@@ -116,7 +117,15 @@ class Policy:
         def pet(x):return self.embed(x,'pets',5000)
         def move(x):return self.embed(x,'moves',40000)
         def head(k,x):return linear(k+'.2',silu(linear(k+'.0',x)))[...,0]
-        rules=linear('rules.2',silu(linear('rules.0',x[:,layout.D:].reshape(n,-1,2))).mean(1,keepdims=True))
+
+        base=layout.D+304
+        summary=silu(linear('rules.0',x[:,layout.D:base].reshape(n,-1,2))).mean(1,keepdims=True)
+        for block in self.blocks:
+            end=base+self.w[block+'.weight'].shape[1]
+            summary+=linear(block,x[:,base:end])[:,None,:]
+            base=end
+        if base!=x.shape[1]:raise ValueError('禁限规则维度不匹配')
+        rules=linear('rules.2',summary)
         if bp:
             z=x[:,16:160].reshape(n,24,6)
             pets=linear('bp',z)+pet(z[:,:,0])

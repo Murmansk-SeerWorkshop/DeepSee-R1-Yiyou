@@ -1,7 +1,7 @@
 #pragma once
 
-// Internal bridge shared by the in-process controller and decision adapters.
-// Consumers of the library should use LocalBattleControl instead.
+ 
+ 
 #include <fsm/battle_clone.h>
 #include <fsm/chance_branch.h>
 
@@ -34,8 +34,8 @@ private:
     const BattleChanceFilter& filter_;
 };
 
-// During an engine run the context owns the tape. Returning it also removes
-// the resolver, so a completed battle can be advanced or cloned normally.
+ 
+ 
 class ReplayScope {
 public:
     ReplayScope(BattleContext&, ResolverOwner*);
@@ -49,14 +49,14 @@ private:
     ResolverOwner* return_to_;
 };
 
-// Copy an audited pause without copying the currently attached tape.
+ 
 std::unique_ptr<BattleCloneBranch> copy_at_pause(BattleCloneBranch&, std::string& error);
 BattleChanceCoverage measure_draws(const BattleContext&, std::uint64_t from);
 std::uint64_t range_count(ChanceRange);
 void add_coverage(BattleChanceCoverage&, BattleChanceCoverage);
 
-// Sibling prefixes stop exactly at the replacement result. Equal-weight ranges
-// are emitted as one group; the dispatcher advances their cursor lazily.
+ 
+ 
 using Enqueue = std::function<void(Trace, long double, std::optional<ChanceRange>)>;
 long double discover_siblings(const ReplayTape&, long double, const Enqueue&);
 
@@ -98,7 +98,7 @@ DispatchReport<Failure> dispatch(const BattleChanceOptions& options, Failure mis
         long double mass = 1;
         std::optional<ChanceRange> range;
     };
-    std::deque<Job> pending(1); // Null checkpoint means the decision root.
+    std::deque<Job> pending(1);  
     DispatchReport<Failure> report;
     while (!pending.empty() && report.advances < options.max_advances) {
         Job job;
@@ -126,7 +126,7 @@ DispatchReport<Failure> dispatch(const BattleChanceOptions& options, Failure mis
             trace.insert(trace.end(), tape.trace().begin(), tape.trace().end());
             return trace;
         };
-        // Called between FSM runs, after the working battle reached a safe entry.
+         
         const auto save = [&](std::unique_ptr<Battle> battle, BattleChanceCoverage coverage) {
             tape.verify_complete();
             enqueue_new();
@@ -145,7 +145,7 @@ DispatchReport<Failure> dispatch(const BattleChanceOptions& options, Failure mis
             step.failure = mismatch;
             step.error = "synchronous replay requested an external choice";
         }
-        // A failed attempt can still have discovered siblings before the error.
+         
         enqueue_new();
         if (!step.child) {
             report.stop = BattleChanceStop::Failed;

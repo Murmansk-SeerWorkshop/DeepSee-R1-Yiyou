@@ -10,8 +10,8 @@ class BattleFsm;
 class LocalBattleControl;
 class SeerRobot;
 
-// Source controller certifies exact ownership and no pending delivery or input.
-// It is the caller's responsibility to hold the source lock and exclusive lease.
+ 
+ 
 class BattleCloneControl {
 public:
     virtual ~BattleCloneControl() = default;
@@ -30,7 +30,7 @@ struct BattleCloneResult {
     explicit operator bool() const noexcept { return ok; }
 };
 
-// The caller serializes access to each branch. No Room or I/O is shared.
+ 
 class BattleCloneBranch {
 public:
     ~BattleCloneBranch();
@@ -41,12 +41,12 @@ public:
     const BattleFsm& fsm() const noexcept;
     BattleCloneResult run();
     BattleCloneResult submit(int player, BattleCloneAction action, int index = 0);
-    // Execute at most one state, optionally supplying a validated action first.
+     
     BattleCloneResult step();
     BattleCloneResult step(int player, BattleCloneAction action, int index = 0);
-    // Clone a stable input decision or a supported entry reached via step().
-    // Serial use is required, but the caller must not hold run_mutex. Editing
-    // execution state through context() invalidates the entry guarantee.
+     
+     
+     
     std::unique_ptr<BattleCloneBranch> clone(std::string& error) const;
 private:
     struct Impl;
@@ -63,9 +63,9 @@ private:
 
 class BattleClone {
 public:
-    // The source must be paused waiting for input, with no queued work.
-    // Caller holds source.run_mutex and the controller's exclusive lease.
-    // This does not advance either branch, and cannot change the source.
+     
+     
+     
     static std::unique_ptr<BattleCloneBranch> owned_at_decision(
         const BattleContext& source, std::string& error);
 private:

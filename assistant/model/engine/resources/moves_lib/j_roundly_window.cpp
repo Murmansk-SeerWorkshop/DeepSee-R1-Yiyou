@@ -1,37 +1,37 @@
-// J70 · 每回合窗族 —— 1181×14 / 1766×4（2026-10-03，worktree ../agents/j70）
-//
-// 家族语义（effect_info 官方模板 + 载体切片核对）：
-//
-// 1181（args_num=4）"{0}回合内每回合使用技能{1}%令对手{2}，未触发则令对手全属性-{3}"：
-// 1766（args_num=4）"{0}回合内每回合使用技能{1}%令对手{2}，未触发则令对手所有技能
-//   PP值-{3}"：
-//   - 窗 = NextRounds({0}) 的 AFTER_ACTION 双侧探针（每回合一次）；起点 R+1——载体
-//     当次用技不掷（"每回合"从下回合起算，J14 850 首跳切分同精神）；
-//   - tick 判 = 自身 acting（桶 per-owner 天然保证）+ 真用技（used_skill_this_round，
-//     J6 口径：嗑药/空转回合不掷）→ apply_anomaly_checked 申报制（J3/J14 口径，
-//     {1}% 概率闸门管道管辖）；
-//   - "未触发" = 概率掷歪 ∫ 免疫/抵抗（ApplyAnomalyResult 非 SUCCESS/REPLACED_EXISTING/
-//     DURATION_EXTENDED 三档，j14_landed 同口径）→ 兜底：
-//     1181 = 全属性-{3}（六槽逐项 stat_drop 查免弱，938 同款循环）；
-//     1766 = pp_reduce 全槽 -{3}（原语逐槽钳 0 + 逐槽事件，999 归零同通道）。
-//   - 实例：恐怖之潮 [191,47,1181]|[4,4,3,100,6,1]（47=自身免弱票，良性）、
-//     踏雪荧辉 27829 [191,1766,843]|[4,3,100,5,2,2,2]（843=自身先制窗，断言面外）。
-//
-// 动工前置三查（2026-10-03）：①内核 grep 1181/1766 无硬编码 ②effect_meta 无分类牵连
-//   ③moves_lib 全 worktree 并集无注册——真缺口。切片：side_effect 表 arg_count 1181=4/
-//   1766=4 与 effect_info.args_num 一致；18 载体链切片自洽（[回合,概率,异常码,降幅]）。
-// 先例：E10 703（对手/自身侧 AFTER_ACTION 窗）、J14（申报制 + landed 三档）、
-//   938（全属性降循环）、pp_zero_all（common.h，g_core->pp_reduce 通道）。
-// 场景回归：test/scenario/scenario_1570_roundly_window.cpp（1570 号段）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
-#include "add09_carrier.h"
+#include "ade_d43d5761_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
 
-// AFTER_ACTION 桶的当前行动方（J12/J41 同款小工具）。
+ 
 int j70_bucket_acting_side(const BattleContext* ctx) {
     if (!ctx) {
         return -1;
@@ -49,10 +49,10 @@ int j70_bucket_acting_side(const BattleContext* ctx) {
     }
 }
 
-// ── 窗 tick：自身每回合用技 → {1}%令对手{2}，未触发 → 兜底 ──
-// payload = [owner, opp, rounds, chance, anomaly, fallback, kind, arm_round]
-// （kind 0=全属性降兜底 / 1=PP 减兜底；arm_round=武装回合，防同回合早执行——
-//   AFTER_ACTION 桶晚于 SKILL_EFFECT 武装点，NextRounds 起点挡不住当回合，J61 878 同款）
+ 
+ 
+ 
+ 
 EffectResult j70_window_tick(BattleContext* c, const EffectArgs& a) {
     if (!c || !g_core || !a.int_args || a.int_count < 8) {
         return EffectResult::kOk;
@@ -67,7 +67,7 @@ EffectResult j70_window_tick(BattleContext* c, const EffectArgs& a) {
         return EffectResult::kOk;
     }
     if (c->roundCount <= a.int_args[7]) {
-        return EffectResult::kOk;   // 武装当回合不掷（"每回合"从下回合起）
+        return EffectResult::kOk;    
     }
     if (!executed_skill_this_round(c, self) || j70_bucket_acting_side(c) != self)
         return EffectResult::kOk;
@@ -80,7 +80,7 @@ EffectResult j70_window_tick(BattleContext* c, const EffectArgs& a) {
     if (landed) {
         return EffectResult::kOk;
     }
-    // 未触发兜底
+     
     if (kind == 0) {
         if (!g_core->stat_drop || fallback <= 0) {
             return EffectResult::kOk;
@@ -97,23 +97,23 @@ EffectResult j70_window_tick(BattleContext* c, const EffectArgs& a) {
     return EffectResult::kOk;
 }
 
-// 共用武装：NextRounds({0}) AFTER_ACTION 双侧探针（起点 R+1，载体当次不掷）。
-// payload 尾追 kind 位（0=全属性降兜底 / 1=PP 减兜底），tick 按它分叉。
+ 
+ 
 void j70_arm_window(BattleContext* ctx, int effect_id, int owner, const EffectArgs& args) {
     std::vector<int> payload(args.int_args, args.int_args + args.int_count);
     payload.push_back(effect_id == 1181 ? 0 : 1);
     payload.push_back(ctx->roundCount);
     for (const State st :
          {State::BATTLE_FIRST_AFTER_ACTION, State::BATTLE_SECOND_AFTER_ACTION}) {
-        register_next_rounds_effect(ctx, st, owner, effect_id, /*rounds=*/args.int_args[2],
+        register_next_rounds_effect(ctx, st, owner, effect_id,  args.int_args[2],
                                     payload, &j70_window_tick);
     }
 }
 
-}  // namespace
+}   
 
-// ── 1181 —— {0}回合内每回合用技{1}%令对手{2}，未触发→对手全属性-{3} ──
-// int_args = [owner, target, rounds, chance, anomaly, fallback, kind=0]（args_num=4）。
+ 
+ 
 EffectResult effect_1181_roundly_window_stats(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1181, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 6, 1181, args,
@@ -130,7 +130,7 @@ EffectResult effect_1181_roundly_window_stats(BattleContext* ctx, const EffectAr
     return EffectResult::kOk;
 }
 
-// ── 1766 —— 同门，未触发→对手所有技能 PP-{3} ──
+ 
 EffectResult effect_1766_roundly_window_pp(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1766, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 6, 1766, args,

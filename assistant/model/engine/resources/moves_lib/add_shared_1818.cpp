@@ -1,4 +1,4 @@
-// effect_info 1818、词条313。免疫需可被1788等前置判定识别，反弹取抗性后实际免疫量。
+ 
 #include "limited_skill.h"
 namespace {
 EffectResult reflect(BattleContext* ctx, const EffectArgs& args) {
@@ -16,7 +16,7 @@ EffectResult reflect(BattleContext* ctx, const EffectArgs& args) {
             const auto kind = static_cast<DamageKind>(ev.damage_kind);
             if (kind != DamageKind::FIXED && kind != DamageKind::PERCENT &&
                 kind != DamageKind::PERCENT_VALUE) return;
-            // 镜像不可反复反弹。事件给的是点数，百分比不能再按上限换算一次。
+             
             if (c->is_immune(ev.actor, ImmunityType::PINK_DAMAGE, c->currentState)) return;
             const auto saved = c->resolvedPink;
             g_core->deal_pink_damage(c, ev.actor, ev.amount,
@@ -25,5 +25,5 @@ EffectResult reflect(BattleContext* ctx, const EffectArgs& args) {
         });
     return EffectResult::kOk;
 }
-} // namespace
+}  
 SKILL_EFFECT(1818, reflect)

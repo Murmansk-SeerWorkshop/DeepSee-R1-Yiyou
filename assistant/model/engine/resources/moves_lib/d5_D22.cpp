@@ -1,27 +1,27 @@
-// D 组批产 · D22（2026-09-28，night-3；工单：docs_local/docs/05-任务清单/技能组批产工单.md）
-//
-//   斯布林蒂 4600 第五技 彼空·蔚莱唤歌 37094 缺失效果三支：
-//     2110 若己方场下处于未来链接的精灵中存在精灵系别与对手相同，则该系别的精灵
-//          每有1级未来链接克制倍数提升0.5（0 参）
-//     1740 自身每有1项非第五技能PP值不满附加{0}点固定伤害，对手免疫固定伤害时
-//          额外附加200点真实伤害（切片 [150]）
-//     1821 未击败对手则恢复自身所有技能{0}点PP值（切片 [5]）
-//   同技能 761（对手回血效果减少，batch_b）已有实现，不重复。
-//
-// 实现要点：
-//   · 2110：遍历己方背包槽（非在场）future_link_level>0 的精灵，系别与对手当前
-//     系别视图有交集 → bonus += 0.5×其链接等级；bonus>0 时写
-//     ws.restraint_view[self] = 自然克制(技能元素视图 vs 守方系别视图) + bonus
-//     （restraint_view>=0 即被伤害公式采用；未触发则保持 -1 不动）。
-//     层数读共享头 future_link.h（sibulindi 魂印侧建立的每精灵状态）。
-//   · 1740：统计自身槽 0..3（非第五技能）pp<maxPP 的项数 n → deal_pink_damage
-//     (FIXED, 150×n)；仅固定伤害免疫且未穿透→ 追加
-//     deal_true_damage(200)（真伤独立通道，天然不被免粉拦）。
-//   · 1821：AFTER_ACTION 桥（对手存活=未击败）→ pp_restore(self, 5, false)
-//     （全技能 +5，clamp 到 maxPP；本技使用扣减发生在效果之后，回合末语义成立）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
-#include "../add14_totem.h"
+#include "../ade_7d8d2da6_totem.h"
 #include <effects/future_link.h>
 
 #include <memory>
@@ -39,7 +39,7 @@ void register_after_action_bridge(BattleContext* ctx, int owner, int effect_id,
     }
 }
 
-// ── 2110 未来链接系别共振 → 克制倍数提升 ────────────────────────────────────────
+ 
 EffectResult effect_2110_future_link_restraint(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 1 || !g_core
         || !g_core->restraint_multiplier) {
@@ -55,7 +55,7 @@ EffectResult effect_2110_future_link_restraint(BattleContext* ctx, const EffectA
     double bonus = 0.0;
     for (int slot = 0; slot < 6; ++slot) {
         if (slot == ctx->on_stage[self]) {
-            continue;   // 只看场下
+            continue;    
         }
         const int lv = future_link_level(ctx, self, slot);
         if (lv <= 0) {
@@ -81,15 +81,15 @@ EffectResult effect_2110_future_link_restraint(BattleContext* ctx, const EffectA
         }
     }
     if (bonus <= 0.0) {
-        return EffectResult::kOk;   // 无共振：不写覆盖槽（保持自然克制）
+        return EffectResult::kOk;    
     }
     const double natural = g_core->restraint_multiplier(ctx->ws.skill_element_view[self],
                                                         foe_elem);
-    // 2110 的未来链接在先制结算后才改写倍率，图腾对改写结果也要封顶。
+     
     double factor = natural + bonus;
     const auto it = ctx->plugin_storage.find(4288000 + opp);
     if (it != ctx->plugin_storage.end()) {
-        const auto* v = std::any_cast<add14::Totem>(&it->second);
+        const auto* v = std::any_cast<ade_7d8d2da6::Totem>(&it->second);
         if (v && v->active)
             factor = std::min(factor, 2.0);
     }
@@ -97,7 +97,7 @@ EffectResult effect_2110_future_link_restraint(BattleContext* ctx, const EffectA
     return EffectResult::kOk;
 }
 
-// ── 1740 PP 不满项数 → 固定伤；免固定伤 → 追加真伤 ─────────────────────────────
+ 
 EffectResult effect_1740_pp_fixed_damage(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3 || !g_core
         || !g_core->deal_pink_damage || !g_core->deal_true_damage) {
@@ -109,7 +109,7 @@ EffectResult effect_1740_pp_fixed_damage(BattleContext* ctx, const EffectArgs& a
     if (self < 0 || self > 1 || opp < 0 || opp > 1 || per <= 0) {
         return EffectResult::kOk;
     }
-    // "非第五技能"= 槽 0..3（第五技槽 4 不计）
+     
     int not_full = 0;
     for (int i = 0; i < 4; ++i) {
         const Skills& s = ctx->seerRobot[self].elfPets[ctx->on_stage[self]].skills[i];
@@ -120,18 +120,18 @@ EffectResult effect_1740_pp_fixed_damage(BattleContext* ctx, const EffectArgs& a
     if (not_full <= 0) {
         return EffectResult::kOk;
     }
-    // 护罩吸收、伤害上限或自身被压制均不等于对方免疫固定伤害。
+     
     const bool immune = ctx->is_immune(opp, ImmunityType::PINK_DAMAGE, ctx->currentState)
         && !ctx->rule_center_.has_attach_pierce(ctx, self, kPiercePink, ctx->roundCount);
     (void)g_core->deal_pink_damage(ctx, opp, per * not_full, DamageKind::FIXED, self);
     if (immune) {
-        // 免疫固定伤害 → 额外附加 200 点真实伤害（真伤独立通道）
+         
         (void)g_core->deal_true_damage(ctx, opp, 200, self);
     }
     return EffectResult::kOk;
 }
 
-// ── 1821 未击败 → 恢复自身所有技能 {n} 点 PP ──────────────────────────────────
+ 
 EffectResult effect_1821_restore_bridge(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 3 || !g_core || !g_core->pp_restore) {
         return EffectResult::kOk;
@@ -143,9 +143,9 @@ EffectResult effect_1821_restore_bridge(BattleContext* ctx, const EffectArgs& ar
         return EffectResult::kOk;
     }
     if (ctx->getPet(opp).hp <= 0) {
-        return EffectResult::kOk;   // 击败了对手 → 不恢复
+        return EffectResult::kOk;    
     }
-    (void)g_core->pp_restore(ctx, self, amount, /*only_empty=*/false);
+    (void)g_core->pp_restore(ctx, self, amount,  false);
     return EffectResult::kOk;
 }
 
@@ -164,7 +164,7 @@ EffectResult effect_1821_restore_pp_on_undeath(BattleContext* ctx, const EffectA
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
 SKILL_EFFECT(2110, effect_2110_future_link_restraint);
 SKILL_EFFECT(1740, effect_1740_pp_fixed_damage);

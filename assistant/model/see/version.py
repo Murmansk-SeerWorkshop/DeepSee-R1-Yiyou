@@ -1,4 +1,4 @@
-"""训练和评测共用的引擎版本标识。摘要只计算引擎源码和资源定义，不采集用户或主机信息。"""
+"""本地引擎版本标识。摘要只计算引擎源码和资源定义，不采集用户或主机信息。"""
 import hashlib
 from functools import lru_cache
 from pathlib import Path
@@ -22,7 +22,7 @@ def check_version(c,file):
     actual=c.get("engine_sha256")
     if actual!=engine_id():
         raise ValueError(f"引擎源码摘要不匹配，存档 {file} 为 {actual}，当前为 {engine_id()}。"
-                         "从头开训，或显式指定 --init-weights 仅迁移权重。")
+                         "请完整解压到新的目录。")
 
 if __name__=="__main__":
     print(engine_id())

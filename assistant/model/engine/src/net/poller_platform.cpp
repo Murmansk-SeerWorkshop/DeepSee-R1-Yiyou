@@ -1,13 +1,13 @@
-// 平台 poller 实现：macOS/BSD 走 kqueue，Linux 走 epoll，Windows 走 WSAPoll。
-//
-// 三者都是 readiness 语义。kqueue/epoll 有内核侧常驻注册表，共用一套
-// "待应用变更表 + 注册状态表" 的结构：
-//   - changes_   本线程内累积的 control() 请求，在 wait() 开头一次性提交，
-//                避免"每次注册一次 syscall"（写队列空↔非空会频繁切关注集合）。
-//   - registered_ 已经生效的 (fd → 关注位) 映像。有了它就不会对没注册过的
-//                filter 发 DELETE（kqueue 会回 ENOENT、epoll 会回 ENOENT，
-//                都不是错误，但日志会脏）。
-// WSAPoll 没有内核注册表（每次 wait() 自带 fd 数组），结构见对应分支内注释。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include <cstdint>
 #include <net/poller.h>
@@ -31,7 +31,7 @@
 #include <unistd.h>
 #elif defined(_WIN32)
 #define NET_POLLER_WSAPOLL 1
-// _WIN32_WINNT 下限 0x0600：WSAPoll/WSAPOLLFD 只在 Vista+ 的 ws2tcpip.h 里声明。
+ 
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600
 #endif
@@ -88,8 +88,8 @@ public:
         if (!apply_changes()) {
             return -1;
         }
-        // max_events 受 evlist 容量约束，这里按调用方给的容量收事件。
-        // 平台限制：kevent 的 nchanges 参数是 int，超出由 apply_changes 分批处理。
+         
+         
         if (max_events > kMaxEvents) {
             max_events = kMaxEvents;
         }
@@ -122,10 +122,10 @@ public:
                 continue;
             }
             if (ev.filter == EVFILT_READ) {
-                // EV_EOF 时仍标记可读：上层 read() 会拿到 0，据此关闭连接。
+                 
                 out[produced++] = PollEvent{fd, true, false, false};
             } else if (ev.filter == EVFILT_WRITE) {
-                // 对端已关时写方向也会 EOF，此时写必然失败，直接标记错误让上层关掉。
+                 
                 const bool peer_gone = (ev.flags & EV_EOF) != 0;
                 out[produced++] = PollEvent{fd, false, !peer_gone, peer_gone};
             }
@@ -134,7 +134,7 @@ public:
     }
 
 private:
-    // 编译期上限，避免变长数组。
+     
     static constexpr int kMaxEvents = 256;
 
     struct Change {
@@ -166,7 +166,7 @@ private:
                 kevs.push_back(ev);
             };
 
-            // 只在关注位真的变化时才动 filter，减 syscall、也避免无意义的 ENOENT。
+             
             if (want_read && !had_read) {
                 push(c.fd, EVFILT_READ, EV_ADD | EV_ENABLE);
             } else if (!want_read && had_read) {
@@ -197,17 +197,17 @@ private:
             return true;
         }
 
-        // kevent 的 nchanges 是 int；本层连接数远小于 INT_MAX，直接提交。
-        //
-        // ⚠️ 必须给**同等大小的返回数组**：kqueue 处理 changelist 时遇到出错条目，
-        // 若没有地方放错误事件，会**立即中止整批**——排在出错项之后的 EV_ADD 全部
-        // 静默丢弃，而本层的 registered_ 簿记已把整批记为生效 → 之后永远不再注册
-        // → 那条连接永远不会可读 → 客户端阻塞在 send 里无限挂死（实测 2026-09-22，
-        // fd 高速复用时 EV_DELETE 打在已关闭 fd 上的 ENOENT/EBADF 触发，~1-2% 频率）。
-        // 配了返回数组后，内核把每条出错项作为 EV_ERROR 事件逐项报告并**继续处理
-        // 剩余变更**；ENOENT/EBADF 是"注销已消失 fd"的良性结果，其余错误才算真失败。
+         
+         
+         
+         
+         
+         
+         
+         
+         
         if (kevs.size() > kMaxChanges) {
-            return false;  // 单批过大：理论上到不了（连接数 << INT_MAX），防御
+            return false;   
         }
         std::vector<struct kevent> errors(kevs.size());
         int rc = 0;
@@ -226,7 +226,7 @@ private:
                     errno = err;
                     return false;
                 }
-                // 良性：注销打在已被内核自动摘除的 fd 上，簿记已同步，忽略。
+                 
             }
         }
         return true;
@@ -299,7 +299,7 @@ public:
             const bool readable = (mask & (EPOLLIN | EPOLLRDHUP)) != 0;
             const bool writable = (mask & EPOLLOUT) != 0;
 
-            // 同一个 fd 在 LT 模式下只会产生一条事件，直接落。
+             
             out[produced++] = PollEvent{fd, readable, writable, error};
         }
         return produced;
@@ -376,16 +376,16 @@ private:
 constexpr uint8_t kWantRead = 1u << 0;
 constexpr uint8_t kWantWrite = 1u << 1;
 
-// WSAPoll 后端（readiness / 水平触发，天然贴合本接口，见决策 D5）。
-//
-// 与 kqueue/epoll 的结构差异：WSAPoll **没有内核侧常驻注册表**——每次 wait()
-// 都要自带完整 fd 数组。所以这里没有变更队列：registered_ 映像表就是"注册表"
-// 本身——
-//   - control() 直接改表（改的是用户态数据，没有 syscall，无批量提交的必要；
-//     wait/control 同属 Reactor loop 线程，无并发）；
-//   - wait() 由表现拼 pollfd 数组提交。
-// 错误码面：winsock 全家 WSAE*（经 WSAGetLastError() 取出），与 errno.h 的 E*
-// 取值不同，调用方（reactor.cpp）按同一套 kSockErr* 常量解读。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 class WsaPollPoller final : public Poller {
 public:
     bool control(int fd, bool want_read, bool want_write, PollOp op) override {
@@ -408,9 +408,9 @@ public:
             return 0;
         }
         if (registered_.empty()) {
-            // 无可等待 fd：WSAPoll 没有内核等待物，只能按超时自旋。真实服务路径
-            // 到不了这里（listen fd 至少注册了一条），纯防御；上限 1s 防止无定时器
-            // 时烧 CPU，也保住"到点返回 0"的契约。
+             
+             
+             
             const int nap = (timeout_ms < 0 || timeout_ms > 1000) ? 1000 : timeout_ms;
             std::this_thread::sleep_for(std::chrono::milliseconds(nap));
             return 0;
@@ -438,20 +438,20 @@ public:
         } while (n < 0 && ::WSAGetLastError() == WSAEINTR);
 
         if (n < 0) {
-            return -1;  // 错误码经 WSAGetLastError() 保留，调用方按 WSAE* 解读
+            return -1;   
         }
 
         int produced = 0;
         for (const WSAPOLLFD& p : fds) {
             if (produced >= max_events) {
-                break;  // 装不下的就绪项留给下一轮（水平触发，不会丢）
+                break;   
             }
             if (p.revents == 0) {
                 continue;
             }
             const int fd = static_cast<int>(p.fd);
-            // 对齐 epoll 分支的翻译：POLLHUP≈EPOLLHUP，error 与 readable/writable
-            // 可同时成立，上层 run_once 先处理 error 直接关闭。
+             
+             
             const bool error = (p.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0;
             const bool readable = (p.revents & POLLIN) != 0;
             const bool writable = (p.revents & POLLOUT) != 0;
@@ -464,9 +464,9 @@ private:
     std::unordered_map<int, uint8_t> registered_;
 };
 
-#endif  // platform
+#endif   
 
-}  // namespace
+}   
 
 std::unique_ptr<Poller> Poller::create() {
 #if defined(NET_POLLER_KQUEUE)
@@ -492,4 +492,4 @@ const char* Poller::backend_name() {
 #endif
 }
 
-}  // namespace net
+}   

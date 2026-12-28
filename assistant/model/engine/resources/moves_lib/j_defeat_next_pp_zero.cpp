@@ -1,11 +1,11 @@
 #include <utils/sbs_rand.h>
-// J 组 J198 · 击败→下只随机PP归零族 —— 1 宏/9 载体（2026-10-22）
-//
-// 家族语义（effect_info 模板即权威）：
-//   1663 [1] 当回合击败对手则令对手下只登场精灵随机{0}个技能PP值归零
-//
-// 只监听施放当回合的击败，确认击败后才等对方下一次登场。
-// 场景回归：test/scenario/scenario_5210_defeat_next_pp_zero.cpp（号段 5210-5219）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
 #include "limited_skill.h"
@@ -17,11 +17,11 @@
 
 namespace {
 
-constexpr int k1663PendingBase = 990166300;   // +side：待生效清零槽数
-constexpr int k1663AuditBase = 990166301;     // +side：本次实际清零槽数
+constexpr int k1663PendingBase = 990166300;    
+constexpr int k1663AuditBase = 990166301;      
 
-// ── 1663 —— 当回合击败对手则令对手下只登场精灵随机{0}个技能PP值归零 ──
-// int_args = [owner, target, 槽数]（args_num=1）。
+ 
+ 
 EffectResult effect_1663_defeat_next_pp_zero(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1663, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 3, 1663, args,
@@ -67,6 +67,6 @@ EffectResult effect_1663_defeat_next_pp_zero(BattleContext* ctx, const EffectArg
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
 SKILL_EFFECT(1663, effect_1663_defeat_next_pp_zero)

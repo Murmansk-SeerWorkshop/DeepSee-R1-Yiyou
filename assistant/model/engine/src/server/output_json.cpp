@@ -25,13 +25,13 @@
 namespace server {
 namespace {
 
-// 追加一个 JSON 字段值的公共写法：调用方负责逗号（保持与 getStateJson 一致的朴素风格，
-// 手写拼接虽然土，但输出完全可预测，出问题时肉眼能直接对上）。
+ 
+ 
 void append_u32(std::ostringstream& oss, std::uint32_t v) {
     oss << v;
 }
 
-}  // namespace
+}   
 
 std::string json_escape(const std::string& in) {
     std::string out;
@@ -51,7 +51,7 @@ std::string json_escape(const std::string& in) {
                     std::snprintf(buf, sizeof(buf), "\\u%04x", c);
                     out += buf;
                 } else {
-                    // UTF-8 原样透传：前端按 UTF-8 解，不必转 \u。
+                     
                     out += static_cast<char>(c);
                 }
         }
@@ -82,7 +82,7 @@ const char* event_type_name(int event_type) {
         case EventType::EVENT_ANOMALY_EXPIRED: return "EVENT_ANOMALY_EXPIRED";
         case EventType::EVENT_ANOMALY_RESISTED: return "EVENT_ANOMALY_RESISTED";
         case EventType::EVENT_ANOMALY_IMMUNED: return "EVENT_ANOMALY_IMMUNED";
-        // 2026-10-04 补登记：下列事件在此之前落带为 EVENT_UNKNOWN，前端只能显示裸枚举名。
+         
         case EventType::EVENT_HP_EXHAUSTED: return "EVENT_HP_EXHAUSTED";
         case EventType::EVENT_PP_REDUCED: return "EVENT_PP_REDUCED";
         case EventType::EVENT_BEFORE_SKILL_HIT: return "EVENT_BEFORE_SKILL_HIT";
@@ -122,8 +122,8 @@ std::string tape_to_json(int match_id, const std::vector<StateSample>& samples) 
         oss << ",\"actor\":" << s.actor;
         oss << ",\"hp\":[" << s.hp[0] << "," << s.hp[1] << "]";
         oss << ",\"maxHp\":[" << s.max_hp[0] << "," << s.max_hp[1] << "]";
-        // 双方场上精灵（2026-10-04 显示面线）：前端日志/动画用宠名代替 p0/p1。
-        // on_stage 未定时 id=-1、名字空，条件输出（老客户端不认识也不影响）。
+         
+         
         oss << ",\"petIds\":[" << s.pet_id[0] << "," << s.pet_id[1] << "]";
         oss << ",\"petNames\":[\"" << json_escape(s.pet_name[0]) << "\",\""
             << json_escape(s.pet_name[1]) << "\"]";
@@ -157,27 +157,27 @@ std::string tape_to_json(int match_id, const std::vector<StateSample>& samples) 
             if (ev.slot >= 0) {
                 oss << ",\"slot\":" << ev.slot;
             }
-            // ── 扩展字段（2026-10-04 显示面线，条件输出——没填就不占带宽）──
-            // 伤害分型（EVENT_TAKE_DAMAGE：0红/1粉固/2粉%/3粉%值/4真/5属性）
+             
+             
             if (ev.damage_kind >= 0) {
                 oss << ",\"damageKind\":" << ev.damage_kind;
             }
-            // 能力等级变化族：哪一槽、变了多少、变后是多少
+             
             if (ev.stat_index >= 0) {
                 oss << ",\"statIndex\":" << ev.stat_index;
                 oss << ",\"levelDelta\":" << ev.level_delta;
                 oss << ",\"levelAfter\":" << ev.level_after;
             }
-            // 技能使用：技能 id/名（前端"谁用了哪个技能"+ 命中动画标注）
+             
             if (ev.skill_id >= 0) {
                 oss << ",\"skillId\":" << ev.skill_id;
                 oss << ",\"skillName\":\"" << json_escape(ev.skill_name) << "\"";
             }
-            // 属性技标记（EVENT_SKILL_USED）
+             
             if (ev.used_attribute) {
                 oss << ",\"usedAttribute\":true";
             }
-            // 盔结算：真正生效 / 被穿
+             
             if (ev.type == EventType::EVENT_SKILL_ARMOR_RESOLVED) {
                 oss << ",\"blocked\":" << (ev.blocked ? "true" : "false");
             }
@@ -256,10 +256,10 @@ std::string input_required_to_json(int match_id, BattleContext& ctx, int player,
     oss << ",\"round\":" << ctx.roundCount;
     oss << ",\"state\":" << static_cast<int>(ctx.currentState);
     oss << ",\"stateName\":\"" << json_escape(state_name_cn(ctx.currentState)) << "\"";
-    // mustChoosePet 决定前端切哪套界面：选技能 / 死后换宠。
+     
     oss << ",\"reason\":\"" << (legal.must_choose_pet ? "choose_pet_after_death" : "choose_action")
         << "\"";
-    // 权威快照直接内嵌：客户端收到这一条就能立刻渲染，不必再追问一次 SYNC_STATE。
+     
     oss << ",\"snapshot\":" << (snapshot_json.empty() ? "null" : snapshot_json);
     oss << ",\"legal\":" << legal_actions_to_json(legal);
     oss << "}";
@@ -279,9 +279,9 @@ std::string room_info_to_json(int match_id, int seat, int seat_count, bool solo)
 
 std::string battle_over_to_json(int match_id, BattleContext& ctx, const std::string& snapshot_json,
                                 const std::string& reason) {
-    // 胜负口径（2026-10-01 D5 结算模型）：settlement_alive_count —— 终局立旗时快照
-    // 存活数（其后亡语复活不改判："己方压轴击杀对手压轴重生也算自己赢"），再叠加
-    // "视为存活"加账（薇尔诗黄金万象，effect_des 523）。到达上限仍按存活数比较，相等判平。
+     
+     
+     
     const int alive0 = ctx.settlement_alive_count(0);
     const int alive1 = ctx.settlement_alive_count(1);
     int winner = -1;
@@ -295,7 +295,7 @@ std::string battle_over_to_json(int match_id, BattleContext& ctx, const std::str
     std::ostringstream oss;
     oss << "{";
     oss << "\"match\":" << match_id;
-    oss << ",\"winner\":" << winner;  // -1 = 平局/未分
+    oss << ",\"winner\":" << winner;   
     oss << ",\"round\":" << ctx.roundCount;
     oss << ",\"alive\":[" << alive0 << "," << alive1 << "]";
     oss << ",\"reason\":\"" << json_escape(reason) << "\"";
@@ -304,17 +304,17 @@ std::string battle_over_to_json(int match_id, BattleContext& ctx, const std::str
     return oss.str();
 }
 
-// ── 注册表导出与版本指纹 ──────────────────────────────────────────────
-// （内容自 2026-10-01 起是 main.cpp --dump-registry 与 HELLO 指纹的**唯一**实现：
-//   两处消费同一份字符串，registry.json 和握手指纹永不漂移。）
+ 
+ 
+ 
 
 namespace {
 
 std::uint64_t fnv1a64(const std::string& s) {
-    std::uint64_t h = 1469598103934665603ull;   // FNV offset basis
+    std::uint64_t h = 1469598103934665603ull;    
     for (const unsigned char c : s) {
         h ^= c;
-        h *= 1099511628211ull;                  // FNV prime
+        h *= 1099511628211ull;                   
     }
     return h;
 }
@@ -325,11 +325,11 @@ std::string hex64(std::uint64_t v) {
     return std::string(buf);
 }
 
-// 快照全深度键提取（G3 起：嵌套对象加/删字段也改变指纹——原实现只看外层深度 1，
-// 快照在 player0/player1 内嵌 effects/marks 段时指纹纹丝不动，报警形同虚设）。
-// 指纹只看键集——值会随对局变，键集才是 schema。键/值串区分 = 看进串前最近的
-// 显著字符（'{'或','=键，':'=值）；in_string/escape 跟踪保证字符串值的内容
-// 永远不会被当成键（值里出现 "…\"key\":" 形态也不会误判）。
+ 
+ 
+ 
+ 
+ 
 std::string all_json_keys(const std::string& json) {
     std::string keys;
     bool in_string = false, escaped = false, collecting_key = false;
@@ -371,21 +371,21 @@ std::string all_json_keys(const std::string& json) {
                 last_sig = c;
                 break;
             default:
-                break;   // 空白/数字/字面量不改变键判定
+                break;    
         }
     }
     return keys;
 }
 
-}  // namespace
+}   
 
 RegistryDump build_registry_dump() {
     RegistryDump dump;
     std::vector<int> moves = EffectFactory::getInstance().registered_effect_ids();
-    // 内核记账效果（697/699 穿透凭证族）：功能在技能加载期并入 penetration_flags，
-    // 不注册 SKILL_EFFECT——dump 端并集补账，否则控制台覆盖率误报"未实现"。
+     
+     
     {
-        const auto& kernel_ids = kernel_penetration_effect_ids();   // skills.h 尾部自由函数
+        const auto& kernel_ids = kernel_penetration_effect_ids();    
         moves.insert(moves.end(), kernel_ids.begin(), kernel_ids.end());
         std::sort(moves.begin(), moves.end());
         moves.erase(std::unique(moves.begin(), moves.end()), moves.end());
@@ -407,8 +407,8 @@ RegistryDump build_registry_dump() {
         return out;
     };
 
-    // 时点：State 枚举 -1..40 全量（kLinearStateOrder 在匿名命名空间拿不到，
-    // 而且它不含 FINISHED——对照表按枚举区间遍历最稳，state_name_cn 全覆盖）。
+     
+     
     auto escape = [](const char* text) {
         return server::json_escape(std::string(text == nullptr ? "" : text));
     };
@@ -424,7 +424,7 @@ RegistryDump build_registry_dump() {
         return out;
     };
 
-    // 异常状态：官方 id 0..kOfficialAbnormalStatusMaxId，附中文名。
+     
     auto join_anomalies = [&escape]() {
         std::string out;
         for (int id = 0; id <= kOfficialAbnormalStatusMaxId; ++id) {
@@ -437,9 +437,9 @@ RegistryDump build_registry_dump() {
         return out;
     };
 
-    // RuleCenter 票类型固定显示表（开工文档 §2.1：引擎固定枚举 → 引擎侧给对照表，
-    // fullstate 的 ruleTickets 只传 id，名字由客户端按这些表解析）。
-    // ⚠️ 顺序必须与枚举定义一致（include/effects/rule_center.h）。
+     
+     
+     
     auto join_named = [&escape](const std::vector<std::pair<int, const char*>>& items) {
         std::string out;
         for (std::size_t i = 0; i < items.size(); ++i) {
@@ -485,20 +485,20 @@ RegistryDump build_registry_dump() {
                 + "],\"chanceTags\":[" + join_named(chance_tags)
                 + "],\"chanceSources\":[" + join_named(chance_sources)
                 + "],\"effectScopes\":[" + join_named(effect_scopes)
-                // 效果显示 G4（2026-11-23）：display 段——storage key 显示身份 + Mark 类型
-                // 固定表（规范 §3 registry 出口）。网关 /api/meta 分发，客户端每注册表版本拉一次。
+                 
+                 
                 + "],\"display\":"
                 + display_reg::DisplayRegistry::instance().display_section_json() + "}";
     return dump;
 }
 
 std::string version_fingerprint_json() {
-    // 进程级缓存：注册表/快照 schema 在启动后不变（插件加载完就定型）。
+     
     static const std::string cached = [] {
         const RegistryDump dump = build_registry_dump();
         const std::string registry_hash = hex64(fnv1a64(dump.json));
-        // 快照 schema 探针：空对局上下文直接出 getStateJson——只需要键集，
-        // 不需要真实阵容/数据库内容。任何异常都降级为空串（消费方跳过该维比对）。
+         
+         
         std::string state_hash;
         try {
             class ProbeControlBlock final : public IControlBlock {
@@ -512,7 +512,7 @@ std::string version_fingerprint_json() {
                 PetFactory::create_empty_pet(), PetFactory::create_empty_pet(),
                 PetFactory::create_empty_pet(), PetFactory::create_empty_pet()};
             std::array<SeerRobot, 2> robots{SeerRobot(empty_party), SeerRobot(empty_party)};
-            BattleContext ctx(&block, robots.data(), /*pvp_battle=*/false);
+            BattleContext ctx(&block, robots.data(),  false);
             state_hash = hex64(fnv1a64(all_json_keys(ctx.getStateJson())));
         } catch (...) {
             state_hash = "";
@@ -524,4 +524,4 @@ std::string version_fingerprint_json() {
     return cached;
 }
 
-}  // namespace server
+}   

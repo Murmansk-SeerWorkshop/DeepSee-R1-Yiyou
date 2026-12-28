@@ -18,7 +18,7 @@ const char* selection_reason(SkillSelectionResult r) {
     return "unknown";
 }
 
-}  // namespace
+}   
 
 bool player_must_switch_pet(const BattleContext& ctx, int player) {
     if (player < 0 || player > 1) {
@@ -27,7 +27,7 @@ bool player_must_switch_pet(const BattleContext& ctx, int player) {
     if (ctx.currentState != State::CHOOSE_AFTER_DEATH) {
         return false;
     }
-    // 双倒时首席的选择已经提交。槽仍保密，旧宠的零血不能再触发补位。
+     
     if (ctx.deferred_switch_slot[player] >= 0) return false;
     const int slot = ctx.on_stage[player];
     if (slot < 0 || slot >= 6) {
@@ -40,14 +40,14 @@ bool has_any_legal_action(const LegalActions& legal) {
     if (!legal.can_act) {
         return false;
     }
-    // 强制驱逐锁面板（2026-11-21 天尊线）：合法动作被**有意**收窄到只剩"空过"——
-    // 这是设计语义不是引擎死路，不能落进下面的全灭兜底（room 的 engine_no_legal_action
-    // 会误把对局收场）。can_skip=true + expel_locked=true ⇒ 恒有一个合法动作（空过）。
+     
+     
+     
     if (legal.expel_locked) {
         return legal.can_skip;
     }
-    // 必须换宠时只看精灵：FSM 在 CHOOSE_AFTER_DEATH 只接受 CHOOSE_PET
-    // （computed legal 里技能/药剂那档已按 must_choose_pet 标成不可用）。
+     
+     
     for (const auto& p : legal.pets) {
         if (p.usable) {
             return true;
@@ -76,20 +76,20 @@ LegalActions compute_legal_actions(const BattleContext& ctx, int player) {
         return out;
     }
 
-    // 与 BattleContext::need_input 同一口径：is_empty 表示"正等着输入"。
+     
     const bool waiting = ctx.is_empty
         && (ctx.currentState == State::OPERATION_CHOOSE_SKILL_MEDICAMENT
             || ctx.currentState == State::CHOOSE_AFTER_DEATH);
 
-    // 没轮到 / 没在等输入 → 预提交视角：列表照给（当下快照），can_act=false。
-    // 调试台要"先给对手交换宠、再给自己交"这类自由顺序 —— 服务端的 pending
-    // 队列本来就会把提前交的动作排到轮到时再派发（见 Room::submit_action）。
+     
+     
+     
     bool prospective = false;
     if (!waiting) {
         prospective = true;
     } else if (ctx.currentState == State::CHOOSE_AFTER_DEATH) {
-        // ⚠️ 死亡换宠期只等"场上精灵倒了"的那一方，判据不能都用 current_player_id_：
-        //   谁的宠物倒了谁换，照 current_player_id_ 提示会让健康一侧去换、败方永不换。
+         
+         
         if (!player_must_switch_pet(ctx, player)) {
             out.reason = "your_on_stage_pet_is_alive";
             return out;
@@ -109,23 +109,23 @@ LegalActions compute_legal_actions(const BattleContext& ctx, int player) {
     out.prospective = prospective;
     out.reason = prospective ? "prospective" : "";
     out.must_choose_pet = !prospective && (ctx.currentState == State::CHOOSE_AFTER_DEATH);
-    // ★ 强制驱逐锁面板（2026-11-21 天尊线）：forced_expel_pending 置位的侧，合法集合
-    //   只剩"空过"——官方表现是面板禁止选择、只留跳过按钮。与 FSM 收包校验（只认 NONE）
-    //   同源双消费（battleFsm.cpp 收包处注释）。死切期不锁（must_choose_pet 优先：
-    //   己方宠倒了要先补位，驱逐对象已死、锚点守卫会自然放弃驱逐——口径 TBD 记档）。
+     
+     
+     
+     
     out.expel_locked = !prospective && !out.must_choose_pet
                        && ctx.forced_expel_pending[player] != 0;
-    // D1（2026-10-01 死切改造）：死切期合法操作 = 仅 CHOOSE_PET —— 跳过不出现在
-    // 合法集合里（FSM 对 NONE 回 "Error: must choose pet"，这里从源头不给这个选项）。
+     
+     
     out.can_skip = !out.must_choose_pet;
 
-    // 技能：两个门槛都要过 —— FSM 的 operation() 先用 skill_usable 做第一道闸，
-    // 通过后再用 query_selectable 做"PP/锁定"第二道（不过会回"请重选"）。
-    // 这里如实报告两道闸的结果，前端才不会给出会被拒的按钮。
-    //
-    // ⚠️ 死亡换宠时点（CHOOSE_AFTER_DEATH）FSM 只接受 CHOOSE_PET，发技能会回
-    //    "Error: must choose pet"。所以这一档把技能/药剂一律标成不可用 ——
-    //    否则合法动作集等于在邀请客户端发一个注定被拒的动作。
+     
+     
+     
+     
+     
+     
+     
     for (int i = 0; i < 5; ++i) {
         const Skills& sk = pet.skills[i];
         LegalSkill s;
@@ -152,8 +152,8 @@ LegalActions compute_legal_actions(const BattleContext& ctx, int player) {
         out.skills.push_back(std::move(s));
     }
 
-    // effectDes 401 放逐只限制主动切换。死亡补位与 FSM 的 is_forced 一致，仍要求存活。
-    // 切到当前场上精灵在引擎里是合法的（no-op），所以不标成不可用，只给 on_stage 让前端自己灰掉。
+     
+     
     const bool switch_blocked = !out.must_choose_pet && is_active_switch_blocked(&ctx, player);
     for (int i = 0; i < 6; ++i) {
         const ElfPet& p = ctx.seerRobot[player].elfPets[i];
@@ -168,8 +168,8 @@ LegalActions compute_legal_actions(const BattleContext& ctx, int player) {
             lp.usable = false;
             lp.reason = "fainted";
         } else if (out.expel_locked) {
-            // 锁面板下换宠列表整体不可选（含健康的替补）——FSM 收包也只认 NONE，
-            // 如实标记，前端才不会给出会被拒的按钮。
+             
+             
             lp.usable = false;
             lp.reason = "expel_locked";
         } else if (switch_blocked || (!out.must_choose_pet && p.is_locked)) {
@@ -181,9 +181,9 @@ LegalActions compute_legal_actions(const BattleContext& ctx, int player) {
         out.pets.push_back(std::move(lp));
     }
 
-    // 药剂：与 SeerRobot::use_medicine 同口径（数量 > 0；精灵已死不能嗑）。
-    // index = 嗑药库存(按 item_id 升序)位次 —— 客户端提交 USE_MEDICINE 时原样带回。
-    // 死亡换宠时点同样一律不可用（FSM 只收 CHOOSE_PET）。
+     
+     
+     
     const SeerRobot& robot = ctx.seerRobot[player];
     int medicine_index = 0;
     for (const auto& [item_id, count] : robot.medicines) {
@@ -193,7 +193,7 @@ LegalActions compute_legal_actions(const BattleContext& ctx, int player) {
         if (auto item = official_data::OfficialDataStore::instance().repository()
                              .load_battle_item(item_id)) {
             lm.name = item->name;
-            // 缺记录的库存项保留原下标，但与 use_medicine 一致，不作为可用药剂。
+             
             lm.usable = !out.must_choose_pet && !out.expel_locked && count > 0 && pet.hp > 0
                         && !ctx.is_death_registered(player, slot);
         }
@@ -204,4 +204,4 @@ LegalActions compute_legal_actions(const BattleContext& ctx, int player) {
     return out;
 }
 
-}  // namespace server
+}   

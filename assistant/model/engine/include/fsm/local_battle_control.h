@@ -11,8 +11,8 @@
 
 class SeerRobot;
 
-// In-process, synchronous controller. The caller serializes its methods and
-// any use of the borrowed context; no sockets or work queues are involved.
+ 
+ 
 class LocalBattleControl {
 public:
     using Id = std::uint64_t;
@@ -31,7 +31,7 @@ public:
 
     struct SubmitResult {
         BattleCloneResult primary;
-        // Diagnostic only. The primary result is not rolled back or retried.
+         
         std::optional<MirrorDifference> difference;
     };
 
@@ -39,14 +39,14 @@ public:
                      int max_rounds = 0, bool effect_arg_fail_fast = false, bool pvp = false,
                      BattleFsm::LogMode log_mode = BattleFsm::LogMode::Normal);
     OpenResult clone(Id source);
-    // One read-only shadow per source. The shadow ID remains inspectable on
-    // divergence until closed; it never accepts its own submissions.
+     
+     
     OpenResult mirror(Id source);
     SubmitResult submit(Id id, int player, BattleCloneAction action, int index = 0);
 
     struct Branch {
         Id id;
-        std::size_t dispatch_id; // One-based within this run; use id for subsequent calls.
+        std::size_t dispatch_id;  
         long double weight;
         bool terminal;
         std::vector<BattleChanceRecord> trace;
@@ -60,24 +60,24 @@ public:
     struct View {
         State state;
         int round;
-        int next_player; // -1 when there is no input wait.
+        int next_player;  
         bool terminal;
         std::array<int, 2> active_hp;
         std::string state_json;
     };
 
-    // Opt in for this ID and its descendants. nullopt turns off enumeration;
-    // a branch-managed battle remains inspectable only via an owned view.
+     
+     
     BattleCloneResult set_auto_branching(Id id, std::optional<BattleChanceOptions> options = BattleChanceOptions{});
-    // Consume one input, stopping at the next actual wait or terminal. Results
-    // hold IDs and values only. Automatic branching preserves the input root on a cut or failure.
+     
+     
     RunResult run(Id id, BattleInput input);
     std::optional<View> inspect(Id id) const;
 
-    // Legacy borrowed pointer, valid only until the next mutating call.
-    // Unavailable for branch-managed battles, even after branching is disabled.
+     
+     
     const BattleContext* context(Id id) const noexcept;
-    // Closing a source also closes its attached shadow, not its ordinary clones.
+     
     bool close(Id id);
 
 private:

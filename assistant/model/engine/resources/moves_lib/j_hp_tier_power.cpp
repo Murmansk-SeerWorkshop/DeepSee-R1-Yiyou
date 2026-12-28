@@ -1,8 +1,8 @@
-// 1252 写的是“造成的伤害为…倍”，按伤害倍率处理，避免用威力重算引入差额。
+ 
 #include "common.h"
 
-// ── 1252 —— 自身体力低于1/{0}时伤害{1}倍，低于1/{2}时{3}倍（深档优先）──
-// int_args = [owner, target, denom1, mult1, denom2, mult3]（args_num=4）。
+ 
+ 
 EffectResult effect_1252_hp_tier_power(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1252, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 6, 1252, args,
@@ -19,7 +19,7 @@ EffectResult effect_1252_hp_tier_power(BattleContext* ctx, const EffectArgs& arg
     const int hp = ctx->getPet(self).hp;
     int mult = 0;
     if (1LL * hp * denom2 < max_hp) {
-        mult = mult3;   // 深档优先
+        mult = mult3;    
     } else if (1LL * hp * denom1 < max_hp) {
         mult = mult1;
     }

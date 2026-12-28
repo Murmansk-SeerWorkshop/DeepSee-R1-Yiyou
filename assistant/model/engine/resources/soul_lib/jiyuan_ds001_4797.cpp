@@ -1,61 +1,61 @@
-// 极渊DS-001 4797（effect_icon 1987 / effect_id 2414）—— 算力 / 算力乱流 / 算力共振
-//
-//
-//       详证见 docs_local/docs/05-任务清单/开工-极渊DS-001与无极圣武.md §一）：
-//   「登场时，自身获得100点算力并获得算力限制，之后每回合开始时，自身消耗50点算力以触发
-//     算力乱流，然后若对方与自身均拥有算力限制中的同一个特性，则额外触发算力共振
-//     回合结束时，20%解除自身所处的异常状态、20%令自身所有技能PP值+1、20%令对手所有
-//     技能PP值-1、20%使自身全属性+1、20%恢复200点体力并附加等量固定伤害，
-//     若所有项目均未随机到，则获得20点算力」
-//   官方词条：293 算力限制=自身瞬杀/回神/顽强特性失效；294 算力乱流=所有触发率≤20%效果
-//   本回合概率提升至100%；295 算力共振=本次在场解除算力限制并增加最大体力10%临时上限直到下场。
-//   时点：官方「回合结束时」= 引擎 BATTLE_ROUND_REDUCTION_NEW_ROUND_END（中断轮也触发）。
-//   解析帖等效规则：
-//   - 乱流 = 登场后 2 回合内**不高于20%的特性必定触发**（概率提升至100%）+ 五条 20% 必定触发
-//     （100 算力 = 2×50；第 3 回合开始付不起 → 乱流结束）；
-//   - 概率提升**仅限有概率掷点的特性**（坚硬/强袭/精神等无掷点特性不受影响；乱舞已废除
-//     no-op）——引擎落点 = `trait_state_[owner].own.proc_forced`（trait_proc_roll 唯一掷点；
-//     主动毒照走 Ancient、被动毒照走 Raw，**不改通道**——这是与妙时复制毒"改现代施加"
-//     的本质区别，亮节"以实际概率为准"的交互因此自动正确）；
-//   - 五条 20% **独立结算**；全未中 → +20 算力；
-//   - 共振：对方**全队 6 只**（含场下）任一与自身同特性（解析帖：仅限瞬杀/顽强/回神）
-//     → 本次在场触发。
-//
-// ★ 真实提高概率的落点（本线核心口径，用户 2026-09-24）：只抬概率、不动通道。
-//   proc_forced 在 trait_proc_roll 里必发且不消耗 rand（100% 档同款契约）。
-//   ⚠️ 虚无（VoidDodge）已在该掷点豁免必发（必修6 ③：它是命中率修正、不是概率触发，
-//   否则乱流会把闪避推成 100%）——见 trait_state.h trait_proc_roll 注释。
-//
-// 状态全部存 **on_stage_storage**（本次上场、下场即清）——算力/限制/乱流都是"登场获得"
-// 的本次上场资源，重新登场由 arm 节点重发 100（拍板 §三.5 默认：重置不累加）：
-//   key1 = 算力（int）  key2 = 算力限制（bool）  key3 = 乱流激活（本回合，bool）
-// 算力限制的引擎内消费者是渎神 2322（"处于算力限制则本次攻击无法造成伤害"，
-// 已落地：moves_lib/jiyuan_ds001_skills.cpp 读本文件写入的 key2）；
-// 共振临时上限记录增量，下场撤回，不冲掉其他上限变化。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 #include "common.h"
 
 namespace {
 
-// ⚠️ 注册键 = effect_icon.effect_id（装配层 PetFactory 以它作 SoulMark.id 查程序表）。
-//    4797 是 monster id，只用于文件命名与注释——用它注册程序永远挂不上（2026-09-27 修复）。
+ 
+ 
 constexpr int kJiyuanMarkId = 2414;
 constexpr int kDispelChanceSite = 0;
 constexpr int kRestorePpChanceSite = 1;
 constexpr int kReducePpChanceSite = 2;
 constexpr int kStatBoostChanceSite = 3;
 constexpr int kHealAndDamageChanceSite = 4;
-constexpr int kSuanliPerEntry = 100;   // 登场获得算力
-constexpr int kTurbulenceCost = 50;    // 每回合开始触发乱流的算力消耗
-constexpr int kNoRollBonus = 20;       // 五条全未随机到 → +20 算力
-constexpr int kFiveRollPct = 20;       // 五条各自概率
-constexpr int kHealAmount = 200;       // 第⑤条恢复量（"等量固定伤害"同值）
+constexpr int kSuanliPerEntry = 100;    
+constexpr int kTurbulenceCost = 50;     
+constexpr int kNoRollBonus = 20;        
+constexpr int kFiveRollPct = 20;        
+constexpr int kHealAmount = 200;        
 
 constexpr int kSuanliKey = kJiyuanMarkId * 100 + 1;
 constexpr int kRestrictedKey = kJiyuanMarkId * 100 + 2;
 constexpr int kTurbulenceKey = kJiyuanMarkId * 100 + 3;
 constexpr int kResonanceDoneKey = kJiyuanMarkId * 100 + 4;
 constexpr int kBoostedCopies = kJiyuanMarkId * 100 + 5;
-constexpr int kResPendingFlag = 46904100;   // plugin_storage：待恢复临时上限（+side）
+constexpr int kResPendingFlag = 46904100;    
 constexpr int kResPendingSlot = 46904110;
 constexpr int kResPendingBonus = 46904120;
 constexpr int kRestoreWatcherFlag = 46904130;
@@ -80,7 +80,7 @@ void clear_restriction_suppression(BattleContext* ctx, int owner) {
 }
 
 void apply_restriction_suppression(BattleContext* ctx, int owner) {
-    clear_restriction_suppression(ctx, owner);   // 防重复追加
+    clear_restriction_suppression(ctx, owner);    
     const int slot = ctx->on_stage[owner];
     for (TraitKind k : {TraitKind::InstantKill, TraitKind::Tenacious, TraitKind::Revival}) {
         ctx->trait_state_[owner].suppressions.push_back(TraitSuppression{k, owner, slot, 0});
@@ -126,7 +126,7 @@ void trigger_resonance(BattleContext* ctx, int owner, ElfPet* self, int slot) {
     }
 }
 
-// 294：乱流只把触发率≤20%的特性本回合概率提升到100%（不碰虚无：它是命中率修正不是概率触发）
+ 
 bool turbulence_boost_eligible(const EffectiveTrait& t) {
     if (t.kind == TraitKind::None || t.kind == TraitKind::VoidDodge) {
         return false;
@@ -134,7 +134,7 @@ bool turbulence_boost_eligible(const EffectiveTrait& t) {
     return trait_proc_permille(t) <= 200;
 }
 
-// 本魂印宿主（存活 + 在场；桶节点 STAGE scope 本就只在上场时注册，这里双保险）。
+ 
 ElfPet* jiyuan_pet(BattleContext* ctx, int owner) {
     if (!ctx || owner < 0 || owner > 1) {
         return nullptr;
@@ -161,8 +161,8 @@ bool turbulence_of(const ElfPet& pet) {
         && std::any_cast<bool>(&it->second) && *std::any_cast<bool>(&it->second);
 }
 
-// 算力共振判定（解析帖）：自身特性 ∈ {瞬杀, 顽强, 回神} 且对方全队 6 只（含场下）
-// 任一同特性。消逝不计（is_vanished）；阵亡未消逝照算——"对方所有精灵"字面口径。
+ 
+ 
 bool resonance_active(BattleContext* ctx, int owner) {
     const TraitKind self_kind = ctx->trait_state_[owner].own.kind;
     if (self_kind != TraitKind::InstantKill && self_kind != TraitKind::Tenacious
@@ -182,8 +182,8 @@ bool resonance_active(BattleContext* ctx, int owner) {
     return false;
 }
 
-// 登场（战斗开始激活 + 每次上场；early 节点在激活时立即执行、scope 门限在场）：
-// 算力 = 100、获得算力限制、付费后才判共振、乱流待下一回合开始再付。
+ 
+ 
 EffectResult soulmark_4797_arm_jiyuan(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -193,7 +193,7 @@ EffectResult soulmark_4797_arm_jiyuan(BattleContext* ctx, const EffectArgs& args
     if (!self) {
         return EffectResult::kOk;
     }
-    restore_pending_temp_max(ctx, owner);   // 下场恢复临时体力上限（含死亡补位无 EVENT_SWAP 的兜底）
+    restore_pending_temp_max(ctx, owner);    
     self->on_stage_storage[kSuanliKey] = kSuanliPerEntry;
     self->on_stage_storage[kTurbulenceKey] = false;
     self->on_stage_storage[kResonanceDoneKey] = 0;
@@ -217,8 +217,8 @@ EffectResult soulmark_4797_arm_jiyuan(BattleContext* ctx, const EffectArgs& args
     return EffectResult::kOk;
 }
 
-// 每回合开始：付算力触发乱流。付得起（≥50）→ 乱流激活 + own 特性必发；付不起 → 关。
-// own 槽在 perform_switch 会整体重同步（fresh copy），不会把必发漏给后上场精灵。
+ 
+ 
 EffectResult soulmark_4797_round_pay_jiyuan(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -237,7 +237,7 @@ EffectResult soulmark_4797_round_pay_jiyuan(BattleContext* ctx, const EffectArgs
     self->on_stage_storage[kTurbulenceKey] = turbulence;
     auto& traits = ctx->trait_state_[owner];
     traits.own.proc_forced = turbulence && turbulence_boost_eligible(traits.own);
-    // 仅撤销本魂印置位的必发，保留复制来源自带的强制触发和概率覆写。
+     
     std::vector<int> boosted;
     if (turbulence) {
         for (int i = 0; i < static_cast<int>(traits.copies.size()); ++i) {
@@ -249,16 +249,16 @@ EffectResult soulmark_4797_round_pay_jiyuan(BattleContext* ctx, const EffectArgs
         }
     }
     self->on_stage_storage[kBoostedCopies] = std::move(boosted);
-    // 官方顺序：每回合开始扣完算力后重判共振（对方范围全队、已消逝除外）
+     
     if (turbulence && resonance_active(ctx, owner)) {
         trigger_resonance(ctx, owner, self, ctx->on_stage[owner]);
     }
     return EffectResult::kOk;
 }
 
-// 回合结束五条（乱流期全发不掷点；非乱流期各独立掷 20%——解析帖"独立结算"）。
-// rand 契约：乱流期一条不掷（必发不消耗，同 trait_proc_roll 100% 档）；
-// 非乱流期按官方书写序逐条掷、未到的后续条目照常掷。
+ 
+ 
+ 
 EffectResult soulmark_4797_round_end_jiyuan(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -275,28 +275,28 @@ EffectResult soulmark_4797_round_end_jiyuan(BattleContext* ctx, const EffectArgs
     const int foe = 1 - owner;
     int fired = 0;
 
-    // ① 20% 解除自身所处的异常状态（效果解除路径，不走自然到期/衍化）
+     
     if (may(kDispelChanceSite, owner)) {
         if (g_core && g_core->dispel_active_anomalies) {
             (void)g_core->dispel_active_anomalies(ctx, owner);
         }
         ++fired;
     }
-    // ② 20% 令自身所有技能 PP+1（clamp ≤ maxPP；无限槽不参与）
+     
     if (may(kRestorePpChanceSite, owner)) {
         if (g_core && g_core->pp_restore) {
-            (void)g_core->pp_restore(ctx, owner, 1, /*only_empty=*/false);
+            (void)g_core->pp_restore(ctx, owner, 1,  false);
         }
         ++fired;
     }
-    // ③ 20% 令对手所有技能 PP-1（走原语：逐槽 emit EVENT_PP_REDUCED）
+     
     if (may(kReducePpChanceSite, foe)) {
         if (g_core && g_core->pp_reduce) {
             (void)g_core->pp_reduce(ctx, foe, 1);
         }
         ++fired;
     }
-    // ④ 20% 使自身全属性+1（6 项含命中，2026-09-18 口径；走 stat_change 真原语）
+     
     if (may(kStatBoostChanceSite, owner)) {
         if (g_core && g_core->stat_change) {
             for (int i = 0; i < BattleContext::kAbilityLevelSlotCount; ++i) {
@@ -305,8 +305,8 @@ EffectResult soulmark_4797_round_end_jiyuan(BattleContext* ctx, const EffectArgs
         }
         ++fired;
     }
-    // ⑤ 20% 恢复200点体力并附加等量固定伤害（数据库口径：固定伤害；4399 作百分比，不用）。
-    //     "等量"按名义 200 算，不随封回血打折（拍板前保守口径，见开工文档 §三.9）。
+     
+     
     if (may(kHealAndDamageChanceSite, foe)) {
         if (g_core && g_core->heal_amount) {
             (void)g_core->heal_amount(ctx, owner, kHealAmount);
@@ -316,7 +316,7 @@ EffectResult soulmark_4797_round_end_jiyuan(BattleContext* ctx, const EffectArgs
         }
         ++fired;
     }
-    // 全未随机到 → +20 算力
+     
     if (fired == 0) {
         self->on_stage_storage[kSuanliKey] = suanli_of(*self) + kNoRollBonus;
     }
@@ -324,7 +324,7 @@ EffectResult soulmark_4797_round_end_jiyuan(BattleContext* ctx, const EffectArgs
     return EffectResult::kOk;
 }
 
-// 复制条目按追加顺序存放，来源过期只会失活，不会挪动下标。
+ 
 EffectResult clear_copy_boosts(BattleContext* ctx, const EffectArgs& args) {
     const int owner = resolve_owner_from_args(ctx, args);
     if (owner < 0 || owner > 1) return EffectResult::kOk;
@@ -339,15 +339,15 @@ EffectResult clear_copy_boosts(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 效果注册（静态自注册：dlopen 时进本 dylib 的表）──
-//  arm 用 early=true：激活时立即执行（战斗开始 + **每次上场**重发算力，官方"登场时"）。
+ 
+ 
 SOUL_PROGRAM(kJiyuanMarkId, {
     SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_4797_arm_jiyuan,
-                    /*once=*/false, /*early=*/true),
+                     false,  true),
     SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_4797_round_pay_jiyuan,
-                    /*once=*/false, /*early=*/false),
+                     false,  false),
     SoulMarkNodeRef(State::BATTLE_OLD_ROUND_END_2, &clear_copy_boosts, false, false),
     SoulMarkNodeRef(State::BATTLE_ROUND_REDUCTION_NEW_ROUND_END, &soulmark_4797_round_end_jiyuan,
-                    /*once=*/false, /*early=*/false)});
+                     false,  false)});
 
-}  // namespace
+}   

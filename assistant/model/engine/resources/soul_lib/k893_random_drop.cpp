@@ -1,16 +1,16 @@
-// K175 攻击后随机降属族 —— effect 893（1 宏 2 行）
-//
-// 行清单（tools/soul_effects_dump.py 893，2026-10-07）：
-//   893：3280 德罗西尼 [2,2,1]「使用攻击技能后对手随机2项能力-2（BOSS无效）」/
-//       4703 波波鱼 [3,1,1]「自身使用攻击技能后令对手随机3项能力等级-1（boss无效）」
-//       → db[0]=项数、db[1]=幅度、db[2]=boss 位（PvP 引擎无 boss 面，不消费，记档）。
-// 实现：EVENT_SKILL_USED 窗（K2 358 同窗：own + used_attribute 属性技排除）→
-// 随机去重选槽（1314「随机 3 项-1」同款 rand%6 循环）→ stat_drop(对手, 槽, db[1])
-// （附加禁令/免弱/钳 -6 原语内查；AT_FLOOR 槽照常计入项数）。
-// ⚠️ 行文口径：「使用后」非「命中后」（4399✓两行）——miss 也触发（E13 锚点
-// 先于可用性判定），与 818「命中后」族相反；取证记档进场景 D。
-// ⚠️ 三查记录（2026-10-07）：①内核无 893 硬编码；②side_effect/effect_info 893
-//    系技能空间同号（双注册空间常态，1004 先例）；③并集 registry 无 893 注册。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
 
@@ -18,7 +18,7 @@
 
 namespace {
 
-constexpr int kWiredKeyBase = 990703000;   // +宏*10+owner：watcher 已挂旗标（防 early 双触发）
+constexpr int kWiredKeyBase = 990703000;    
 
 bool watcher_wired(BattleContext* ctx, int macro, int owner) {
     const int key = kWiredKeyBase + macro * 10 + owner;
@@ -29,7 +29,7 @@ bool watcher_wired(BattleContext* ctx, int macro, int owner) {
     return false;
 }
 
-// ── effect 893：使用攻击技能后随机 N 项降属（德罗西尼/波波鱼）──────────────
+ 
 
 EffectResult soulmark_893_arm(BattleContext* ctx, const EffectArgs& args) {
     const int owner = resolve_owner_from_args(ctx, args);
@@ -62,8 +62,8 @@ EffectResult soulmark_893_arm(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     ctx->event_center_.register_watcher(
-        EventType::EVENT_SKILL_USED, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
+        EventType::EVENT_SKILL_USED, owner, ctx->roundCount,  0,
+         false,
         [owner, drop_count, drop_amount](BattleContext* wctx, const BattleEvent& ev) {
             if (!wctx || ev.actor != owner || ev.used_attribute) {
                 return;
@@ -90,9 +90,9 @@ EffectResult soulmark_893_arm(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
-// ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +1（只增不改）────────────────
-// 893 = early arm（ENTER_EXIT_STAGE，挂 TEAM watcher，plugin_storage 旗标防 early 双触发）。
+ 
+ 
 SOUL_PROGRAM(893, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_893_arm,
-                    /*once=*/false, /*early=*/true)});
+                     false,  true)});

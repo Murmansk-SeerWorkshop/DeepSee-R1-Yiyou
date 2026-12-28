@@ -1,28 +1,28 @@
-// K15 反弹散点收尾 —— effect 106/110/133（3 宏 3 行）
-//
-// 行清单（effect_icon 直查 + tools/soul_effects_dump.py，2026-10-05）：
-//   106 2672 args[60,0]：「每次受到伤害则反弹对手60点固定伤害」
-//       → TAKE_DAMAGE watcher（K3 flat_reflect 同款；ev.actor 范围守卫必带——
-//       无行动方事件 actor=-1）→ 对 actor 反弹 db[0] 定额 FIXED
-//   110 2681 args空（神·阿波罗；183 姊妹行已改文）：「反弹对手给予的能力下降」
-//       → EVENT_STAT_CHANGED watcher：ev.target==owner 且 level_delta<0 →
-//       对对手同槽同幅 stat_drop（查免弱）。⚠️ 事件无 actor 恒 -1（783 先例同款
-//       归因近似）——"对手给予的"按对场对手落地，自清/消除不触发（dispel 不走
-//       write_ability_level 事件面）
-//   133 2736 args[50,19]：「免疫并反弹对手造成的致命一击，死亡时对手有50%概率瘫痪」
-//       → BLOCK 票 isCrit 门（K1 150 去概率版）：免疫本次（归零）+ 按原伤定额
-//       FIXED 反弹攻方；MOVER_DEATH 桶 + last_damage_actor 归因门 → roll db[0]%
-//       → 对击杀者 apply_anomaly 瘫痪 db[1]（2 回合）
-//
-// 三查记录（2026-10-05，立单时已做）：内核零硬编码、effect_icon kind 已核、registry
-// 无三 id（pet 绑定 2672/2681/2736）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 #include "common.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
 
-constexpr int kParalysisId = static_cast<int>(AbnormalStatusId::Crippled);      // 瘫痪=19（官方码；Paralysis=0 麻痹两码事）
+constexpr int kParalysisId = static_cast<int>(AbnormalStatusId::Crippled);       
 
 bool armed_this_epoch(BattleContext* ctx, int owner, int storage_key) {
     ElfPet& pet = ctx->getPet(owner);
@@ -83,7 +83,7 @@ int db_at(const HostRow& row, int idx, int fallback) {
     return fallback;
 }
 
-// ── 106：每次受到伤害反弹 60 点 ────────────────────────────────────────────
+ 
 
 EffectResult soulmark_106_arm(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -102,8 +102,8 @@ EffectResult soulmark_106_arm(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
+        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount,  0,
+         false,
         [owner, amount](BattleContext* wctx, const BattleEvent& ev) {
             if (!wctx || ev.target != owner || ev.actor < 0 || ev.actor > 1
                 || ev.actor == owner || ev.amount <= 0) {
@@ -120,7 +120,7 @@ EffectResult soulmark_106_arm(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 110：能力下降反弹 ─────────────────────────────────────────────────────
+ 
 
 EffectResult soulmark_110_arm(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -134,11 +134,11 @@ EffectResult soulmark_110_arm(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     ctx->event_center_.register_watcher(
-        EventType::EVENT_STAT_CHANGED, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
+        EventType::EVENT_STAT_CHANGED, owner, ctx->roundCount,  0,
+         false,
         [owner](BattleContext* wctx, const BattleEvent& ev) {
             if (!wctx || ev.target != owner || ev.level_delta >= 0) {
-                return;   // 只认自身被降
+                return;    
             }
             if (!onstage_has_soul_mark(wctx, owner, 110)) {
                 return;
@@ -152,7 +152,7 @@ EffectResult soulmark_110_arm(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 133：免疫并反弹致命一击 + 死亡瘫痪 ────────────────────────────────────
+ 
 
 EffectResult soulmark_133_arm(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -175,7 +175,7 @@ EffectResult soulmark_133_arm(BattleContext* ctx, const EffectArgs& args) {
             if (!onstage_has_soul_mark(c, bucket_owner, 133)) {
                 return;
             }
-            const int reflected = d.final;   // 免疫前快照（K1 150 同位）
+            const int reflected = d.final;    
             d.base = 0;
             d.afterAdd = 0;
             d.afterMul = 0;
@@ -213,19 +213,19 @@ EffectResult soulmark_133_death(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     if (g_core && g_core->apply_anomaly) {
-        g_core->apply_anomaly(ctx, foe, anomaly, /*rounds=*/2, owner);
+        g_core->apply_anomaly(ctx, foe, anomaly,  2, owner);
     }
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
-// ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +3（只增不改）────────────────
+ 
 SOUL_PROGRAM(106, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_106_arm,
-                   /*once=*/false, /*early=*/true)});
+                    false,  true)});
 SOUL_PROGRAM(110, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_110_arm,
-                   /*once=*/false, /*early=*/true)});
+                    false,  true)});
 SOUL_PROGRAM(133, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_133_arm,
-                   /*once=*/false, /*early=*/true),
+                    false,  true),
                    SoulMarkNodeRef(State::BATTLE_FIRST_MOVER_DEATH, &soulmark_133_death),
                    SoulMarkNodeRef(State::BATTLE_SECOND_MOVER_DEATH, &soulmark_133_death)});

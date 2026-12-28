@@ -71,7 +71,7 @@ BattleCreateRequest load_lineup(const Options& opt) {
     if (req.boss_challenge || !req.standby_pet_ids[0].empty() ||
         !req.standby_pet_ids[1].empty())
         throw std::invalid_argument("local battles do not support bossChallenge or standby");
-    // 未指定的一侧用参数化巅峰库存；显式空对象表示该侧不带药。
+     
     const auto doc = nlohmann::json::parse(json.str());
     if (!doc.contains("pvp")) req.pvp_battle = true;
     for (int side = 0; side < 2; ++side) {
@@ -87,7 +87,7 @@ Teams build_teams(const BattleCreateRequest& req) {
             SeerRobotFactory::create_robot(req.side2, req.medicines[1], req.equip_item_ids[1])};
 }
 
-// 策略替换点。状态与合法集合只借用至本次提交，策略随机流独立于对局。
+ 
 BattleInput choose_action(const BattleContext&, int player, const server::LegalActions& legal,
                           SbsRng& rng) {
     if (!legal.can_act) throw std::runtime_error("cannot act: " + legal.reason);
@@ -117,7 +117,7 @@ void play(const Teams& teams, bool pvp, unsigned int seed, const Options& opt, s
         if (ctx.currentState == State::FINISHED) {
             if (!ctx.finish_flag) throw std::runtime_error("missing terminal settlement");
             const int a = ctx.settlement_alive_count(0), b = ctx.settlement_alive_count(1);
-            // ROUND_COMPLETION 才递增 roundCount，团灭的当回合还未递增。
+             
             const bool cap = ctx.roundCount >= opt.rounds;
             const int winner = cap ? (a == b ? -1 : a > b ? 0 : 1)
                                    : (a && !b ? 0 : b && !a ? 1 : -1);
@@ -151,12 +151,12 @@ void play(const Teams& teams, bool pvp, unsigned int seed, const Options& opt, s
     }
 }
 
-// 引擎向 cout 写运行日志，CSV 独用原输出流。
+ 
 struct Discard : std::streambuf {
     int_type overflow(int_type ch) override { return traits_type::not_eof(ch); }
     std::streamsize xsputn(const char*, std::streamsize n) override { return n; }
 };
-}  // namespace
+}   
 
 int main(int argc, char** argv) {
     Discard logs;

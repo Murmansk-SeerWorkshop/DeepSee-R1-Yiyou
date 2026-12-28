@@ -38,8 +38,8 @@ bool has_dynamic_library_extension(const std::string& filename) {
 }
 #endif
 
-// dlopen 后的注册回调走 C 函数指针，不能带捕获——用文件级指针把"正在装载的实例"
-// 递给静态跳板（装载期间单例已存在，指针只在 ensureInitialized 窗口内有效）。
+ 
+ 
 SuitManager* g_loading_manager = nullptr;
 
 void thunk_register_suit(int suit_id, EffectFn fn, const std::string& source) {
@@ -55,7 +55,7 @@ void thunk_register_suit_program(int suit_id, const std::vector<SoulMarkNodeRef>
     }
 }
 
-}  // namespace
+}   
 
 SuitManager& SuitManager::getInstance(const std::string& lib_dir) {
     static SuitManager instance;
@@ -67,8 +67,8 @@ void SuitManager::ensureInitialized(const std::string& lib_dir) {
     if (initialized_) {
         return;
     }
-    // 缓存接口本身无锁（ensureInitialized 只在启动期单线程调用，与
-    // EffectFactory/SoulMarkManager 同假设）；有锁版本等出现并发初始化再加。
+     
+     
     if (lib_dir.empty()) {
         initialized_ = true;
         return;
@@ -76,7 +76,7 @@ void SuitManager::ensureInitialized(const std::string& lib_dir) {
 
     DIR* dir = opendir(lib_dir.c_str());
     if (!dir) {
-        // 目录缺失 = 零注册（公开检出没有本地插件源），不视为错误。
+         
         initialized_ = true;
         return;
     }
@@ -105,15 +105,15 @@ void SuitManager::ensureInitialized(const std::string& lib_dir) {
 }
 
 void SuitManager::registerSuit(int suit_id, EffectFn fn, const std::string& source) {
-    // id 撞号审计（2026-10-22）。2026-11-22 起撞号不再按 id 覆盖（last-wins 的生效者
-    // 随静态初始化序跨平台翻转，wuying 6 红实证）——改按 basename 稳定序仲裁。
+     
+     
     id_collision::instance().record(id_collision::Category::SuitEffect, suit_id, source);
     std::unique_lock<std::shared_mutex> lock(cache_mutex_);
     auto it = effect_cache_.find(suit_id);
     if (it == effect_cache_.end()) {
         effect_cache_.emplace(suit_id, SuitFnRegistration{fn, source});
     } else if (fn == nullptr) {
-        it->second = SuitFnRegistration{nullptr, {}};   // 显式注销（语义见 registration_arbiter.h）
+        it->second = SuitFnRegistration{nullptr, {}};    
     } else if (it->second.fn == nullptr
                || registration_arbiter::should_replace(it->second.source, source)) {
         it->second = SuitFnRegistration{fn, source};

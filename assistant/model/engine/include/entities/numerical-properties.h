@@ -12,18 +12,18 @@ enum class NumericalPropertyIndex {
     HP = 5
 };
 
-//精灵属性
+ 
 class numerical_properties
 {
-// private:
+ 
 public:
-    // int hp;
-    // int speed;
-    // int attack;
-    // int defense;
-    // int specialAttack;
-    // int specialDefense;
-    mutable int arr[6] = {0};   // 0:attack 1:specialAttack 2:defense 3:specialDefense 4:speed 5:hp
+     
+     
+     
+     
+     
+     
+    mutable int arr[6] = {0};    
     numerical_properties();
     ~numerical_properties();
     int & operator[](NumericalPropertyIndex i)const {
@@ -35,4 +35,4 @@ public:
     }
 };
 
-#endif // NUMERICAL_PROPERTIES_H
+#endif  

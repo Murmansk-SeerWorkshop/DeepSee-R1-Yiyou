@@ -1,5 +1,5 @@
-// effect_info 1654. Defeat attribution then next entrant's first actual move.
-// BEFORE_SKILL_HIT is reached only after control checks. Keep attack damage.
+ 
+ 
 #include "common.h"
 namespace {
 EffectResult suppressOnce(BattleContext* c,const EffectArgs& a){

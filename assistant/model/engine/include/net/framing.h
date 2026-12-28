@@ -1,10 +1,10 @@
 #ifndef NET_FRAMING_H
 #define NET_FRAMING_H
 
-// 长度前缀成帧：与既有协议一致 —— [4B 大端 total_length（含前缀自身）][2B cmd][4B uuid][payload...]
-//
-// 只负责"把字节流切成完整帧"，不理解命令，也不管 IO。放在 net 层是因为
-// 成帧是传输层的事，而它必须能单测（见 test/test_net_reactor.cpp）。
+ 
+ 
+ 
+ 
 
 #include <cstddef>
 #include <cstdint>
@@ -19,13 +19,13 @@ class LengthPrefixedFramer {
 public:
     using FrameHandler = std::function<void(const char* frame, std::size_t len)>;
 
-    // max_frame: 单帧上限，防"声称 4GB 包"的内存放大攻击。
-    // min_frame: 协议最小帧长（现有协议 10 字节头）。
+     
+     
     explicit LengthPrefixedFramer(std::size_t max_frame = 1u << 20, std::size_t min_frame = 10)
         : max_frame_(max_frame), min_frame_(min_frame) {}
 
-    // 追加字节并尽力切帧；每切出一帧回调一次。
-    // 返回 false 表示帧头声明长度非法 —— 调用方必须断开该连接（流已经不可能同步）。
+     
+     
     bool feed(const char* data, std::size_t len, const FrameHandler& on_frame) {
         if (!ok_) {
             return false;
@@ -70,7 +70,7 @@ public:
     }
 
 private:
-    // 已消费前缀攒够一半就搬一次，避免每帧一次 O(n) 前移。
+     
     void compact() {
         if (consumed_ == 0) {
             return;
@@ -95,6 +95,6 @@ private:
     bool ok_ = true;
 };
 
-}  // namespace net
+}   
 
-#endif  // NET_FRAMING_H
+#endif   

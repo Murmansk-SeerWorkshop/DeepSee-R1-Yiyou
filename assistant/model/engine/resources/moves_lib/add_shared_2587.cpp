@@ -1,4 +1,4 @@
-// effect_info 2587。实际清除种数整除分组，先手含当轮，后手从下一轮开始。
+ 
 #include "common.h"
 namespace {
 EffectResult lock(BattleContext* ctx,const EffectArgs& a){

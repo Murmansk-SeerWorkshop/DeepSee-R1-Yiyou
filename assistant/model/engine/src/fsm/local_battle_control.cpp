@@ -50,7 +50,7 @@ std::string compare_step(const BattleContext& source, const BattleContext& shado
     if (source.getFullStateJson() != shadow.getFullStateJson()) return "diagnostic snapshot differs";
     return {};
 }
-}  // namespace
+}   
 
 LocalBattleControl::OpenResult LocalBattleControl::insert(std::unique_ptr<BattleCloneBranch> battle,
                                                         std::uint64_t inputs) {
@@ -82,8 +82,8 @@ LocalBattleControl::OpenResult LocalBattleControl::clone(Id source) {
     std::string error;
     auto branch = it->second.battle->clone(error);
     if (!branch) return {0, std::move(error)};
-    // Local IDs do not deliver history from before the fork. Raw engine
-    // clones still keep their tape, and disabling it does not reset its cursor.
+     
+     
     branch->context().enable_tape(false);
     return insert(std::move(branch), it->second.inputs);
 }
@@ -194,7 +194,7 @@ LocalBattleControl::RunResult LocalBattleControl::run(Id id, BattleInput input) 
     if (!source.battle->context().need_input() || source.battle->context().finish_flag)
         return failed_run("battle is not waiting for input");
 
-    // No controller mutations or user-visible leaves until all engine calls return.
+     
     dispatching_ = true;
     struct ResetDispatching { bool& flag; ~ResetDispatching() { flag = false; } } reset{dispatching_};
     using namespace battle_chance_detail;

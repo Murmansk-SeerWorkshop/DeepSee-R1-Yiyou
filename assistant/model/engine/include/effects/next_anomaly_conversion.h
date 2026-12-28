@@ -1,5 +1,5 @@
 #pragma once
-// 「下次进入异常」在施加时原子消费。同一招多次附加不能等战报投递才撤销转化。
+ 
 #include <entities/elf-pet.h>
 namespace next_anomaly {
 struct Conversion {
@@ -19,7 +19,7 @@ inline int consume(ElfPet& pet,int incoming,int& duration,int normal){
     if(!rule)return normal;
     int result=rule->to;
     duration=rule->duration;
-    bag[rule->recordKey]=incoming+1; // 0 is paralysis
+    bag[rule->recordKey]=incoming+1;  
     bag.erase(it);
     return result;
 }

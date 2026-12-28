@@ -39,7 +39,7 @@ class Posterior:
         self.select()
 
     def select(self):
-        # Weighted median per coordinate, then project onto a single feasible build.
+
         total=math.fsum(w for v,w in self.rows)
         if not total>0 or not math.isfinite(total):raise ValueError('无有效候选')
         self.rows=[(v,w/total) for v,w in self.rows]
@@ -60,8 +60,7 @@ class Book:
         for code,*row in db.execute('select id,hp,atk,def,sp_atk,sp_def,spd,target_monster,memo from title_stats'):
             self.titles[code]=row[:7]
     def templates(self,rt,pid,side,players,legacy=False,soul=None):
-        # Legacy uses exactly the old public_pet cultivation: 280, first title
-        # unless a unique public title is known. Keep move choice outside this path.
+
         pet=rt.pool.cfg['pets'][rt.index[pid]]
         info=players[side]
         title=rt.titles.get(info.get('title_id'),[])
@@ -72,8 +71,7 @@ class Book:
             cv=v['cultivate'];ev=[cv['ev'][i] for i in WIRE]
             n=self.params['nature'][str(cv['natureId'])]
             awake=self.params['awake'].get(str(pid))
-            # A missing nature does not imply an awakened soul. Only use the
-            # disclosed version; the legacy arm deliberately reproduces the template.
+
             race=awake[1] if awake and (v.get('oracle') if legacy else soul==awake[0]) else base
             if legacy:
                 raw=[int((2*x+31+ev[j]//4+(110 if j==0 else 5))*n[j]/100) for j,x in enumerate(race)]
@@ -82,7 +80,7 @@ class Book:
             bonuses=self.titles[ti][:6]
             for tier,ids in v['marks'].items():
                 if legacy and tier!='280':continue
-                # Engine catalog includes historical template marks outside today's prior.
+
                 marks=[self.mark_vectors[k] for k in ids]
                 panel=[x+z+sum(m[j] for m in marks)+(10 if cv.get('annual') else 0) for j,(x,z) in enumerate(zip(raw,bonuses))]
                 panel[0]+=30*bool(cv.get('guild'))+20*bool(cv.get('hpCap20'))
@@ -90,7 +88,7 @@ class Book:
                 dressed=[(x+flat[i])*(100+pct[i])//100 for i,x in enumerate(panel)]
                 yield dressed,v['weight']
 
-    def infer(self,p,cloth):
+    def infer(self,p,cloth,*,reserve=False):
         pid=p['pet_id'];ev=p['ev'];nature=p['nature'];level=p['level'];dv=p['dv']
         hp=p.get('initial_max_hp',p.get('max_hp'))
         if not (vector(ev,6,0,255) and sum(ev)<=510 and integer(nature,0,24) and integer(dv,0,31)
@@ -106,6 +104,10 @@ class Book:
             v=[a+b for a,b in zip(base,mark)]
             observed=(v[0]+(v[2]+v[4])*15//100 if special and pid==4995 else sum(v)//2 if special else v[0])
             if observed==hp and vector(v,6,1,9999):
+
+                if reserve and special and soul==2553:
+                    bonus=observed-v[0]
+                    for i in range(1,5):v[i]+=bonus
                 v[0]=hp;rows.append((v,w))
         if not rows:return None
         return Posterior(rows,'开场魂印' if special else f'刻印体力{hp-base[0]}')
@@ -154,9 +156,11 @@ class Match:
         self.use_damage=not Path(__file__).with_name('disable-red123').exists()
         self.rt=rt;self.book=rt.book123
         self.players=b['players']
+        self.lead=next(e['enemy_pet'] for e in b['events'] if e['type']=='battle_begin')
         self.own={p['pet_id']:p for p in self.players['player']['pets']}
         self.clothes={s:self.players[s].get('cloth_ids') for s in SIDES}
         self.defenses={}
+        self.order_speeds={}
         self.shown={};self.post={};self.notes={}
         self.refresh(b)
 
@@ -184,7 +188,7 @@ class Match:
         for p in b['players']['enemy']['pets']:
             pid=p['pet_id']
             if pid in exposed:self.shown[pid]=p
-        # A recording that began after Ready may only report the lead in players.
+
         for rec in b['turns']:
             seen=rec['state']['enemy']
             self.shown.setdefault(seen['pet_id'],seen)
@@ -196,10 +200,9 @@ class Match:
         if pid in self.post:return self.post[pid]
         p=self.shown[pid]
         try:
-            q=self.book.infer(p,self.clothes['enemy'])
+            q=self.book.infer(p,self.clothes['enemy'],reserve=pid!=self.lead)
             if q is None:
-                # Impossible HP equation: retain the observed cultivation. Never
-                # silently replace a present EV/nature with a training template.
+
                 base,_=lib.panel_base(pid,p['nature'],p['ev'],effects(p),self.clothes['enemy'],p['dv'],p['level'])
                 hp=p.get('initial_max_hp',p.get('max_hp'))
                 if not vector(base,6,1,9999):raise ValueError()
@@ -219,19 +222,22 @@ class Match:
         return q
 
     def attach(self,d,pid,lead=False):
+        if pid in self.shown and (lead or d.get('action_type')=='switch'):
+            idx=self.rt.read_trait(self.shown[pid])
+            if idx is not None:d['revealed_trait']=idx
         try:
             q=self.estimate(pid)
             if not q or not vector(q.best,6,1,9999):return
             if lead:
                 v=strip(self.rt,pid,q.best)
                 if vector(v,6,1,9999):d.update(lead_panel=v,lead_dressed=engine(q.best))
-            else:d['panel123']=engine(q.best)
+            else:d['panel123']=engine(self.project(pid,q))
         except Exception:self.notes[pid]='单条面板不完整'
 
     def describe(self,state):
         pid=state['enemy']['pet_id'];q=self.post.get(pid)
-        return dict(source=self.notes.get(pid,'无进场字段'),estimate=q.best if q else None,
-                    count=len(q.rows) if q else 0,pet_id=pid)
+        return dict(source=self.notes.get(pid,'无进场字段'),estimate=self.project(pid,q) if q else None,
+                    count=len(self.ordered(pid,q)) if q else 0,pet_id=pid)
 
     def hint(self,state,result):
         try:
@@ -240,11 +246,10 @@ class Match:
             if not (a['hp'] and b['hp'] and q and q.source.startswith(('刻印','开场'))):return
             if len(result['hints'])>=3 or result['unscored']:return
             spec=self.shown[pid];ev=spec['ev']
-            # Only describe observed allocation. Compare unmodified panel speeds
-            # when the whole retained range is separated from the player's.
+
             words=[t for t,x in zip(('高体','高攻','高防','高特攻','高特防','高速'),ev) if x>=200]
             mine=self.own[a['pet_id']]['stats'][4]
-            speeds=[v[5] for v,w in q.rows]
+            speeds=[v[5] for v,w in self.ordered(pid,q)]
             if min(speeds)>mine:words.append('面板比你快')
             elif max(speeds)<mine:words.append('面板比你慢')
             if words:
@@ -252,6 +257,48 @@ class Match:
                 result['hints'].append(line)
                 result['notice']=' · '.join(filter(None,(result.get('notice'),line)))
         except Exception:return
+
+    def ordered(self,pid,q):
+        allowed=self.order_speeds.get(pid)
+        if allowed is None:return q.rows
+        return [(v,w) for v,w in q.rows if v[5] in allowed]
+
+    def project(self,pid,q):
+
+        if pid not in self.order_speeds or q.best[5] in self.order_speeds[pid]:return q.best
+        rows=self.ordered(pid,q)
+        half=math.fsum(w for v,w in rows)/2
+        total=0
+        for speed,w in sorted((v[5],w) for v,w in rows):
+            total+=w
+            if total>=half:return [*q.best[:5],speed]
+        raise ValueError('速度候选与面板不一致')
+
+    def speeds(self,pid):
+        q=self.post.get(pid)
+        if q and q.source.startswith(('开场','刻印')):
+            return sorted({v[5] for v,w in self.ordered(pid,q)})
+
+    def observe_order(self,rec,pre,comparisons):
+
+        if rec.get('first') not in SIDES:return
+        moves=rec.get('actions',[])
+        if len(moves)!=2 or {a.get('side') for a in moves}!=set(SIDES):return
+        if any(not a.get('skill_id') or a.get('not_executed') for a in moves):return
+        if any(rec['state'][s]['pet_id']!=pre[s]['pet_id'] for s in SIDES):return
+        pid=pre['enemy']['pet_id']
+        q=self.post[pid]
+        before=self.ordered(pid,q)
+        gap=dict(comparisons)
+        if any(v[5] not in gap for v,w in before):return
+        direction=1 if rec['first']=='player' else -1
+        rows=[(v,w) for v,w in before if gap[v[5]]*direction>=0]
+        if not rows:
+            return f'先后手冲突 #{pid}，保留全部 {len(before)} 个原候选'
+        if len(rows)<len(before):
+            old=len(before)
+            self.order_speeds[pid]={v[5] for v,w in rows}
+            return f'先后手 #{pid} 速度候选 {old}→{len(rows)}'
 
     def update(self,rec,pre):
         notes=[]
@@ -307,7 +354,7 @@ def scale(x):
     return 1+x/2 if x>=0 else 2/(2-x)
 
 def inverse(f,y):
-    # First positive integer for which the monotone damage function exceeds y.
+
     l=0;h=1
     while f(h)<=y and h<1<<24:h*=2
     while l+1<h:
@@ -351,14 +398,13 @@ def impact(book,post,known,specs,clothes,pre,rec,z,defending):
     if 882 in rules:power+=rules[882][0]*sum(x>0 for x in a['lv'])
     if 2328 in rules and not first:power=power*(100+rules[2328][0])//100
     power_hi=power
-    # The active bonuses are bounds, not a second simulator. For dispellable
-    # effects the pre-hit state is only one end of the possible range.
+
     if 2690 in ab:power_hi*=2
     if 2274 in ab and ab[2274][0] in kind:power_hi=power_hi*(100+ab[2274][1])//100
     if 2573 in rules:power_hi+=160;risk.append('雷辰')
     if 1930 in rules:
         step,delta,cap=rules[1930]
-        # 2505 priority does not include all post-selection bonuses.
+
         mult_hi=max(mult,cap);risk.append('连击次数')
     if '威力' in txt and not any(i in rules for i in (179,882,2573)):risk.append('变威力')
     if any(s in txt for s in ('伤害不低于','伤害翻倍','伤害提升','转化为','攻击值','无视伤害','威力提升','未知')):risk.append('技能条件')
@@ -406,11 +452,9 @@ def impact(book,post,known,specs,clothes,pre,rec,z,defending):
     if not integer(shield,0,1000000):raise ValueError()
     absorb=0
     if shield and 1568 not in rules:
-        # 2595 reports balances, not a dedicated absorbed amount. A shield
-        # might also be dispelled. Include both readings instead of adding twice.
+
         absorb=max(0,shield-z.get('shield_left',0));risk.append('盾差不明')
-    # Opening, pre-action branches audited in checks/recognition.md.
-    # Recognizing the modifiers does not reveal an opponent's offensive stat.
+
     audited=(rec['turn']==1 and first and sid in (922,2548) and sd==2471 and
              not any((crit,shield,d['cover'],a['status'],d['status'],z['real_hurt'],z.get('extra_hurt'),al,dl)) and
              set(rules)<={1774,1756,868,2611,781,794,882,2570} and
@@ -418,14 +462,25 @@ def impact(book,post,known,specs,clothes,pre,rec,z,defending):
              trait(pa,1)[0] in (0,65,151) and trait(pd,1)[0] in (0,3))
     if audited:
         risk=[]
-        # Full HP before the first action. Keep both possible hardening values
-        # when the displayed trait and the effective phase differ.
+
         if 2328 in ab:amp=amp_hi
     elif not risk:risk=['规则尚未核清']
     details=dict(recognized=audited,side=actor,skill=used,red=red,col=col,ref=[min(refs),max(refs)],power=[power,power_hi],levels=[al,dl],crit=crit,
                  resist=cr,shield=shield,cover=d['cover'],absorb=absorb,separate=[z['real_hurt'],z.get('extra_hurt')],
                  risk=risk,prior=post.best[col],before=len(post.rows),q0=quantiles(post.rows,col))
     if power<=0 or 1538 in rules:return dict(details,status='无威力公式或借攻',after=len(post.rows),best=post.best[col],q=details['q0'])
+
+    before=earlier(victim)
+    lit_bound=(used==38538 and not defending and first and sid==2548 and sd==2378
+               and not crit and not al and not dl and not a['status'] and not d['status']
+               and not d['cover'] and not z['real_hurt'] and z.get('extra_hurt')==0
+               and integer(before.get('hp'),1,99999) and before['hp']==before.get('max_hp')
+               and before.get('shield')==shield and integer(z.get('shield_left'),0,shield)
+               and 1885 in rules and rules[1885][0]>2 and 2573 in rules and mult==1
+               and book.suits[447]<=set(clothes[victim]) and book.suits[462]<=set(clothes[actor])
+               and set(db)=={2328,2329,2330,2331,2003} and trait(pd,1)[0]==3
+               and set(ab)<={4398,4399,4400,4629} and ab.get(4398)==[amp] and ab.get(4399)==[0]
+               and k==65 and args[0]==cat and len(refs)==1)
     def finish(n,high):
         if crit:n=n*2*(100-(cr if cr is not None else (0 if high else 35)))//100
         n*=mult_hi if high else mult
@@ -434,16 +489,15 @@ def impact(book,post,known,specs,clothes,pre,rec,z,defending):
         n=n*(100-resist_hard)//100
         n=n*(100+boost)//100
         n=n*(100+(amp_hi if high else amp))//100
-        n-=n*(reduce if high or audited else 2*reduce)//100
+        n-=n*(reduce if high or audited or lit_bound else 2*reduce)//100
         if not high:
             n=max(0,n-n*cut//100-flat)
         return n//divisor
-    # Invert each monotone, integer-rounded end. Then count exactly which
-    # rollout draws 217..255 can land in the resulting inclusive interval.
+
     low=inverse(lambda n:finish(n,True),red-1)
     high=inverse(lambda n:finish(n,False),red+absorb)-1
     if 2350 in rules:
-        # A floor on damage gives only a lower bound on defense.
+
         low=0
     factor=.84*scale(al)/scale(dl)/(1-pierce/100)
     elem=z['restraint']/10000*(1.5 if stab else 1)
@@ -454,7 +508,7 @@ def impact(book,post,known,specs,clothes,pre,rec,z,defending):
     vals={v[col] for v,w in post.rows}
     likelihood={v:sum(w*(band(u,v) if defending else band(v,u)) for u,w in refs.items())/39 for v in vals}
     if defending:
-        # Reverse the base equation across all possible reference attacks.
+
         def bound(attack,pw,threshold):
             lo=0;hi=1
             while typed(attack,hi,pw)>threshold and hi<1<<20:hi*=2
@@ -470,10 +524,11 @@ def impact(book,post,known,specs,clothes,pre,rec,z,defending):
     if not supported or high<low:
         status='观察互相矛盾，保留上次结果'
     else:
-        # Unknown rule branches contribute an uninformative alternative.
-        # No sharp exclusion on ambiguous evidence. An exact reading can intersect.
+
         uncertain=bool(risk) or len(refs)>1
-        weights=[(v,w*(likelihood[v[col]]+int(uncertain))) for v,w in post.rows if uncertain or likelihood[v[col]]>0]
+        weights=[(v,w*(likelihood[v[col]]+int(uncertain))) for v,w in post.rows
+                 if (uncertain or likelihood[v[col]]>0)
+                 and (not lit_bound or typed(v[col],next(iter(refs)),power)*217//255<=high)]
         updated=Posterior(weights,post.source)
         post.rows,post.best=updated.rows,updated.best
         status='宽区间重加权' if uncertain else '区间求交'

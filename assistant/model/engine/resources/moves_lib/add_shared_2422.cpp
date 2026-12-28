@@ -1,4 +1,4 @@
-// effect_info 2422，38294/38437/38549。https://wiki.biligame.com/seer/精灵:4147
+ 
 #include "common.h"
 namespace {
 EffectResult addShieldAttack(BattleContext* c,const EffectArgs& a){

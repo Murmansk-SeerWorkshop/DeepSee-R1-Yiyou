@@ -1,4 +1,4 @@
-// 官方 effect_info 705、714、904、1619。见场景 9231。
+ 
 #include "limited_skill.h"
 namespace {
 constexpr auto ok = EffectResult::kOk;
@@ -7,7 +7,7 @@ EffectResult swap_hp(BattleContext* ctx, const EffectArgs& a) {
     auto& x = ctx->getPet(a.int_args[0]);
     auto& y = ctx->getPet(a.int_args[1]);
     if (x.hp > 0 && y.hp > 0) {
-        // 体力交换不按治疗或伤害结算，也不能超过接收方上限。
+         
         const int old = x.hp;
         x.hp = std::min(y.hp, max_hp_of(ctx, a.int_args[0]));
         y.hp = std::min(old, max_hp_of(ctx, a.int_args[1]));
@@ -51,7 +51,7 @@ EffectResult sacrifice(BattleContext* ctx, const EffectArgs& a) {
 EffectResult imitate(BattleContext* ctx, const EffectArgs& a) {
     EFFECT_ARG_GUARD(ctx && a.int_count >= 2, 1619, a, "复制本回合对手已释放的技能");
     const int s=a.int_args[0], t=1-s, k=ctx->executing_skill_slot(t);
-    // 没有已释放的招式或对方也是复制招时，走未触发分支，避免双方递归复制。
+     
     if (executed_skill_this_round(ctx,t) && k>=0 && k<5 &&
         !std::ranges::any_of(ctx->getPet(t).skills[k].rawEffectRecords,
                              [](const auto& r){return r.effect_id==1619;}) &&

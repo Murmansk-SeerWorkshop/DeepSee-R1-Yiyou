@@ -1,27 +1,27 @@
-// K249 · 面板双防+低伤门免异常族 —— effect 775（1 宏 1 行）
-//                                                            （2026-10-13，夜跑 k-prod-6，worktree ../agents/k249）
-//
-// 行清单（tools/soul_effects_dump.py 775，2026-10-13）：
-//   775 row467（班纳尔克 3116）args[20,300]（kind[7,11]，单行）
-//     「提升自身体力20%的双防值；攻击技能造成的伤害低于300则下回合免疫异常状态」
-//   → db[0]=双防提升比%（自身体力×20%）；db[1]=低伤门（raw < db[1]）。tips 为权威文。
-//
-// 实现口径：
-//   - 面板双防 = ENTER_EXIT_STAGE early 节点（epoch 防重，重登场重施——K190 形）：
-//     numericalBase[DEFENSE]/[SPECIAL_DEFENSE] += max_hp×db[0]/100（k_panel 面板写，
-//     权威基线直加）；
-//   - 低伤门免异常 = EVENT_TAKE_DAMAGE watcher arm-once（K1 766 门：ev.actor==own +
-//     ATTACK_DAMAGE 时点）→ ws.raw_attack_damage < db[1] → grant_immunity(ANOMALY,
-//     mask 0=全异常，下回合单轮窗口）。
-//   - raw 台账 = ws.raw_attack_damage（"攻击技能造成的伤害"，K1 766 同源）；
-//   - tips 无 boss 子句，不做 boss 门（记档）。
-//
-// 动工前置三查（2026-10-13，author k-prod-6 第三轮）：①内核 grep 775 无魂印行为
-//   硬编码；②effect_icon kind=[7,11]、tips 为权威文；③registry 无 775、soul_lib
-//   并集（hub+feat/k226-k243）无 775——真缺口。
-// 先例：k_panel（numericalBase 面板写）、K190（grant_immunity ANOMALY + enter epoch 形）、
-//   K1 766/K239（攻击窗 + raw 台账）。
-// 场景回归：test/scenario/scenario_3990_panel_def_lowraw_immune_775.cpp（号段 3990-3999）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
 #include "next_round_immunity.h"
@@ -33,7 +33,7 @@
 namespace {
 
 constexpr int kMark = 775;
-constexpr int kWiredKeyBase = 991448000;   // +owner：watcher 已挂旗标
+constexpr int kWiredKeyBase = 991448000;    
 
 bool anomaly_landed(ApplyAnomalyResult r) {
     return r == ApplyAnomalyResult::SUCCESS
@@ -42,7 +42,7 @@ bool anomaly_landed(ApplyAnomalyResult r) {
         || r == ApplyAnomalyResult::CONVERTED;
 }
 
-// ── 宿主行参数（"行≠宏"，K226 同款私副本）────────────────────────────────────
+ 
 
 struct HostRow {
     const std::vector<int>* db = nullptr;
@@ -80,7 +80,7 @@ int db_at(const HostRow& row, int idx, int fallback) {
     return fallback;
 }
 
-// ── early：面板双防（epoch 防重）+ 低伤门免异常 watcher ─────────────────────
+ 
 
 EffectResult soulmark_775_arm(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -94,26 +94,26 @@ EffectResult soulmark_775_arm(BattleContext* ctx, const EffectArgs& args) {
     const int def_pct = db_at(row, 0, -1);
     const int raw_gate = db_at(row, 1, -1);
     if (def_pct <= 0 || raw_gate <= 0) {
-        return EffectResult::kOk;   // 无参行不武装（记档）
+        return EffectResult::kOk;    
     }
-    // early 双触发防重（K184/K197 EpochGuard 同因）：activate + init_battle 各跑一次
+     
     const int key = kWiredKeyBase + owner;
     if (ctx->plugin_storage.count(key)) {
         return EffectResult::kOk;
     }
     ctx->plugin_storage.emplace(key, 1);
     ElfPet& self = ctx->getPet(owner);
-    // ① 面板双防 += 体力×db[0]%（k_panel 权威基线直加）
+     
     const int max_hp = resolve_pet_max_hp(self);
     if (max_hp > 0) {
         const int delta = max_hp * def_pct / 100;
         self.numericalBase[NumericalPropertyIndex::DEFENSE] += delta;
         self.numericalBase[NumericalPropertyIndex::SPECIAL_DEFENSE] += delta;
     }
-    // ② 低伤门免异常 watcher（arm-once）
+     
     ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
+        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount,  0,
+         false,
         [owner, raw_gate](BattleContext* wctx, const BattleEvent& ev) {
             if (!wctx || ev.actor != owner || ev.amount <= 0) {
                 return;
@@ -127,7 +127,7 @@ EffectResult soulmark_775_arm(BattleContext* ctx, const EffectArgs& args) {
             }
             const int raw = wctx->ws.raw_attack_damage[owner];
             if (raw < 0 || raw >= raw_gate) {
-                return;   // 低伤门：raw < db[1]（严格小于）
+                return;    
             }
             grant_next_anomaly_immunity(wctx, owner, 1, kMark, kMark, false);
         },
@@ -135,8 +135,8 @@ EffectResult soulmark_775_arm(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
-// 注册（+1 宏：775）。early=面板双防 + 低伤门免异常 watcher。
+ 
 SOUL_PROGRAM(775, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_775_arm,
-                    /*once=*/false, /*early=*/true)});
+                     false,  true)});

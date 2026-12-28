@@ -1,4 +1,4 @@
-// effect_info 1693. 免疫与护罩吸收按 PinkDamageResolved 区分，见 scenario_10102_add01_gaia.cpp
+ 
 #include "use_window.h"
 namespace {
 EffectResult strike1693(BattleContext* ctx,const EffectArgs& a){

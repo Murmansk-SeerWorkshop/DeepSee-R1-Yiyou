@@ -1,24 +1,24 @@
-// K166 命中降/先制减伤/暴击伤族 —— effect 284/282/283（3 宏 6 行）
-//
-// 行清单（tools/soul_effects_dump.py 284 282 283，2026-10-05）：
-//   284 2 行（2522 诸葛亮 / 2523 卧龙诸葛，args空）：「登场时使对手命中-1」
-//       → ENTER early stat_drop(命中槽5, 1)（查免弱原语）；2523 第二子句「背包中
-//       桃 buff 联动恢复」记档（需刘关张专属 buff 机制）
-//   282 2 行（2516 影战·萨格罗斯 args[pct,0]）：「受到先制技能的伤害减少20%/30%」
-//       → REDUCE_PCT 票，门 = ws.preemptive_level[attacker] > 0（攻方 MOVE_RIGHT
-//       已写、伤害时点可读；含技能固有 priority——正是"先制技能"语义）
-//   283 2 行（2524 幻天·萨格罗斯）：「致命一击造成的伤害提升10%/20%」
-//       → AMP 票 + 门 = DamageSnapshot.isCrit（暴击判定后可读，query_usage ①.5）。
-//       ⚠️ 第二行 tips"+20%" vs args 15 冲突——按立单裁决走 db[0]（头注留痕，白班
-//       可对 4399 载体文复核）
-//
-// 三查记录（2026-10-05，立单时已做）：内核零硬编码、effect_icon kind 已核、registry
-// 无三 id。本单为并行会话立单（K 板散点批次），night-author-4 认领施工。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 #include "common.h"
 
 namespace {
 
-// arm 幂等守卫（int 槽版，先 find 后 insert——K5 事故口径）。
+ 
 bool armed_this_epoch(BattleContext* ctx, int owner, int storage_key) {
     ElfPet& pet = ctx->getPet(owner);
     auto it = pet.soulmark_storage.find(storage_key);
@@ -70,7 +70,7 @@ int db_at(const HostRow& row, int idx, int fallback) {
     return fallback;
 }
 
-// ── 284：登场使对手命中 -1 ─────────────────────────────────────────────────
+ 
 
 EffectResult soulmark_284_enter(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -84,12 +84,12 @@ EffectResult soulmark_284_enter(BattleContext* ctx, const EffectArgs& args) {
         return EffectResult::kOk;
     }
     if (g_core && g_core->stat_drop) {
-        g_core->stat_drop(ctx, ctx->opponent(owner), /*命中槽=*/5, 1, owner);
+        g_core->stat_drop(ctx, ctx->opponent(owner),  5, 1, owner);
     }
     return EffectResult::kOk;
 }
 
-// ── 282：受到先制技能伤害 -N% ─────────────────────────────────────────────
+ 
 
 EffectResult soulmark_282_arm(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -117,7 +117,7 @@ EffectResult soulmark_282_arm(BattleContext* ctx, const EffectArgs& args) {
             if (!onstage_has_soul_mark(c, bucket_owner, 282)) {
                 return;
             }
-            // "先制技能" = 攻方先制等级 >0（含技能固有 priority，MOVE_RIGHT 已写）。
+             
             if (d.attackerId < 0 || c->ws.preemptive_level[d.attackerId] <= 0) {
                 return;
             }
@@ -126,7 +126,7 @@ EffectResult soulmark_282_arm(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 283：致命一击伤害 +N%（isCrit 门 AMP）─────────────────────────────────
+ 
 
 EffectResult soulmark_283_arm(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -152,7 +152,7 @@ EffectResult soulmark_283_arm(BattleContext* ctx, const EffectArgs& args) {
                 return;
             }
             if (!d.isCrit) {
-                return;   // 只放大致命一击
+                return;    
             }
             if (!onstage_has_soul_mark(c, bucket_owner, 283)) {
                 return;
@@ -163,12 +163,12 @@ EffectResult soulmark_283_arm(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
-// ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +3（只增不改）────────────────
+ 
 SOUL_PROGRAM(284, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_284_enter,
-                   /*once=*/false, /*early=*/true)});
+                    false,  true)});
 SOUL_PROGRAM(282, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_282_arm,
-                   /*once=*/false, /*early=*/true)});
+                    false,  true)});
 SOUL_PROGRAM(283, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_283_arm,
-                   /*once=*/false, /*early=*/true)});
+                    false,  true)});

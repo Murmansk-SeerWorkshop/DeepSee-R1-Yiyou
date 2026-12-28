@@ -1,19 +1,19 @@
-// K223 首回合减半+短窗附伤族 —— effect 264（1 宏 / 1 行）
-//
-// 行清单（tools/soul_effects_dump.py 264，2026-10-07）：
-//   264 梵天 2447 args[]（零参）：「首回合受到伤害减半，2回合内任何攻击技能都将附带
-//     100点固定伤害」
-//
-// ⚠️ 实现形态（T4 类型化行参）：enter 记登场回合（账本，K218 同款）+ 单 arm 接线双
-//    DETECT/REDUCE 票（EpochGuard 防重，ON_STAGE 绑定）：
-//   ①REDUCE_PCT+MITIGATE（K184 直系）：受击红伤且 roundCount==登场回合 → final×50/100。
-//   ②DETECT 附粉（K197 直系）：own 红伤落地且 roundCount-登场回合 < 2（含当回合的
-//     2 回合窗）→ deal_pink_damage(100, FIXED, owner)。
-//
-// ⚠️ 三查记录（author k-prod-2 2026-10-07）：①内核无 264 魂印行为硬编码 ②effect_info
-//    无 264 技能模板 ③soul_lib 并集无同 id 注册——真缺口。
-// 先例：k184_male_mitigate（REDUCE_PCT 票）、k197_hp_pct_attach（DETECT 附粉）。
-// 场景回归：test/scenario/scenario_3670_halve_attach.cpp（号段 3670-3679）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
 
@@ -57,7 +57,7 @@ EffectResult k223_264_arm(BattleContext* ctx, const SoulNodeArgs& a) {
     const int owner = a.owner;
     K223Runtime& rt = k223_runtime(ctx, owner);
     rt.entry_round = ctx->roundCount;
-    // ① 首回合受伤减半。
+     
     ctx->register_damage_effect(
         DamagePhase::REDUCE_PCT, owner, DamageEffectCategory::MITIGATE,
         [owner](BattleContext* c, int bucket_owner) {
@@ -69,11 +69,11 @@ EffectResult k223_264_arm(BattleContext* ctx, const SoulNodeArgs& a) {
                 return;
             }
             if (k223_runtime(c, bucket_owner).entry_round != c->roundCount) {
-                return;   // 首回合门
+                return;    
             }
             d.reduce_extra(50);
         });
-    // ② 2 回合内攻击附 100 固定。
+     
     ctx->register_damage_effect(
         DamagePhase::DETECT, owner, DamageEffectCategory::DETECT,
         [owner](BattleContext* c, int bucket_owner) {
@@ -92,7 +92,7 @@ EffectResult k223_264_arm(BattleContext* ctx, const SoulNodeArgs& a) {
             }
             const K223Runtime& rt = k223_runtime(c, owner);
             if (rt.entry_round < 0 || c->roundCount - rt.entry_round >= 2) {
-                return;   // 2 回合窗（含登场回合）
+                return;    
             }
             (void)g_core->deal_pink_damage(c, c->opponent(owner), 100,
                                            DamageKind::FIXED, owner);
@@ -100,9 +100,9 @@ EffectResult k223_264_arm(BattleContext* ctx, const SoulNodeArgs& a) {
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
-// ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +1（264 入账，只增不改）────────
+ 
 SOUL_PROGRAM(kMarkId,
              {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k223_264_arm,
-                        /*once=*/false, /*early=*/true)});
+                         false,  true)});

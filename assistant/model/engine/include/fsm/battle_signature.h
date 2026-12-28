@@ -5,7 +5,7 @@
 #include <cstdint>
 
 namespace sbs {
-// ── 状态签名：逐决策点记一条，确定性双跑逐条比对 ─────────────────────────
+ 
 inline std::uint64_t fnv1a(std::uint64_t h, std::uint64_t v) {
     h ^= v;
     h *= 1099511628211ULL;
@@ -43,4 +43,4 @@ inline std::uint64_t battle_signature(const BattleContext& ctx, const SbsRng& dr
     return h;
 }
 
-}  // namespace sbs
+}   

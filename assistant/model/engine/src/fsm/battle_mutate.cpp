@@ -35,7 +35,7 @@ Outcome valid_target(BattleContext& ctx, int side, int slot) {
     return Outcome{true, "", ""};
 }
 
-}  // namespace
+}   
 
 Outcome set_hp(BattleContext& ctx, int side, int slot, int value) {
     if (Outcome v = valid_target(ctx, side, slot); !v.ok) {
@@ -161,4 +161,4 @@ Outcome clear_marks(BattleContext& ctx, int side) {
                     "（p" + std::to_string(side) + " " + std::to_string(slot + 1) + "号位）");
 }
 
-}  // namespace battle_mutate
+}   

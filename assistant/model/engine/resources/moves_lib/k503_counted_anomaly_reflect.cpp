@@ -1,18 +1,18 @@
-// K503 · effect 1935：免疫并反弹下{0}次自身受到的异常状态（args_num=1）。
-// 数据来源 https://github.com/SeerAPI/seer-unity-assets ，2026-11-24 本区 SQLite 只读核验：
-// 28252 [962,1935,1804]=[1|1|1]；28316 [1935,1973,945,1974]=[1|空|空|空]；
-// 28758 [191,1935,570,1154]=[4|1|1|3,240,0]；36545 [1935]=[1]。
-// 无 moves 既有注册、内核 id 特判或 DB override/program/selection；soul1935 属不同空间。
-//
-// K489 的独立次免+回合反弹会耗尽后残留；事件 watcher 又丢原时长并重入 depth=0。
-// 本单只授原生组合票，不复刻反弹、不增加状态槽：同侧同源刷新，双方各持自己的次数。
-// 〔源: include/effects/rule_center.h:1110〕〔源: include/effects/rule_center.h:1114〕
-// 最后一次销票前已记下反弹；回合弹控与次弹独立响应，穿透只跳免疫半边。
-// 〔源: include/effects/rule_center.h:642〕〔源: include/effects/rule_center.h:669〕
-// 原生回程携带原异常/时长、不再掷概率或反弹；次弹票随本宠离场清理。
-// 〔源: src/primitives/battle_primitives.cpp:284〕〔源: include/effects/rule_center.h:1895〕
-// 驻留显示直接沿 ruleTickets（sourceEffectId/counts），无 plugin_storage/watcher。
-// 〔源: src/fsm/battleContext.cpp:1981〕〔源: src/fsm/battleContext.cpp:1985〕
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
 
@@ -34,6 +34,6 @@ EffectResult effect_1935_counted_anomaly_reflect(BattleContext* ctx, const Effec
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
 SKILL_EFFECT(1935, effect_1935_counted_anomaly_reflect)

@@ -1,8 +1,8 @@
-// Unity effectInfo 529/1784/1800/1802/2025/2026/2192/2302/2349/2391/2392。
-// 行参见 moves 的对应切片。先制走 j4 选择期，伤害次数按段结算。
-// https://wiki.biligame.com/seer/涂蝶 及 effectDes 420–426。
+ 
+ 
+ 
 #include "common.h"
-#include "add01_tree.h"
+#include "ade_8729de79_tree.h"
 #include "counted_damage.h"
 #include "../tudie_runtime.h"
 #include <primitives/battle_primitives.h>
@@ -41,14 +41,14 @@ EffectResult swap_ratio(BattleContext* c, const EffectArgs& a) {
     auto& y = c->getPet(t).hp;
     if (x <= 0 || y <= 0) return ok;
     const int lhs = max_hp_of(c,s), rhs = max_hp_of(c,t);
-    // 对调不是回血或伤害。按原始分数同时换算，避免先转成整数百分比丢精度。
+     
     const auto old = x;
     x = std::clamp<int>(1LL*y*lhs/rhs, 1, lhs);
     y = std::clamp<int>(1LL*old*rhs/lhs, 1, rhs);
     return ok;
 }
 
-// 对手用技能即获得一张非暴击免伤票，暴击不耗票。窗口可断，已获得的票随下场失效。
+ 
 EffectResult watch_use(BattleContext* c, const EffectArgs& a) {
     int s = a.int_args[0];
     c->event_center_.register_watcher(EventType::EVENT_SKILL_USED,s,c->roundCount,1,false,
@@ -72,7 +72,7 @@ EffectResult watch_use(BattleContext* c, const EffectArgs& a) {
 EffectResult guard_window(BattleContext* ctx,const EffectArgs& a) {
     EFFECT_ARG_GUARD(a.int_count>=3,1784,a,"回合数");
     int s=a.int_args[0];
-    // 伽玛篇 M1-4 明列一回合也顺延。已拿到的次数免伤不随回合窗撤销。
+     
     auto install=ctx->is_second_mover(s)?register_next_rounds_effect:register_round_effect;
     int start=install(ctx,State::BATTLE_ROUND_START,s,1784,a.int_args[2],
                                     {s,1-s},watch_use);
@@ -106,7 +106,7 @@ EffectResult flower(BattleContext* ctx,const EffectArgs& a) {
     return ok;
 }
 
-// 携带时即开始记账，首次出招也能读到上一回合。按精灵存，换人不继承。
+ 
 constexpr int history=18020001;
 void watch_damage(BattleContext* c,int s,int,int id) {
     constexpr int armed=18020002;
@@ -192,9 +192,9 @@ EffectResult summon(BattleContext* c,const EffectArgs& a) {
     return ok;
 }
 
-// effectInfo[2190].param[0] = 26，param_type[26] 的第 3..6 号是四条无为。
-// effectDes 274 + effectIcon 2260 指定执行者及时点。其它参数不属于无为。
-// https://wiki.biligame.com/seer/精灵:4661
+ 
+ 
+ 
 EffectResult wuwei_priority(BattleContext* c,const EffectArgs& a) {
     c->ws.preemptive_level[a.int_args[0]]-=2;
     return ok;
@@ -239,7 +239,7 @@ EffectResult wuwei_end(BattleContext* ctx,const EffectArgs& a) {
     return ok;
 }
 
-// effectInfo.param_type[26]，本次登场所携带的被动。只在相应魂印存在时调整魂印。
+ 
 bool attribute_sealed(BattleContext* c) {
     for (int i:{0,1})
         if (c->rule_center_.has_seal_kind(i,SealKind::SEAL_ATTRIBUTE,c->roundCount) ||
@@ -306,7 +306,7 @@ void install_2190_conversion(BattleContext* c, int s) {
                 auto& d=b->resolvedDamage;
                 if(d.defenderId!=owner || !d.isRed || !d.isCrit || d.final<=0 || d.skip_routine_block ||
                    b->ws.attack_credential[d.attackerId].ignore_attack_immunity) return;
-                // 1594 暴击时 50+50% 免攻，反弹比例 50-50%。
+                 
                 BattleEvent ev{EventType::EVENT_DAMAGE_IMMUNED,d.attackerId,owner,d.final};
                 ev.damage_kind=int(DamageKind::NORMAL);
                 b->event_center_.emit(ev);
@@ -316,8 +316,9 @@ void install_2190_conversion(BattleContext* c, int s) {
 }
 
 void arm_wuwei(BattleContext* c,int s,int,int id) {
+     
+    ade_8729de79_tree::install(c,s);
     if(!c->plugin_storage.emplace(2190000+s,true).second) return;
-    add01_tree::install(c,s);
     install_2190_conversion(c,s);
     c->event_center_.register_watcher(EventType::EVENT_ENTER_STAGE,s,c->roundCount,0,false,
         [s](BattleContext* b,const BattleEvent& e){
@@ -355,7 +356,7 @@ SKILL_EFFECT(2349,priority_2349)
 SKILL_EFFECT(2391,dye)
 CARRY_EFFECT(2392,arm_summon)
 SKILL_EFFECT(2392,summon)
-} // namespace
+}  
 
 namespace { constexpr int kCharges1784 = counted_damage::key(1784); }
 STATE_DISPLAY_FN(kCharges1784, "非致命攻击免伤剩余次数", counted_damage::display)

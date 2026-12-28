@@ -1,8 +1,9 @@
-// effectIcon 1487/2375、1942/2304。伙伴条目单独注册，基础条目只在未开启时使用。
-// effectDes 352 超频。https://wiki.biligame.com/seer/伽玛星魂
-//
+ 
+ 
+ 
 #include "pets_a_stage.h"
-#include "../moves_lib/add09_carrier.h"
+#include "../ade_ce8a893d_rong.h"
+#include "../moves_lib/ade_d43d5761_carrier.h"
 #include <primitives/battle_primitives.h>
 
 namespace {
@@ -12,7 +13,7 @@ constexpr int clocked=int(AbnormalStatusId::Overclock);
 struct Gamma {
     int visit=-1, used=0, protection=0, compare=0;
     bool armed=false;
-    bool fallen=false;   // 归零时还没有超频，或被直接降为 0；之后再受伤害才能免死
+    bool fallen=false;    
 };
 Gamma& gamma_state(BattleContext* c,int s) {
     auto& p=c->getPet(s);
@@ -50,10 +51,10 @@ EffectResult gamma_enter(BattleContext* c,Node a) {
             d.final=0;
             if(enhanced){
                 x.armed=false;
-                x.fallen=b->getPet(side).hp<=0;   // 这一击红伤前就已归零：暴击跳伽玛
+                x.fallen=b->getPet(side).hp<=0;    
                 b->revoke_immunity(side,x.protection);
                 g_core->dispel_active_anomalies(b,side);
-                // 伽玛篇 S2、异常状态表 66：超频是赋给本人的附属状态，不接受全免判定。
+                 
                 g_core->apply_anomaly_raw(b,side,clocked,3,side);
             }
         });
@@ -73,7 +74,7 @@ EffectResult gamma_start(BattleContext* c,Node a) {
     gamma_state(c,s).compare=c->getPet(s).hp-c->getPet(t).hp;
     gamma_state(c,s).fallen=false;
     if(c->getPet(s).soulMark.id!=2375) return ok;
-    // 与 switch_rules.h 同口径，非内联异常查询走 CoreApi。
+     
     bool locked=c->rule_center_.is_switch_locked(s,c->roundCount);
     for(int i=0;i<=kOfficialAbnormalStatusMaxId;++i)
         if(abnormal_status_blocks_active_switch(AbnormalStatusId(i)) && g_core->has_active_anomaly(c,s,i))
@@ -131,7 +132,7 @@ EffectResult gamma_partner_enter(BattleContext* c,Node a) {
             int gap=std::abs(b->getPet(s).hp-b->getPet(1-s).hp);
             if(gap>0) g_core->deal_true_damage(b,1-s,gap*70/100,s);
         },WatcherScope::ON_STAGE,c->watcher_valid_id[s],2375);
-    // 降为 0 不是致死伤害，不免死；归零后又受到伤害则照常免死（Fight Lab《伽玛星魂》S2、S3）。
+     
     for(auto type:{EventType::EVENT_HP_TO_ZERO,EventType::EVENT_HP_EXHAUSTED})
         c->event_center_.register_watcher(type,s,c->roundCount,0,false,
             [s](BattleContext* b,const BattleEvent& e) {
@@ -160,7 +161,8 @@ EffectResult jet_enter(BattleContext* c,Node a) {
             auto& d=b->resolvedDamage;
             if(d.attackerId==side) d.final=int(d.final*factor(b,1-side));
         });
-    c->register_damage_effect(DamagePhase::REDUCE_PCT,s,DamageEffectCategory::MITIGATE,
+     
+    c->register_damage_effect(DamagePhase::REDUCE_END,s,DamageEffectCategory::MITIGATE,
         [](BattleContext* b,int side){
             auto& d=b->resolvedDamage;
             if(d.defenderId==side) d.final=int(d.final/factor(b,side));
@@ -181,9 +183,16 @@ EffectResult jet_start(BattleContext* c,Node a) {
     const auto& db=pet.soulMark.args.owned_int_args;
     int missed=0;
     auto sum=[c](int side,int first){
-        // 杰特洛篇 T20–21：三组比较取面板，不乘能力等级。
-        auto stat=[&](int k){return c->ws.battle_attrs[side][NumericalPropertyIndex(k)];};
-        // 4358-jieteluo.mjs:154 的体速组取面板体力，受伤不会降低这一项。
+         
+         
+         
+        auto stat=[&](int k){
+            const auto key=NumericalPropertyIndex(k);
+            auto& p=c->getPet(side);
+            const int value=c->ws.battle_attrs[side][key];
+            return value+(p.soulMark.id==2552 && key==rong20::lead_stat(p) ? rong20::lead_bonus : 0);
+        };
+         
         return stat(first)+(first==4?resolve_pet_max_hp(c->getPet(side)):stat(first+1));
     };
     for(int first:{4,0,2}){
@@ -244,4 +253,4 @@ SOUL_PROGRAM(2304,{ENTER(jet_enter),AT(ROUND_START,jet_start),AT(FIRST_MOVE_RIGH
 #undef BOTH
 #undef AT
 #undef ENTER
-} // namespace
+}  

@@ -1,9 +1,9 @@
-// effect_info 2331，选择期先授穿盔，真正被穿时再断回合。见 docs/add-02.md
-#include "add02_common.h"
+ 
+#include "ade_fa7053b3_common.h"
 namespace {
-using namespace add02;
-// 通用断回合保留纯查询免疫。穿过攻击免疫后，连同对手技能的限时免弱窗口一并撤销。
-// 仅此招生效，不动魂免、队伍效果、次数型免疫或免断保护。
+using namespace ade_fa7053b3;
+ 
+ 
 void dispel_after_piercing(C *c, int t) {
     auto result = g_core->break_round_effects(c, t);
     if (result == BreakResult::IMMUNE) return;
@@ -46,5 +46,5 @@ R pierce(C *c, A a) {
         WatcherScope::ON_STAGE, c->watcher_valid_id[s], 2331);
     return ok;
 }
-} // namespace
+}  
 SKILL_EFFECT(2331, pierce)

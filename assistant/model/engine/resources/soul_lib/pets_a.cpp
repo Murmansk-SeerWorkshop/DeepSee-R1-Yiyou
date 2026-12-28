@@ -1,6 +1,6 @@
-// effectIcon 853、1249、2122、2203、2454。使用官方行参原序，2454 仅有通用
-// [1,0]，百分数等取 tips。相同口径见 k_death_revenge_family、k459、k_fullhp_immune_family。
-// https://wiki.biligame.com/seer/霞冠·星礼
+ 
+ 
+ 
 #include "pets_a_stage.h"
 #include <primitives/battle_primitives.h>
 
@@ -87,7 +87,7 @@ EffectResult aixia_enter(BattleContext* c,Node a) {
 EffectResult aixia_end(BattleContext* c,Node a) {
     int s=a.owner,t=a.opp;
     if(c->getPet(s).hp>0) return ok;
-    // 先手直接击败时 FSM 可能跳过回合末，死亡时点只补一次。
+     
     auto& mem=c->getPet(s).on_stage_storage;
     if(mem.contains(1249002) && std::any_cast<int>(mem.at(1249002))==c->roundCount) return ok;
     mem[1249002]=c->roundCount;
@@ -101,7 +101,7 @@ EffectResult maple_start(BattleContext* c,Node a) {
     int s=a.owner,t=a.opp;
     const auto& db=c->getPet(s).soulMark.args.owned_int_args;
     if(!boosted(c,t)) c->ws.must_crit[s]=true;
-    // 词条 319：强化受保护也使消强后烧伤未触发。
+     
     else if(g_core->clear_stat_boosts_as(c,t,s)<=0 ||
             !apply(c,s,t,int(AbnormalStatusId::Burn),db.at(2)))
         g_core->break_round_effects(c,t);
@@ -117,7 +117,7 @@ EffectResult maple_end(BattleContext* c,Node a) {
     return ok;
 }
 
-// 站场回合累计保留。能力视图只在自身这次技能期间改写，发生真实等级变化时不回滚。
+ 
 struct Eugenic {
     int rounds=0, pink=0;
     bool invert=false;
@@ -208,7 +208,7 @@ EffectResult star_enter(BattleContext* c,Node a) {
     c->grant_immunity(s,ImmunityType::ANOMALY,coverage_all(),0,0,0,true,
         EffectScope::ON_STAGE,0,2454,ImmunityTier::Modern,
         [](const BattleContext* b,int){return low_pp(b);});
-    // 通用增伤、通用减伤都进加算槽（Fight Lab《霞冠·星礼》S1），进管线时加、算完撤，双方 PP 实时看。
+     
     for(const auto& [phase,sign]:{std::pair{DamagePhase::GUARD_DETECT,1},std::pair{DamagePhase::DETECT,-1}}){
         c->register_damage_effect(phase,s,DamageEffectCategory::AMP,
             [sign=sign](BattleContext* b,int side){
@@ -234,7 +234,7 @@ EffectResult star_start(BattleContext* c,Node a) {
     else for(int i=0;i<6;++i) g_core->stat_change(c,s,i,1);
     return ok;
 }
-// 死后补位可能发生在回合首之后。只有实际经历这一回合开场的精灵才享有条件分支。
+ 
 bool star_branch(BattleContext* c,int s,bool full){
     const auto& mem=c->getPet(s).on_stage_storage;
     return mem.contains(2454) && std::any_cast<std::pair<int,bool>>(mem.at(2454))==
@@ -270,4 +270,4 @@ SOUL_PROGRAM(2454,{ENTER(star_enter),AT(ROUND_START,star_start),
 #undef BOTH
 #undef AT
 #undef ENTER
-} // namespace
+}  

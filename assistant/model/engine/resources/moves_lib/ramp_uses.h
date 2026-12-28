@@ -1,7 +1,7 @@
 #pragma once
 #include "common.h"
 
-// 使用即计数，无效也算。1163、1366 按本次在场，1574 保持原有的按槽跨场累计。
+ 
 inline std::any& ramp_count(BattleContext* c, int side, int id) {
     auto& pet = c->getPet(side);
     if (id == 1574) return pet.soulmark_storage[1574000 + c->executing_skill_slot(side)];

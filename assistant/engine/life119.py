@@ -5,11 +5,8 @@ ONCE = {3586:'圣战祝福',3577:'圣光祝福',3311:'首次复活',3739:'重生
         4648:'首次保命',4586:'空元之渎',3467:'首次保命',5000:'轮回',
         4912:'渐烬保命',4915:'事象观测'}
 
-
 def war_blessing(previous,truth,rec,side,hit):
-    # 1171：致死可能来自红伤前的吸取。血色风暴只强化自己、回半血、加盾。
-    # 同一对精灵，净回超过半血且攻击方多于三项强化同时归零，
-    # 不能由 26057 或战之狂热的随机三项 -1 解释。只用两次公开结算。
+
     if not previous or rec.get('replacements') or type(hit) is not int or not 0<hit<280:
         return False
     foe=next(s for s in SIDES if s!=side)
@@ -28,6 +25,17 @@ def war_blessing(previous,truth,rec,side,hit):
     return (len(old)==len(now)==6 and sum(x>0 for x in old.values())>3
             and all(now.get(k)==min(x,0) for k,x in old.items()))
 
+def fatal_reflection(rec, truth, side):
+
+    foe=next(s for s in SIDES if s!=side)
+    victim=truth[foe]
+    cap=truth[side].get('max_hp')
+    if (victim.get('pet_id')!=3056 or victim.get('hp')!=0
+            or type(cap) is not int or cap<=0):
+        return False
+    return any(a.get('side')==side and type(a.get('real_hurt')) is int
+               and a['real_hurt']>=cap and a['real_hurt']==a.get('hurt')
+               for a in rec.get('results',[]))
 
 def reserve_value(raw):
     h=raw.get('reserve_hp')
@@ -36,11 +44,11 @@ def reserve_value(raw):
         return h[3]
     return None
 
-
 class Lives:
     def __init__(self, battle):
         begin=next(x for x in battle['events'] if x['type']=='battle_begin')
         self.role={s:1 if begin[s+'_pet']==4950 else 2 for s in SIDES}
+        self.seen={s:{begin[s+'_pet']} for s in SIDES}
         self.used={}
         self.unclear=set()
         self.reserve={}
@@ -65,7 +73,12 @@ class Lives:
     def settle(self,rec,before,truth,notes):
         last=self.last_state if self.last_turn==rec['turn']-1 else None
         self.last_turn,self.last_state=rec['turn'],truth
+
+        first={s for s,p in truth.items() if p['pet_id']==3541 and 3541 not in self.seen[s]
+               and any(a.get('side')==s and a.get('to_pet_id')==3541
+                       for a in rec['actions']+rec.get('replacements',[]))}
         for side,p in truth.items():
+            self.seen[side].add(p['pet_id'])
             pid=p['pet_id']
             if not p['hp'] or (pid!=4950 and pid not in ONCE):continue
             raw=rec['state'][side]
@@ -76,13 +89,13 @@ class Lives:
             if pid==4950:
                 reserve=reserve_value(raw)
                 if reserve is not None:
-                    # [20] 初值，[21..23] 各段后值，[24] 上限。全零表示副位已空。
+
                     swap=any(a.get('side')==side and a.get('skill_id')==38568 for a in rec['actions'])
-                    if swap and self.reserve.get(key,True):self.role[side]=3-self.role[side]
+                    if swap and self.reserve.get(key,True) and not any(s!=side for s in first):
+                        self.role[side]=3-self.role[side]
                     if not reserve and self.reserve.get(key,True):
                         role=raw.get('takeover')
-                        # 末格与首发身份、已执行的换位和本次接管矛盾时，只公布空缺。
-                        # 保留原来的模拟校准路径，避免把未经确认的身份当作回执。
+
                         if type(role) is int and role in (1,2) and role!=3-self.role[side]:
                             self.role_uncertain.add(key)
                         self.role[side]=role if role in (1,2) else 3-self.role[side]
@@ -111,7 +124,9 @@ class Lives:
             hit=next((a.get('hurt') for a in rec.get('results',[]) if a.get('side') in SIDES and a['side']!=side),None)
             lethal=(type(hit) is int and type(hp) is int and hp>0 and type(shield) is int
                     and hit>=hp+shield and hit>0)
-            # 3020 是减伤，不能拿它判断祝福。免死图标必须正向出现才证明还有次数。
+            if pid in (3577,4915) and fatal_reflection(rec,truth,side):
+                lethal=True
+
             unspent={3586:3021,3577:3006,3739:3183,3311:2688}.get(pid) in buffs
             sure=(pid==3311 and (signs.get(227,0)>=100 or 2690 in buffs)
                   or pid==3586 and not unspent and war_blessing(last,truth,rec,side,hit)
@@ -128,7 +143,7 @@ class Lives:
                 if unspent:self.unclear.discard(key)
                 elif hp is None or hit is None or (pid==3586 and mx and p['hp']<=mx//2 and hp!=p['hp']):
                     self.unclear.add(key)
-            # 不明时撤回本地推演擅自消耗的次数，同时隐藏胜率，不能声称还有一次。
+
             spent=key in self.used
             p['life119']=dict(spent=spent)
             if key in self.unclear:notes.append(SIDES[side]+'的第二条命没确定')

@@ -1,14 +1,14 @@
-// effect_info / moves 参数，实战依据见 docs/add-06.md
+ 
 #include "common.h"
 #include <primitives/battle_primitives.h>
 namespace {
-// 选择期点亮无视，命中后只在本次在场记账。技能无效不消耗。
+ 
 EffectResult ignore_positive(BattleContext *c, const EffectArgs &a) {
     int s = a.int_args[0], t = 1 - s;
     if (c->getPet(s).on_stage_storage.count(2504))
         return EffectResult::kOk;
-    // MOVE_RIGHT 两侧固定依次结算。对手尚未结算时挂在其被动桶尾，
-    // 等基础先制和条件先制都已入账才判断正负，保留负先制与必先。
+     
+     
     if (t == 0) {
         if (c->ws.preemptive_level[t] > 0)
             c->ws.priority_nullified[t] = true;
@@ -34,5 +34,5 @@ EffectResult ignore_positive(BattleContext *c, const EffectArgs &a) {
         WatcherScope::ON_STAGE, c->watcher_valid_id[s]);
     return EffectResult::kOk;
 }
-} // namespace
+}  
 SKILL_EFFECT(2504, ignore_positive);

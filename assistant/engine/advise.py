@@ -5,16 +5,14 @@ import sys
 from pathlib import Path
 from time import perf_counter
 
-from signs85 import NAMES, STAR_STATUS
+from signs85 import NAMES, STAR_STATUS, phase_signs
 import buffs85
 import hud110
 from life119 import Lives
 from journal import compare, finish, report, append, STATS
 
-
 class Gap(ValueError):
     """Only locally generated, field-level descriptions may reach the HUD."""
-
 
 def actions(raw):
     result=[]
@@ -22,7 +20,6 @@ def actions(raw):
         try: result.append(action(a))
         except (KeyError,TypeError,ValueError): continue
     return result
-
 
 def safe_state(raw,notes,scope):
     state={}
@@ -34,7 +31,7 @@ def safe_state(raw,notes,scope):
             if type(p.get(key)) is not int or p[key]<(key=='pet_id'):
                 raise Gap('缺'+scope+name+label)
         out=state[side]={'pet_id':number(p['pet_id']),'hp':p['hp']}
-        # 记录完整的可见图标集合。来源不明或剩余为零的同号图标也算存在。
+
         raw_buffs=p.get('buffs')
         if isinstance(raw_buffs,list) and all(isinstance(b,dict) and
                 all(type(b.get(k)) is int and b[k]>=0 for k in
@@ -78,18 +75,18 @@ def safe_state(raw,notes,scope):
                     notes.append(f"{name}异常 #{v['id']} 没有认出")
                     continue
                 if field=='bench_hp' and not v['hp']<=v['max_hp']<100000:continue
-                
+
                 if field=='bench_hp' and v['max_hp']==0:del v['max_hp']
                 valid.append(v)
             if field=='skills' and len(valid)!=len(p[field]):
                 notes.append('配招缺格，保留已知槽位')
                 continue
             out[field]=valid[:5] if field=='skills' else valid
+        if 'signs' in out:out['signs'].extend(phase_signs(p))
     return state
 
-
 def round_drains(current,state,notes):
-    # 2595 图标 289 给出剩余回合、吸取分母和翻倍血线。其他来源不推断。
+
     rest=dict(current)
     for side,label in zip(SIDES,('我方','对方')):
         raw=current[side].get('buffs')
@@ -106,7 +103,6 @@ def round_drains(current,state,notes):
         notes.append(f'{label}效果 #289 吸取体力剩{data[0]}回合')
     return rest
 
-
 def title(rt,a):
     if not a:return '动作未知'
     kind=a['action_type']
@@ -117,7 +113,6 @@ def title(rt,a):
     if kind=='switch':
         k=a['to_pet_id'];return '换 '+rt.names.get(k,f'#{k}')
     return '空过'
-
 
 def describe(rt,state,acts):
     notes=[];unknown=[];unlearned=[]
@@ -131,6 +126,8 @@ def describe(rt,state,acts):
             if code not in NAMES:
                 unknown.append((side,code))
                 extra='，没有认出'
+            elif code==202 and 'public_drones' in p:
+                extra='，本体' if p['pet_id']==4258 else '，阵亡后继承'
             elif not rt.binding(v,p['pet_id']):
                 extra='，仅显示'
             elif code in (143,149) and v.get('sp',0)>0:
@@ -150,7 +147,6 @@ def describe(rt,state,acts):
             notes.append(f"药 #{a['item_id']} {title(rt,a)} 只记录")
     return notes,unknown,unlearned
 
-
 def differences(diff):
     result=[]
     for d in diff:
@@ -160,16 +156,96 @@ def differences(diff):
         if d['engine']==0 and d['observed']>0:result.append(name+'仍存活')
     return result
 
+def public_falls(history,current):
+
+    out=set()
+    def see(p):
+        pid=p.get('pet_id')
+        if not pid:return
+        if p.get('hp')==0:out.add(pid)
+        elif (p.get('hp') or 0)>0:out.discard(pid)
+    for rec in history:
+        p=(rec.get('state') or {}).get('enemy') or {}
+        for q in p.get('bench_hp') or []:see(q)
+        see(p)
+    for q in current.get('bench_hp') or []:
+        if q.get('hp',0)>0:see(q)
+
+    if current.get('hp',0)>0:see(current)
+    return out
+
+class Reserve151:
+    """空 Arena 在载入时后台预热一次，每局遇到池外候选才分配独立会话。"""
+    def __init__(self,rt):
+        from concurrent.futures import ThreadPoolExecutor
+        self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='hud-history')
+        self.blank=self.pool.submit(rt.spare)
+
+    def close(self):
+        self.pool.shutdown(wait=True)
+        if not self.blank.exception():
+            rt=self.blank.result()
+            rt.arena.lib.release_view151(rt.view151)
+            rt.arena.close()
+
+class Projection151:
+    """每次只允许一个所有者。后台还在追赶时，当前建议只走实况。"""
+    def __init__(self,owner):
+        self.reserve=owner.rt.reserve151
+        self.cancelled=False
+        self.active=False
+        self.barrier=None
+        self.tail=self.reserve.pool.submit(self.begin,owner.bid,owner.root)
+
+    def begin(self,bid,root):
+        if self.cancelled:return
+
+        self.session=Session(self.reserve.blank.result(),root)
+        self.session.bid=bid
+
+    def step(self,msg,board,barrier,advance,first_unknown=False):
+        if self.cancelled:return
+        s=self.session
+        s.board=board
+
+        if first_unknown:s.started=False
+        if barrier=='waiting':s.locked=s.latest
+        elif barrier=='source_lost':s.locked=s.latest=None
+        s.advance_only=advance
+        return s.process(msg)
+
+    def next_score(self,msg,board,unknown):
+        barrier,self.barrier=self.barrier,None
+        first_unknown=unknown and not self.active
+        if unknown:self.active=True
+        if self.active and not unknown and self.tail.done() and not self.tail.exception():
+            s=self.session
+            b=msg['battle']
+
+            if (s.started and s.history==b['turns'][:len(s.history)]
+                    and len(b['turns'])-len(s.history)<=1
+                    and s.rt.equipment(b['players'])==s.rt.gear):
+                return self.step(msg,board,barrier,False)
+        self.tail=self.reserve.pool.submit(self.step,msg,board,barrier,True,first_unknown)
+        return None
 
 class Session:
     def __init__(self,rt,root):
+        self.close_projection()
         self.rt=rt
         self.root=root
+        self.projection=None
+        self.advance_only=False
+        self.pending_gap=False
+        self.known_only=getattr(rt,"known_only",False)
         self.previous_title=getattr(self,'current_title',None)
         self.current_title=None
         self.bid=None
         self.debug=getattr(self,'debug',False)
         self.board=None
+        self.candidates=None
+        self.opponent_size=None
+        self.revealed=set()
         self.receipts=0
         self.missed=None
         self.locked=None
@@ -178,6 +254,7 @@ class Session:
         self.buffer=[]
         self.points={}
         self.first_record=False
+        self.reported_traits=set()
         self.history=[]
         self.pending=[]
         self.started=False
@@ -186,15 +263,25 @@ class Session:
         self.recent=[]
         self.changed=0
 
+    def close_projection(self):
+        if getattr(self,'projection',None):
+            self.projection.cancelled=True
+            self.projection=None
+
+    def prepare_projection(self,ids):
+        if self.known_only or self.projection or not any(i and i not in self.rt.index for i in ids):return
+        if not hasattr(self.rt,'reserve151'):self.rt.reserve151=Reserve151(self.rt)
+        self.projection=Projection151(self)
+
     def write(self,kind,turn,**kwargs):
-        if self.replaying:return
+        if self.known_only or self.replaying:return
         if self.first_record:
             kwargs['version']=self.rt.version
             self.first_record=False
         self.buffer.append(dict(kind=kind,turn=turn,**kwargs))
 
     def resume_curve(self):
-        # Read once on joining a match, including a hot reload. Never infer missing odds.
+
         path=self.root/str(self.bid)/'advisor.jsonl'
         self.first_record=not path.exists() or not path.stat().st_size
         if self.first_record:return
@@ -212,8 +299,7 @@ class Session:
                     self.points[r['turn']]=r['win_prob']
 
     def curve(self,history):
-        # The result of hand N is visible at decision N+1. A replacement
-        # followed by another decision in the same round has one shared x.
+
         falls={r['turn']+1:[s for s in SIDES if r.get('state',{}).get(s,{}).get('hp')==0]
                for r in history}
         return [dict(turn=t,win_prob=p,down=falls.get(t,[])) for t,p in sorted(self.points.items())]
@@ -228,6 +314,22 @@ class Session:
             self.write('stop',t,reason=reason)
         return dict(type='stop',status=reason,curve=self.curve(self.history))
 
+    def restore_xin(self,side,swap):
+
+        if swap.get('to_pet_id')!=3788 or 'arrival' in swap:return swap
+        for rec in reversed(self.history):
+            pet=rec.get('state',{}).get(side,{})
+            if not isinstance(pet,dict) or pet.get('pet_id')!=3788:continue
+            if not any(isinstance(a,dict) and a.get('side')==side and a.get('skill_id')==26543
+                       and not a.get('not_executed') for a in rec.get('actions',[])):continue
+            buffs=pet.get('buffs')
+            if not isinstance(buffs,list):continue
+            icons=[b for b in buffs if isinstance(b,dict) and b.get('id')==671]
+            if len(icons)==1 and icons[0]==dict(id=671,sp_type=2,source_type=1,source_id=1,
+                                                num=1,extra=0,data=[1]):
+                return dict(swap,xin_spent=True)
+        return swap
+
     def replace(self,swaps,t):
         for raw in swaps or []:
             side=raw['side']
@@ -235,7 +337,9 @@ class Session:
             v=dict(side=side,action_type='switch',to_pet_id=number(raw['to_pet_id']))
             if v in self.pending:continue
             if side in self.pre['replace'] and self.pre[side]['pet_id']!=v['to_pet_id']:
-                self.pre=self.rt.play({side:dict(v,arrival=raw.get("arrival"))})
+                entry=dict(v)
+                if 'arrival' in raw:entry['arrival']=raw['arrival']
+                self.pre=self.rt.play({side:self.restore_xin(side,entry)})
             self.pending.append(v)
             self.write('replacement',t,swap=v)
 
@@ -243,14 +347,29 @@ class Session:
         """对方可能换上的精灵和可能性：露过面的一定在队里，没露面的按剩余名额平摊。"""
         seen=dict.fromkeys(self.rt.known_foe,1.)
         seen.pop(state['enemy']['pet_id'],None)
-        for rec in history:
-            p=(rec.get('state') or {}).get('enemy') or {}
-            if p.get('hp')==0:seen.pop(p.get('pet_id'),None)
+        extinct=public_falls(history,state['enemy'])
+        for pid in extinct:seen.pop(pid,None)
         if self.board:
             unseen=[p for p in self.board[7:] if p and p not in self.board[4:7] and p not in self.rt.known_foe]
             left=6-len(self.rt.known_foe)
             if left>0:seen.update((p,min(1.,left/len(unseen))) for p in unseen)
-        return {p:w for p,w in seen.items() if p in self.rt.index}
+        elif self.candidates and self.candidates.get('opponent_only'):
+
+            known=self.revealed.union(self.rt.known_foe)
+            unseen=[p for p in self.candidates['other'] if p not in known and p not in extinct]
+            left=self.opponent_size-len(known) if self.opponent_size else None
+            if left and left>0 and unseen:seen.update((p,min(1.,left/len(unseen))) for p in unseen)
+
+        if getattr(self.rt,'known_only',False):return {p:w for p,w in seen.items() if p in self.rt.index}
+        if not self.candidates:
+            self.write('missing_candidates',len(history)+1,reason='未收到双方完整候选，按已露面和已知后备估计')
+        if not seen:
+            reserves=self.revealed-extinct
+            active=state['enemy']['pet_id']
+            seen.update((p,1.) for p in sorted(reserves) if p!=active)
+            if not seen and self.candidates and len(self.rt.known_foe)<6:
+                seen.update((p,1.) for p in self.candidates['other'] if p not in extinct and p!=active and p not in self.rt.known_foe)
+        return seen
 
     def settle(self,rec):
         rt=self.rt
@@ -265,11 +384,16 @@ class Session:
             if len(found)==1:
                 acts[side]=found[0]
                 raw=next(v for v in rec['actions'] if isinstance(v,dict) and v.get('side')==side)
-                if 'to_pet_id' in found[0] and 'arrival' in raw:found[0]['arrival']=raw['arrival']
+                if 'to_pet_id' in found[0]:
+                    if 'arrival' in raw:
+                        found[0]['arrival']=raw['arrival']
+                    elif (found[0]['to_pet_id']==truth[side]['pet_id']
+                          and 'damage_resist' in truth[side]):
+
+                        found[0]['entry_resist']=truth[side]['damage_resist']
                 if 'skill_id' in found[0] and type(raw.get('original_skill_id')) is int:
                     found[0]['original_skill_id']=raw['original_skill_id']
-        # 2407 入场受致死伤害后可能先报 0，只有 2505 确认本人实际出手才恢复。
-        # effect_des 102 圣光祝福的保留值为 1，不能把这次行动当作又一次补位。
+
         revived={}
         for swap in rec.get('replacements',[]):
             side=swap.get('side')
@@ -297,10 +421,31 @@ class Session:
         notes.extend(extra)
         try:
             if len(acts)!=2:raise ValueError('双方动作不全')
-            pred=rt.play(acts)
+
+            replay=acts
+            if (self.pre['player']['soul']==2577 and clicked and 'skill_id' in clicked
+                    and acts['player']['action_type']=='pass' and self.history):
+                prev=self.history[-1]['state']['player']
+                raw=next(a for a in rec['actions'] if isinstance(a,dict) and a.get('side')=='player')
+                effects=prev.get('buffs')
+                if (raw.get('not_executed') is True and prev.get('pet_id')==self.pre['player']['pet_id']
+                        and clicked in actions(rec.get('legal_actions')) and isinstance(effects,list)
+                        and any(isinstance(e,dict) and (e.get('id'),e.get('sp_type'),e.get('source_type'),
+                                    e.get('source_id'))==(774,1001,1,2) and type(e.get('num')) is int
+                                and e['num']>0 for e in effects)):
+                    replay=dict(acts,player=clicked)
+
+            foe=truth['enemy']
+            if (foe['pet_id']==4853 and self.pre['enemy']['pet_id']!=foe['pet_id']
+                    and self.pre['enemy']['hp']>0 and 'skill_id' in acts['enemy']
+                    and not any(v.get('side')=='enemy' for v in rec.get('replacements',[]))):
+                swap=dict(action_type='switch',to_pet_id=foe['pet_id'],entry_skill=acts['enemy']['skill_id'])
+                if 'damage_resist' in foe:swap['entry_resist']=foe['damage_resist']
+                replay=dict(replay,enemy=swap)
+            speeds=rt.match123.speeds(self.pre['enemy']['pet_id'])
+            pred=rt.play({side:self.restore_xin(side,a) for side,a in replay.items()},speeds)
         except ValueError:
-            # No fabricated prediction. Drop this simulation only and rebuild
-            # the next decision point from the observed board.
+
             pred={s:{} for s in SIDES}
             notes.append('动作不全或模拟未能结算，按实况继续')
         for s in SIDES:
@@ -317,6 +462,9 @@ class Session:
         lost=any(p['hp']>0 and p['pet_id']==truth['player']['pet_id'] and truth['player']['hp']==0
                  for p in self.pre['player']['bench_hp'])
         observations=rt.match123.update(rec,self.pre) if rt.match123.use_damage else []
+        if 'speed_comparisons' in pred:
+            note=rt.match123.observe_order(rec,self.pre,pred['speed_comparisons'])
+            if note:observations.append(note)
         self.write('settle',t,panel123=rt.match123.describe(truth),observations=observations,actions=acts,labels=labels,clicked=clicked,
                    clicked_label=title(rt,clicked) if clicked else None,notes=self.recent,
                    lost=lost,diff=diff,events=pred.get('events',[]),observed=truth,
@@ -332,7 +480,7 @@ class Session:
         self.started=True
 
     def entry_hp(self,live,history):
-        # 2407 可能先报 0。只修正本帧副本，不把估值写回回执或下次的实测记录。
+
         current=dict(live['current'])
         guesses={}
         if history[:len(self.history)]!=self.history:
@@ -369,11 +517,13 @@ class Session:
         start=perf_counter()
         kind=msg.get('type')
         if kind=='waiting':
+            if self.projection:self.projection.barrier='waiting'
             self.locked=self.latest
             return dict(type='stop',status='等待对方选人' if msg.get('cmd')==45144 else '等待结算')
         if kind=='source_lost':
+            if self.projection:self.projection.barrier='source_lost'
             self.locked=self.latest=None
-            if self.bid and not self.closed and self.receipts:
+            if not self.known_only and self.bid and not self.closed and self.receipts:
                 finish(self.root/str(self.bid))
             return self.stop('数据断了',len(self.history)+1)
         if kind=='bp_snapshot':
@@ -387,7 +537,26 @@ class Session:
             self.resume_curve()
         rt=self.rt
         if kind=='bp_snapshot':
+
+            if (b.get('my_bag') and b.get('opponent_pool') and msg.get('source')!='screen'
+                    and not b.get('partial')):
+                self.candidates=dict(own=[number(v['pet_id']) for v in b['my_bag']],
+                    other=[number(v['pet_id']) for v in b['opponent_pool']
+                           if v['catch_time'] not in b.get('my_bans',[])])
+                self.prepare_projection(v.get('pet_id') for v in b['my_bag']+b['opponent_pool'])
+                self.write('candidates',0,**self.candidates)
+            elif (msg.get('source')!='screen' and b.get('opponent_pool') and not b.get('my_bag')
+                    and set(b.get('missing',[]))<= {'my_bag','rule_mode'}):
+                pool=b['opponent_pool']
+                slots={number(v['catch_time']) for v in pool}
+                if len(slots)==len(pool) and set(b.get('my_bans',[]))<=slots:
+                    self.board=None
+                    self.candidates=dict(opponent_only=True,other=[number(v['pet_id']) for v in pool
+                                         if v['catch_time'] not in b.get('my_bans',[])])
+                    self.write('candidates',0,**self.candidates)
             require(not self.started and not self.closed,'选人已结束')
+            if not b.get('my_bag') and b.get('opponent_pool') and msg.get('source')!='screen':
+                return dict(type='stop',status='没读到你的 12 只，打完这局会自动恢复')
             if 'opponent_pool' not in b or 'my_bag' not in b:
                 return dict(type='stop',status='正在读双方精灵')
             if msg.get('source')=='screen' or b.get('partial'):
@@ -397,23 +566,47 @@ class Session:
             if b['phase']=='lineup' and len({b['my_starter'],*b.get('my_lineup',[])})>=6:
                 return dict(type='stop',status='选好了，等开打')
             result,self.board,t=rt.bp(b)
-            # Public draft IDs are also input to every subsequent fight decision.
+
             if self.board:result['draft_board']=self.board
             phase=b['phase']
         else:
             live=b['_live']
             history=b['turns']
+            current_enemy=live.get('current',{}).get('enemy',{})
+            falls=public_falls(history,current_enemy)
+            size=b['players']['enemy'].get('team_size')
+            self.opponent_size=size
+            exhausted=bool(size and len(falls)>=size and current_enemy.get('hp')==0)
+            prior=None
+            if not self.known_only and not b.get('result') and not exhausted:
+                pid=current_enemy.get('pet_id')
+                roster=[p.get('pet_id') for side in SIDES for p in b['players'][side]['pets']]
+                self.prepare_projection([pid,*roster])
+                if self.projection:
+                    try:
+                        prior=self.projection.next_score(msg,self.board,pid not in rt.index)
+                    except Exception as exc:
+                        self.write('projection_error',len(history)+1,reason=type(exc).__name__)
+            self.revealed.update(p['pet_id'] for p in b['players']['enemy']['pets'] if p.get('pet_id'))
+            for p in live.get('current',{}).get('enemy',{}).get('bench_hp',[]):
+                if p.get('hp',0)>0 and p.get('pet_id'):self.revealed.add(p['pet_id'])
             for rec in history[self.receipts:]:
                 actual={a.get('side'):a for a in rec.get('actions',[])}
                 labels=' / '.join('未出手' if actual.get(k,{}).get('not_executed') else title(rt,actual.get(k)) for k in SIDES)
                 self.write('receipt',rec['turn'],labels=labels,observed={k:{'hp':p['hp']} for k,p in rec['state'].items() if 'hp' in p},
                            clicked_label=title(rt,rec['clicked']) if rec.get('clicked') else None,
                            replaced='、'.join(hud110.SIDES[a['side']]+' '+title(rt,a) for a in rec.get('replacements',[])))
+
+                supply,_=buffs85.rescue(history[:self.receipts+1],[])
+                fields=('pet_id','hp','max_hp','skills','shown_pp','statuses','stages','signs','buffs')
+                self.write('public_turn',rec['turn'],server_round=rec.get('server_round'),
+                           actions=actions(rec.get('actions')),remaining=supply,
+                           state={side:{k:p[k] for k in fields if k in p} for side,p in rec['state'].items()})
                 self.receipts+=1
             if 'current' in live:
                 live,guesses=self.entry_hp(live,history)
                 parsed=safe_state(live['current'],[],'当前')
-                buffs85.read(round_drains(live['current'],parsed,[]),parsed,[])
+                buffs85.read(round_drains(live['current'],parsed,[]),parsed,[],rt,b)
                 entries=hud110.inventory(rt,live['current'],parsed,history)
                 self.write('scene',len(history)+1,entries=entries)
                 self.latest=(len(history)+1,not parsed['player']['hp'])
@@ -424,7 +617,14 @@ class Session:
             if live.get('trigger') not in ('battle_start','battle_begin','turn_end','battle_end','switch','decision') or any(
                     'state_source' in rec for rec in history) or 'visible_actions' in live or msg.get('source')=='screen':
                 raise Gap('只接收通信快照')
-            if b.get('rule_mode','sports')!='sports':
+            if not self.known_only:
+                fresh=[x for x in rt.trait_notes(b) if x not in self.reported_traits]
+                if fresh:
+                    self.write('traits',len(history)+1,notes=fresh)
+                    self.reported_traits.update(fresh)
+            unconfirmed=(b.get('rule_mode')=='six_unconfirmed' and b.get('fight_type')==0
+                         and len(b['players']['player']['pets'])==size==6)
+            if b.get('rule_mode','sports')!='sports' and not unconfirmed:
                 if winner:return self.end(len(history),winner)
                 return self.stop('非竞技对局',len(history)+1)
             notes=[]
@@ -432,7 +632,7 @@ class Session:
                 state=safe_state(live.get('current'),notes,'当前')
                 legal=actions(live.get('legal_actions'))
                 if 'player' in guesses and all('to_pet_id' in a for a in legal):
-                    # 录制器按 0 血只列换人。恢复公开的有 PP 招式，仍走下方控制和封招筛选。
+
                     legal.extend(dict(action_type='skill',skill_id=h['id'])
                                  for h in state['player'].get('skills',[]) if h['pp'] and h['id'])
                     legal.append(dict(action_type='pass'))
@@ -467,17 +667,21 @@ class Session:
                     self.replaying=False
             if winner:return self.end(len(history),winner)
             t=len(history)+1
-            # 老录制器会把出招后的 2595 最后一段当作选招前的 switch。
-            # 已提交时不让它覆盖护罩、异常和轮初受伤状态。2505 自带实际
-            # replacements 和 2407 的 arrival，settle 会先补位、再放双方动作。
+            if exhausted:return self.stop('等待对局结算',t)
+
+            if self.advance_only:
+                self.pending_gap |= '历史结算不全' in notes
+                return {}
+            if self.known_only and current_enemy.get('pet_id') not in rt.index:
+                return self.stop('等待已学对手',t)
+
             if live.get('trigger')=='switch' and self.locked==self.latest and self.locked is not None:
                 return self.stop('等待结算',t)
             switched=live.get('pending_switches') or [
                 dict(side=s,to_pet_id=state[s]['pet_id']) for s in self.pre['replace']
                 if state[s]['pet_id']!=self.pre[s]['pet_id']]
             self.replace(switched,t)
-            # 早期校准流没有 waiting。对方补位的旧快照没有 2595 的阶段号，
-            # 只认 2407 给出的体力和印记。不能拿不知先后的阶段值倒填轮初。
+
             current_source=live['current']
             if live.get('trigger')=='switch' and any(
                     z.get('side')=='enemy' for z in live.get('pending_switches',[])):
@@ -485,8 +689,7 @@ class Session:
                 current_source={s:{k:v for k,v in p.items() if k not in skip}
                                 for s,p in current_source.items()}
                 state=safe_state(current_source,[],'补位')
-            # 2407 先报入场体力，魂印 2291/2344 在独活登场时回满。
-            # 只保留本次补位实际触发的回血，后续完整快照仍以真服为准。
+
             if live.get('trigger')=='switch' and history:
                 for swap in self.pending:
                     side=swap['side']
@@ -509,59 +712,109 @@ class Session:
                     pet['hp']=pet['max_hp']
                     for q in bench:
                         if q['pet_id']==pet['pet_id']:q['hp']=pet['hp']
+
+            if (live.get('trigger')=='switch' and history and self.pre['player']['soul']==2577
+                    and 'statuses' not in live['current']['player']
+                    and any(x.get('side')=='player' and x.get('to_pet_id')==self.pre['player']['pet_id']
+                            for x in live.get('pending_switches') or [])):
+                prev=history[-1]['state']
+                foe=state['enemy']
+                entered=self.pre['enemy']
+                if (prev['player'].get('hp')==0 and
+                        prev['enemy'].get('pet_id')==foe['pet_id']==entered['pet_id']):
+
+                    old=prev['enemy']
+                    lost_shield=any(foe.get(k)==old.get(k) and foe.get(k,0)>0 and entered[k]==0
+                                    for k in ('shield','const_shield'))
+                    lost_boost=(foe.get('stages')==old.get('stages') and
+                                any(n>0 and entered['stages'].get(k)==0 for k,n in foe.get('stages',{}).items()))
+                    if (lost_shield or lost_boost) and foe.get('statuses') and foe['statuses']==old.get('statuses'):
+                        for key in ('shield','const_shield','stages'):
+                            if key in foe and foe[key]==old.get(key):
+                                foe[key]=entered[key]
+                        stale={a['id'] for a in foe['statuses']}
+
+                        stars={i for i,name in hud110.STATUS.items() if name in ('星赐','星哲','星赎')}
+                        if stars & stale:
+                            used={a['skill_id'] for a in history[-1]['actions']
+                                  if a.get('side')=='enemy' and 'skill_id' in a and not a.get('not_executed')}
+                            if any(sk['id'] in used and 2397 in sk['effects'] for sk in entered['skills']):
+                                stale.update(e['amount'] for e in self.pre['events']
+                                             if e['kind']=='status' and e['actor']==e['target']==1
+                                             and e['amount'] in stars)
+                        foe['statuses']=[a for a in entered['statuses'] if a['id'] not in stale]
             live_diff=compare(self.pre,state,['选招前快照'])
             notes.extend(differences(live_diff))
             buff_notes=[]
             others=round_drains(current_source,state,buff_notes)
-            # 62 只走印记同步。免控提示不依赖 2595 的效果列表是否齐全。
+
             for p in state.values():
                 if p['hp'] and any(v['id']==62 and not v.get('engine_mark') and 0<v['lv']<=3
                                     for v in p.get('signs',[])):
                     p['immune']=True
             self.lives.publish(current_source,state)
-            buffs85.read(others,state,buff_notes)
+            buffs85.read(others,state,buff_notes,rt,b)
             left,legal=buffs85.rescue(history,legal)
-            self.pre=rt.sync(state,live=True,round_no=len(history) if '历史结算不全' in notes else None)
+
+            self.pre=rt.sync(state,live=True,round_no=len(history) if self.pending_gap or '历史结算不全' in notes else None)
+            self.pending_gap=False
             notes.extend(rt.soul_notes(self.pre))
             phase='replace' if not state['player']['hp'] or all('to_pet_id' in v for v in legal) else 'fight'
             current,_,_=describe(rt,state,legal)
             notes.extend(current)
             notes.extend(self.recent)
-            # 自己刚补位时通信还没给能力等级和异常，按进场模拟的结果照常给建议，收全了再更新。
-            # 库存更新只用于后续校正，提交后不重推。
+
             if self.locked==self.latest:
                 return self.stop('等待结算',t)
             if live.get('round',t)!=t or live.get('trigger')=='battle_start':
                 return self.stop('等待出招',t)
-            # 对方倒下后要等我们出招才公开换谁，把可能换上的都算一遍，绝不干等。
+
             blind=self.pre['replace']==['enemy']
             seen=live['current']
             view=state
             if blind:
-                # 倒下那只身上的护盾和限制随它下场，不能拿来拦我们的招。
+
                 gone=dict(pet_id=state['enemy']['pet_id'],hp=0)
                 seen={**seen,'enemy':gone}
                 view={**state,'enemy':gone}
                 entries=[v for v in entries if v['side']!='enemy']
+            if self.pre['player'].get('action_locked') and self.pre['player']['pet_id']==view['player']['pet_id']:
+                view={**view,'player':dict(view['player'],action_locked=True)}
             legal,excluded,blocks=hud110.filter_actions(rt,legal,seen,view)
             for v in excluded:v['action']=title(rt,v)
             if not legal:
                 return self.stop(excluded[0]['reason'] if excluded else '没有可确认的动作',t)
             if blind:
                 foes=self.reserves(history,state)
-                if not foes:raise Gap('对方没有学过的后备了')
-                result=rt.blind(state,dict(legal_actions=legal),self.board,foes)
-                hint=f"他换谁还不知道，{result['simulated']} 种可能一起算"
+
+                shown=len(foes)
+                hidden=0 if self.board or self.candidates else (size or 6)-len(self.revealed.union(rt.known_foe))
+                if hidden>0 or not foes:foes[0]=max(1,hidden)
+                if self.candidates and self.candidates.get('opponent_only'):prior=None
+                result=rt.blind(state,dict(legal_actions=legal),self.board,foes,prior)
             else:
-                result=rt.decide(state,dict(legal_actions=legal),self.board)
+                result=rt.decide(state,dict(legal_actions=legal),self.board,prior)
+            if self.known_only:return result
+
+            adopted=result is prior
+            if adopted:
+                self.write('known_score',t,reason='已学对手回场，合法动作相同',simulated=result.get('simulated'))
+            if blind and result.get('simulated'):
+                hint=f"他换谁还不知道，{result['simulated']} 种可能一起算"
+                if 0 in foes and self.candidates:hint='已收对面名单，剩余人选无法确认'
+                elif 0 in foes:hint='没看到对面名单，'+(f'露过面的 {shown} 只一起算，其余' if shown else '')+'按未知算'
             notes.extend(buff_notes)
+            if state['enemy']['pet_id'] in (3994,3697,3396,3592,4969):
+                notes.append('刚加入，还没练熟')
             result.update(notice='',notes=list(dict.fromkeys(notes)),gear=rt.gear[2])
-            if phase=='fight':hud110.shortlist(result,view,blocks,history)
+            skip,reserve_notes=hud110.reserve_advice(rt,result,view,self.lives,blocks,history)
+            if phase=='fight':hud110.shortlist(result,view,blocks,history,skip)
             hud110.decorate(result,entries,seen,view,left,blocks,excluded)
             for candidate in result['top'][:3]:
                 item=candidate.get('item_id')
                 if item in left:candidate['remaining']=left[item]
             if blind:
+                if self.candidates and self.candidates.get('opponent_only'):result['pool_hint']=hint
                 result['hints']=[hint,*result['hints']][:3]
                 result['notice']=' · '.join(filter(None,(hint,result['notice'])))
             previous=self.missed[1] if self.missed and self.missed[0]==t-1 else ''
@@ -575,11 +828,28 @@ class Session:
             reasons=(hud110.risk(result,previous,seen),self.lives.warning(state))
             result['uncertain']='。'.join(dict.fromkeys(r for r in reasons if r))
             if not blind:rt.match123.hint(state,result)
+            involved=set(rt.mine)|{state['enemy']['pet_id']}
+            if blind and not adopted:involved.update(foes)
+            estimates=[]
+            for pid in sorted(involved):
+                if pid not in rt.trained and pid in rt.race151:
+                    rt.similar(pid)
+                    estimates.append(rt.estimates[pid])
+            if estimates:
+                text='、'.join(v['name'] for v in estimates)+'没学过，按相近精灵估'
+                result['notice']=' · '.join(filter(None,(text,result['notice'])))
+                result['uncertain']='。'.join(filter(None,(text,result['uncertain'])))
+                result['hints']=[text,*result['hints']][:3]
+                self.write('estimate',t,choices=estimates)
             if live_diff:self.write('correction',t,diff=live_diff)
             if result['win_prob']<.01:
                 warning='这局基本输了，拼一手'
                 result['notice']=' · '.join(filter(None,(warning,result['notice'])))
                 result['hints']=[warning,*result['hints']][:3]
+            if reserve_notes:
+                result['hints']=(reserve_notes+result['hints'])[:3]
+                result['notice']=' · '.join([*reserve_notes,result['notice']]).rstrip(' ·')
+        if b.get('rule_mode')=='six_unconfirmed':result['mode_warning']='6v6，模式未确认'
         result.update(type='advice',phase=phase,turn=t,battle_id=bid)
         result['replay_ms']=round(elapsed(start)-result['model_ms'],3)
         self.write('advice',t,**{k:v for k,v in result.items() if k not in ('turn','battle_id','type')})
@@ -587,12 +857,13 @@ class Session:
             self.points[t]=result['win_prob']
             result['curve']=self.curve(history)
         result.pop('raw_policy',None)
-        # 本回合交给窗口之后再持久化，仍在读下一帧之前完成。
+
         self.after_reply=True
         result['total_ms']=elapsed(start)
         return result
 
     def end(self,t,winner):
+        self.close_projection()
         self.write('end',t,winner=winner)
         self.flush()
         finish(self.root/str(self.bid))
@@ -628,14 +899,12 @@ class Session:
         finally:
             if not self.after_reply:self.flush()
 
-
 REASONS=('缺己方六只','配招不全','没有可确认的动作','候选没学过','选人信息不全',
          '违反竞技限制','候选不全','首发或后排没学过','场上这只没学过，先自己打','非竞技对局','引擎与实况不符')
 
-
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('--logs',type=Path,default=Path(__file__).resolve().parents[1]/'logs')
+    parser.add_argument('--logs',type=Path,default=Path('logs'))
     parser.add_argument('--replay',type=Path)
     parser.add_argument('--debug',action='store_true')
     parser.add_argument('--progress',action='store_true')
@@ -651,6 +920,11 @@ if __name__=='__main__':
     progress('准备运行环境')
     from policy import Runtime, SIDES, require, number, elapsed, action
     session=Session(Runtime(progress=progress),args.logs)
+    import atexit
+    session.rt.reserve151=Reserve151(session.rt)
+
+    session.rt.reserve151.blank.result()
+    atexit.register(session.rt.reserve151.close)
     import sqlite3
     from paths import ENGINE
     with sqlite3.connect((ENGINE/'scripts/data/processed/seer_unity.sqlite').as_uri()+'?mode=ro',uri=True) as db:
@@ -666,7 +940,7 @@ if __name__=='__main__':
             response=session.process(obj)
         except (ValueError,TypeError,AttributeError):
             response=session.stop('快照损坏',len(session.history)+1)
-        # 外壳把「· 换人」标题当成和录制状态不符，会清掉补位建议。两种画法相同，发给外壳时统一按出招报。
+
         if response.get('phase')=='replace':response={**response,'phase':'fight'}
         try:
             print(json.dumps(response,ensure_ascii=False,separators=(',',':')),flush=True)

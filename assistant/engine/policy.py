@@ -1,4 +1,4 @@
-"""Published training API, CPU-only. Nothing here drives the game."""
+"""CPU inference for local battle advice."""
 import ctypes as ct
 import hashlib
 import json
@@ -7,6 +7,7 @@ import copy
 import re
 import sqlite3
 import sys
+import threading
 from pathlib import Path
 from time import perf_counter
 
@@ -14,6 +15,7 @@ import numpy as np
 from model import load_checkpoint
 from draft import Draft
 from env import Arena, Pool, D, BOARD
+from schema21 import CLOCK, ACTION, KNOWN, TOTAL, ROWS, WIDTH
 from model import Policy, vocabulary
 from paths import ENGINE
 from version import check_version
@@ -24,29 +26,23 @@ import panel123
 SIDES = ('player', 'enemy')
 IDS = {'skill':'skill_id','switch':'to_pet_id','item':'item_id','pass':None}
 
-
 def require(ok, msg):
     if not ok:
         raise ValueError(msg)
 
-
 def number(x):
     require(type(x) is int and 0 < x <= 2**31-1, '编号缺失')
     return x
-
 
 def action(a):
     kind = a['action_type']
     field = IDS[kind]
     return {'action_type':kind, **({field:number(a[field])} if field else {})}
 
-
 def elapsed(start):
     return round((perf_counter()-start)*1000, 3)
 
-
-# One x86_64 build of the engine, random source and all three plugin families.
-BINARY_SHA256 = {'build/libarena.dll': '72ca58e662e6cc856d881a57390f45d6ae18b7ae751ac7218e24baa95ba32ead', 'build/libgcc_s_seh-1.dll': '1ab838abfc0cb99b45ff286d97c917729e2a50eefcb33dffed70dc7a5a54d074', 'build/libsbs_rand.dll': '6dfc1c189e98e65ee2fc4e6796c0e229a18566b686b7f010a05619b048ab342d', 'build/libstdc++-6.dll': '76c9c2a541506b2a09c2dd37b5d82ae0741814f73f8b02616f6a7aae8b5290e7', 'build/libwinpthread-1.dll': '9b764bb52e4ea533ca1a9271469f2501a8264ad2e9027c9bf029b9af38dbc7ef', 'engine/resources/moves_lib/moves.dll': '5ca44ba1190fd7279fe905a28d0cf43580cc4e3cd11f7d033e263173483792fd', 'engine/resources/soul_lib/soul.dll': 'b1377b7d17936dafb390b6a85f54e61ac3219a6f04f07798891fdbbf3695cff9', 'engine/resources/suit_lib/suit.dll': 'e39fc749ecc7be5292ffc9e4369b4512fead322712749ee4f00255a911d53798'}
+BINARY_SHA256 = {'build/libarena.dll': 'f867af07209b65a182a5acf38ea0a90a750c600132aa96840094297aa5039d5b', 'build/libgcc_s_seh-1.dll': '874c71d6ab97764c103168948c7dc824e3d267329044722bc83780eac18b658f', 'build/libsbs_rand.dll': 'fe0ee41c44769bed2bc824b40804fe86a03b300de64470344693f654bdab4118', 'build/libstdc++-6.dll': 'd302ede8a76df607049c7ad0aa8f04b25c55dbf10fb970bf511e2833503a7658', 'build/libwinpthread-1.dll': 'f869a46ea3b0e544cdeb39416d1618253e8aa741225798804f902b24b53f4eae', 'engine/resources/moves_lib/moves.dll': '956e6e18b6c20d6e57b9828df42da0aaf368098b6e02331a405a02d69fe5d824', 'engine/resources/soul_lib/soul.dll': 'f9765fcb071cae65e331d01fbd238ca29e2e60afa31feb851cd1d885a0f33648', 'engine/resources/suit_lib/suit.dll': '334d1ee894bec8286dbfc1615ee26bbb18db9a3806520303059d75f931b7227c'}
 def check_libraries(root):
     actual={p.relative_to(root).as_posix() for p in root.rglob('*.dll') if p.is_file()}
     require(actual==set(BINARY_SHA256), '引擎动态库清单不符 '+str(sorted(actual ^ set(BINARY_SHA256))))
@@ -57,8 +53,9 @@ def check_libraries(root):
 
 class Runtime:
     def __init__(self, refine=None, progress=None):
+        self.fork_gate=threading.Lock()
         self.requests=[]
-        self.refine = refine  # 73: (public observation, legal mask, policy probabilities) -> probabilities
+        self.refine = refine
         root = ENGINE.parent
         if progress:progress('核对引擎动态库')
         check_libraries(root)
@@ -95,16 +92,24 @@ class Runtime:
         lib.advisor.restype = ct.c_char_p
         lib.advisor.argtypes = [ct.c_void_p, ct.c_char_p, ct.c_void_p, ct.c_void_p]
         self.index = {int(v):i for i,v in enumerate(pool.ids)}
+
+        trained=json.loads((root/'see/trained-pets.json').read_bytes())
+        require(trained and vocab['pets'][:len(trained)]==trained,'迁档前词表与模型不符')
+        self.trained=set(trained).intersection(self.index)
         with sqlite3.connect((ENGINE/'scripts/data/processed/seer_unity.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+            self.race151={i:tuple(row) for i,*row in db.execute(
+                'select id,type,type2,hp,atk,def,sp_atk,sp_def,spd from monsters')}
+            self.components={i:set(json.loads(v)) for i,v in db.execute('select id,en from skill_types where en is not null')}
+            self.estimates={}
             self.book123=panel123.load(db)
             self.moves = dict(db.execute('select id,name from moves'))
             self.trait_rows={}
-            self.instant_ids=set()
+            self.trait_names={}
             for idx,eid,args,name in db.execute('select idx,effect_id,args,desc from new_se where stat=1'):
                 params=tuple(map(int,(args or '').split()))
                 key=(eid,params+(0,)*(8-len(params)))
                 self.trait_rows.setdefault(key,[]).append(idx)
-                if name=='瞬杀':self.instant_ids.add(idx)
+                self.trait_names[idx]=name
             self.battle_items={i for i, in db.execute('select item_id from battle_items')}
             self.wear_stats=list(db.execute('select item_id,stat_index,amount,add_way,target_monster from custom_equip_stats where pvp=1'))
             self.titles={}
@@ -122,18 +127,54 @@ class Runtime:
         self.levels = pool.rules.membership[pool.rules.labels][None]
         self.public = pool.rules.public(self.levels)
 
-    def send(self,raw):
-        a=self.arena
-        out=a.lib.advisor(a.ptr,raw,a.base.ctypes.data,a.mask.ctypes.data)
-        if not out:raise ValueError('引擎与实况不符',a.lib.arena_error().decode())
-        return json.loads(out)
+    def spare(self):
 
-    def call(self,**request):
-        raw=json.dumps(request).encode()
-        out=self.send(raw)
+        import copy
+        other=copy.copy(self)
+        other.known_only=True
+        other.requests=[]
+        other.arena=Arena(self.pool,1,1)
+        lib=other.arena.lib
+        lib.make_view151.argtypes=[]
+        lib.make_view151.restype=ct.c_void_p
+        lib.release_view151.argtypes=[ct.c_void_p]
+        lib.release_view151.restype=None
+        lib.view151.argtypes=[ct.c_void_p]*2+[ct.c_char_p,ct.c_void_p,ct.c_void_p]
+        lib.view151.restype=ct.c_char_p
+        other.view151=lib.make_view151()
+        if not other.view151:
+            other.arena.close()
+            raise MemoryError('无法准备第二份对局')
+        return other
+
+    def call(self, **request):
+        answer=self.send(request)
         if 'start' in request:self.requests.clear()
-        self.requests.append(raw)
-        return out
+        self.requests.append(request)
+        return answer
+
+    def restore(self):
+        for request in self.requests:self.send(request)
+
+    def branch(self):
+        other=copy.copy(self)
+        other.requests=[]
+        other.known_foe=list(self.known_foe)
+        other.match123=copy.deepcopy(self.match123,{id(self):other,id(self.book123):self.book123})
+        return other
+
+    def send(self,request):
+        a = self.arena
+        args=(a.ptr,json.dumps(request).encode(),a.base.ctypes.data,a.mask.ctypes.data)
+        if getattr(self,'known_only',False):
+            with self.fork_gate:
+                out=a.lib.view151(self.view151,*args)
+            if not out:raise ValueError('引擎与实况不符')
+        else:
+            out=a.lib.advisor(*args)
+        if not out:
+            raise ValueError('引擎与实况不符', a.lib.arena_error().decode())
+        return json.loads(out)
 
     def score(self, x, legal, opts, bp=False):
         t = perf_counter()
@@ -150,19 +191,26 @@ class Runtime:
                     legal=[opts[i] for i in np.flatnonzero(legal[0])])
 
     def bp(self, data):
-        require(data.get('rule_mode','sports')=='sports' and not data.get('partial'), '选人信息不全')
+        six=(data.get('rule_mode')=='six_unconfirmed' and len(data.get('my_bag',[]))==12
+             and len(data.get('opponent_pool',[]))==12)
+        require((data.get('rule_mode','sports')=='sports' or six) and not data.get('partial'), '选人信息不全')
         full = [data['my_bag'], data['opponent_pool']]
-        # 没学过的精灵不参与计算，其余照常给建议。
-        bags = [[p for p in bag if number(p['pet_id']) in self.index] for bag in full]
-        skipped = [self.names.get(p['pet_id'],str(p['pet_id'])) for bag in full for p in bag if p['pet_id'] not in self.index]
+
+        enemy=[p for p in full[1] if number(p['pet_id']) in self.index]
+        if len(enemy)<6:enemy=full[1]
+        bags=[full[0],enemy]
+        estimated=[p['pet_id'] for bag in bags for p in bag if p['pet_id'] not in self.trained]
+        skipped=[self.names.get(p['pet_id'],str(p['pet_id'])) for p in full[1] if p not in enemy]
         idx = np.zeros((1,2,12),np.int32)
         pos = []
         for s,bag in enumerate(bags):
             ids = [number(p['pet_id']) for p in bag]
             require(6<=len(ids)<=12 and len(set(ids))==len(ids), '候选不全')
-            idx[0,s,:len(bag)] = [self.index[p] for p in ids]
+
+            idx[0,s,:len(bag)] = [self.index[self.similar(p)] for p in ids]
             rules = self.pool.rules
-            counts = np.bincount(rules.labels[idx[0,s,:len(bag)]], minlength=len(rules.cap))
+            groups=[rules.groups[p][0] if p in rules.groups else len(rules.cap)-1 for p in ids]
+            counts = np.bincount(groups, minlength=len(rules.cap))
             require((counts<=rules.cap).all(), '违反竞技限制')
             pos.append({number(p['catch_time']):i for i,p in enumerate(bag)})
             require(len({p['catch_time'] for p in full[s]})==len(full[s]),'候选号重复')
@@ -183,7 +231,7 @@ class Runtime:
                 chosen=[data['my_starter']]+[k for k in data.get('my_lineup',[]) if k!=data['my_starter']]
                 require(len(set(chosen))==len(chosen)<6, '后排已满或重复')
                 for n,k in enumerate(chosen,1):
-                    require(k in pos[0],'首发或后排没学过')
+                    require(k in pos[0],'首发或后排不在候选名单')
                     j=pos[0][k]
                     require(not draft.banned[0,0,j],'首发或后排被禁')
                     draft.chosen[0,0,j]=n
@@ -205,11 +253,15 @@ class Runtime:
             board=[1]+[bags[s][pos[s][k]]['pet_id'] if k in pos[s] else 0 for s in range(2) for k in bans[s]]
             board += [p['pet_id'] for p in bags[1]]+[0]*(12-len(bags[1]))
         result=self.score(x[:,0],legal[:,0],opts,True)
-        # Preserve every published slot, including candidates without an embedding.
+
         result['grid']=[dict(pet_id=p['pet_id'],label=self.names.get(p['pet_id'],str(p['pet_id'])),
                              slot=p['slot'],catch_time=p['catch_time'],banned=p['catch_time'] in bans[target])
                         for p in full[target]]
         if skipped:result['notice']='没学过 '+'、'.join(skipped)+'，没算进去'
+        if estimated:
+            text='没学过，按相近精灵估'
+            result['notice']=' · '.join(filter(None,(text,result.get('notice'))))
+            result['hints']=[text]
         if phase!='ban':
             order=list(np.argsort(draft.chosen[0,0]))
             current=[opts[i] for i in order if draft.chosen[0,0,i]]
@@ -234,11 +286,35 @@ class Runtime:
             draft.turn=step
         return result,board,draft.turn+1
 
+    def similar(self,pid):
+        if pid in self.trained:return pid
+        if pid in self.estimates:return self.estimates[pid]['proxy']
+        race=self.race151.get(pid)
+        require(race is not None,'官方库缺少精灵种族资料')
+        def rank(i):
+            other=self.race151[i]
+
+            types=set().union(*(self.components.get(t,()) for t in race[:2] if t))
+            compared=set().union(*(self.components.get(t,()) for t in other[:2] if t))
+            overlap=len(types.intersection(compared))
+            return (int(race[:2]!=other[:2]),-overlap,
+                    int((race[3]>=race[5])!=(other[3]>=other[5])),
+                    sum((a-b)**2 for a,b in zip(race[2:],other[2:])),i)
+        proxy=min((i for i in self.trained if i in self.race151),key=rank)
+        diff,shared,role,distance,_=rank(proxy)
+        why=('同系别' if not diff else '部分同系' if shared else '池内无同系')+'、'+(
+            '同主攻方向' if not role else '同系内无同主攻方向')+f'、六维种族值平方差 {distance}'
+        self.estimates[pid]=dict(pet_id=pid,name=self.names[pid],proxy=proxy,
+                                 proxy_name=self.names[proxy],reason=why)
+        return proxy
+
     def entry(self, pid, skills=None):
-        require(pid in self.index,'场上这只没学过，先自己打')
+        if getattr(self,'known_only',False):
+            require(pid in self.index,'本次入场无已训练词号')
+        if pid not in self.index:pid=self.similar(pid)
         pool=self.pool
         choices=pool.choices[self.index[pid]]
-        # Cultivation is a prior only. Install all observed slots before FSM start.
+
         def rank(pair):
             base,weight=pair
             return len(set(pool.entries[base]['skills']).intersection(skills or [])),weight
@@ -300,7 +376,6 @@ class Runtime:
             yield f"{'对方' if s else '我方'} #{pid} 魂印 {used}（{source}）"
 
     def enemy_entry(self,pid):
-        if pid==4503 and pid not in self.index:return -pid
         return self.entry(pid)
 
     def sync(self,state,live=False,round_no=None):
@@ -318,8 +393,12 @@ class Runtime:
                 if pid not in self.known_foe:self.known_foe.append(pid)
             if 'signs' in p:
                 q['signs']=[v for v in p['signs'] if v.get('engine_mark') or self.binding(v,pid)]
-                # 公开 #114 才能推断未露面的支援。首个未截顶的实测值
-                # 出现前只用公开培养分布；满血的队友只能给出下界。
+                if pid==4946:
+
+                    lights=[v for v in p['signs'] if v.get('id')==118 and not v.get('engine_mark')]
+                    if len(lights)==1 and buffs85.lit_awake(p,lights[0]):
+                        q['public_lei_lit']=len(str(lights[0]['sp']))
+
                 if side=='enemy' and 4732 not in self.known_foe:
                     count=next((v['lv'] for v in q['signs']
                                 if v['id']==114 and not v.get('engine_mark')),0)
@@ -338,8 +417,42 @@ class Runtime:
 
     @staticmethod
     def binding(v,pid):
+        if v['id']==226 and v.get('lv') not in (1,3,7,15):return False
+        if v['id']==100 and not 0<v.get('lv',0)<2**31:return False
+        if v['id']==102 and not 0<v.get('lv',0)<=12:return False
+        if v['id']==117 and not 0<v.get('lv',0)<=3:return False
         r=RULES.get(v['id'])
-        return r and (r['owner'] in (0,pid) or v['id']==100 and pid==4354 or v['id']==119 and pid==4946) and (v['id']!=101 or v['lv']<=3)
+        return r and (r['owner'] in (0,pid) or v['id']==119 and pid==4946) and (v['id']!=101 or v['lv']<=3)
+
+    def read_trait(self,pet):
+
+        ids=[]
+        try:
+            eid,args=panel123.trait(pet,1)
+            size=2 if 'panel_effects' in pet else 8
+            if type(eid) is int and panel123.vector(args,size,0,65535):
+                ids=[i for (e,params),rows in self.trait_rows.items()
+                     if e==eid and params[:size]==tuple(args) for i in rows]
+        except (KeyError,TypeError,ValueError):
+            pass
+        return ids[0] if len(ids)==1 else None
+
+    def trait_notes(self,b):
+
+        try:
+            shown=panel123.revealed(b)
+        except (KeyError,IndexError,TypeError):
+            shown=set()
+        for side,who in zip(SIDES,('我方','对方')):
+            for pet in b['players'][side]['pets']:
+                pid=pet.get('pet_id')
+                if not pid or (side=='enemy' and pid not in shown):continue
+                idx=self.read_trait(pet)
+                if idx is None:
+                    detail='未唯一识别，'+('保留预设' if side=='player' else '不装特性')
+                else:
+                    detail=f' {self.trait_names[idx]}（{idx}）'
+                yield f'{who} #{pid} 特性{detail}'
 
     def open(self,b):
         begin=next(e for e in b['events'] if e['type']=='battle_begin')
@@ -359,7 +472,7 @@ class Runtime:
             ids=[number(h['id']) for h in p.get('skills',[])]
             require(len(ids)<=5,'缺己方配招')
             self.skill_ids.append(ids)
-        self.tiers=[self.levels[0,self.index[p]] for p in self.mine]
+        self.tiers=[self.levels[0,self.index[self.similar(p)]] for p in self.mine]
         cfg=self.pool.cfg
         self.wear_warnings=[]
         self.gear=self.equipment(players,self.wear_warnings)
@@ -372,13 +485,12 @@ class Runtime:
         if glasses[0]:worn.add(glasses[0])
         for p in own:
             raw=p.get('stats')
-            # 2503 顺序是攻、防、特攻、特防、速。已含称号，数值不再叠加模板。
+
             measured=(isinstance(raw,list) and len(raw)==5 and all(type(v) is int and 0<v<10000 for v in raw)
                       and type(p.get('max_hp')) is int and 0<p['max_hp']<100000)
             panel=None
             if measured:
-                # 2503 已含套装和目镜。suit.cpp 在开战时会先加固定值、再乘百分比。
-                # 只扣引擎实际装备的静态加成，保留其回合效果，不能再加一次晨曦的 60 速。
+
                 panel=[raw[i] for i in (0,2,1,3,4)]+[p['max_hp']]
                 source=self.match123.own_defense(p,panel)
                 flat=[0]*6
@@ -396,38 +508,30 @@ class Runtime:
         for side in SIDES:
             choices=self.titles.get(players[side].get('title_id'),[])
             titles.append([choices[0][0],choices[0][2]] if len(choices)==1 else None)
-        options=dict(panels=panels,titles=titles,own=[self.entry(p,ids) for p,ids in zip(self.mine,self.skill_ids)],
+        options=dict(panels=panels,titles=titles,own_real=self.mine,real_lead=self.known_foe[0],own=[self.entry(p,ids) for p,ids in zip(self.mine,self.skill_ids)],
                      foe=self.enemy_entry(self.known_foe[0]),souls=[self.soul_ids[0,p] for p in self.mine],
                      lead_soul=self.soul_ids.get((1,self.known_foe[0]),0),size=players['enemy'].get('team_size',0),
                      skills=self.skill_ids,bindings=[{k:v for k,v in r.items() if k!='basis'} for r in RULES.values()],
                      suit=gear,glasses=glasses,stock=[stock,stock],seed=b['battle_id']%(2**32))
-        # 公开印记仅校正场上效果，未露面的敌方精灵不进入名单或模型。
+
         if self.known_foe[0] in self.foe_ev:options['lead_ev']=self.foe_ev[self.known_foe[0]]
 
         self.match123.attach(options,self.known_foe[0],lead=True)
-        # 只校正瞬杀归属。己方 2503 的 Stat=1 给出 Eid 和八个参数，
-        # 缺记录、重复记录或匹配多档时均不猜星级。不读取对方未公开特性。
-        def instant_override(p,index):
-            rows=[e for e in (p.get('effects') or []) if isinstance(e,dict) and e.get('status')==1]
-            if len(rows)!=1:return None
-            args=rows[0].get('args')
-            eid=rows[0].get('effect_id')
-            if type(eid) is not int or not isinstance(args,list) or len(args)!=8:return None
-            if not all(type(v) is int for v in args):return None
-            ids=self.trait_rows.get((eid,tuple(args)),())
-            if len(ids)!=1:return None
-            prior=self.pool.entries[index].get('traitId')
-            if prior in self.instant_ids or ids[0] in self.instant_ids:return ids[0]
-        options['own_traits']=[instant_override(p,i) for p,i in zip(own,options['own'])]
+        options['own_traits']=[self.read_trait(p) for p in own]
         self.call(start=options)
         opening={'player':own[0]}
         other=next((p for p in players['enemy']['pets'] if p['pet_id']==self.known_foe[0]),None)
         if other:
             opening['enemy']={k:other[k] for k in ('pet_id','hp','max_hp') if k in other}
+
+        if b.get('turns'):
+            for side,pet in list(opening.items()):
+                if pet.get('max_hp')==0:
+                    opening[side]={k:v for k,v in pet.items() if k not in ('hp','max_hp')}
         self.call(state={'player':{'pet_id':lead,'bench_hp':own}})
         return self.call(state=opening)
 
-    def play(self, actions):
+    def play(self, actions, speed_candidates=None):
         actual={s:action(a) for s,a in actions.items()}
         for side,a in actual.items():
             raw=actions[side]
@@ -441,34 +545,49 @@ class Runtime:
                         known['damage_resist']=res
                     if a['to_pet_id']==3788 and type(arrival.get('xin_hp')) is int and type(arrival.get('xin_max')) is int and 0<=arrival['xin_hp']<=arrival['xin_max']<100000:
                         known['xin_hp']=arrival['xin_hp']
+            elif 'to_pet_id' in a and 'entry_resist' in raw:
+
+                a['arrival']={'damage_resist':raw['entry_resist']}
             if a.get('skill_id')==13749 and raw.get('original_skill_id') in self.moves:
                 a['skill_id']=raw['original_skill_id']
             if ('item_id' in a and a['item_id'] not in self.pool.items or
                     'skill_id' in a and a['skill_id'] not in self.moves):
                 a['unmodelled']=True
+            if a.get('to_pet_id')==3788 and 'arrival' not in raw and raw.get('xin_spent') is True:
+                a.setdefault('arrival',{})['xin_hp']=0
         enemy=actual.get('enemy',{})
         if enemy.get('action_type')=='switch':
             pid=enemy['to_pet_id']
+            if 'entry_skill' in actions['enemy']:
+                enemy['entry_skill']=number(actions['enemy']['entry_skill'])
             self.match123.attach(enemy,pid)
             enemy['entry']=self.enemy_entry(pid)
             enemy['soul_id']=self.soul_ids.get((1,pid),0)
             if pid in self.foe_ev:enemy['ev']=self.foe_ev[pid]
             if pid not in self.known_foe:
                 self.known_foe.append(pid)
+        if speed_candidates and all(actual.get(s,{}).get('skill_id') for s in SIDES):
+            return self.call(play=actual,speed_candidates=speed_candidates)
         return self.call(play=actual)
 
     def frame(self,state,live,board):
-        current=self.call(view=True,visible_buffs=[state[s].get("buffs",{}) for s in SIDES])
+        current=self.call(view=True,pending_enemy=state['enemy'].get('hp')==0,visible_buffs=[state[s].get("buffs",{}) for s in SIDES])
         a=self.arena
         x=a.x
         x[:,:D]=a.base
         x[:,D:]=self.public
         if board:
-            x[:,BOARD:BOARD+19]=board
+
+            x[:,BOARD:BOARD+19]=[board[0],*(self.similar(pid) if pid else 0 for pid in board[1:])]
         level=np.asarray(self.tiers)
         x[:,174:992:144]=level/12
         x[:,175:992:144]=level<0
         foe=state['enemy']
+
+        pid=foe['pet_id']
+        if pid not in self.trained:x[0,9]=self.similar(pid)/5000
+        for j,own in enumerate(self.mine):
+            if own not in self.trained:x[0,128+144*j]=self.similar(own)/5000
         if 'hp_ratio' in foe and 'hp' not in foe:
             ratio=foe['hp_ratio']
             require(0<=ratio<=1,'血条无效')
@@ -478,41 +597,69 @@ class Runtime:
                     x[0,k+4]=ratio
         opts=[dict(action_type='skill',skill_id=h['id'],label=self.moves.get(h['id'],f"技能 #{h['id']}"))
               for h in current['player']['skills']]
-        if len({o['skill_id'] for o in opts})<len(opts):  # 入魅后五格同名，靠剩余次数区分
+        if len({o['skill_id'] for o in opts})<len(opts):
             for o,h in zip(opts,current['player']['skills']):o['label']+=f"（剩 {h['pp']} 次）"
         opts.extend(dict(action_type='switch',to_pet_id=p,label='换 '+self.names[p]) for p in self.mine)
         opts.extend(dict(action_type='item',item_id=i,label=self.items[i]) for i in self.pool.items)
         opts.append(dict(action_type='pass',label='空过'))
-        # Feed legality overrides simulated cooldown, PP and switch restrictions.
-        # Keep only model actions with a concrete counterpart on the live board.
+
         provided=[action(v) for v in live['legal_actions']]
         dead=state['player']['hp']==0
         legal=np.array([[v.get('skill_id',1)>0 and action(v) in provided
-                         and ('skill_id' not in v or v['skill_id'] in self.learned and v['skill_id'] in self.moves)
+                         and ('skill_id' not in v or (v['skill_id'] in self.learned or state['player']['pet_id'] not in self.index) and v['skill_id'] in self.moves)
                          and (not dead or v['action_type']=='switch')
                          and v.get('to_pet_id')!=state['player']['pet_id']
                          for v in opts]],dtype=bool)
         return x,buffs85.guard(state,opts,legal,self.buff_moves),opts
 
-    def decide(self,state,live,board):
-        return self.score(*self.frame(state,live,board))
+    def waiting(self,state,live,board):
+        """对方倒下、换谁未知。照训练里盲选那一手的写法，把补位局面改成下一轮的出招局面。
 
-    def blind(self,state,live,board,foes):
+        倒下那只留着 0 血，不填任何后备。随它下场的限制拿掉，计时顺延一轮。
+        """
+        x,legal,opts=self.frame(state,live,board)
+        v=x[0]
+        v[0]+=1/self.pool.cfg['rounds']
+        v[1]=0
+        for k in range(5):
+            y=v[ACTION+10*k:ACTION+10*k+10]
+            y[1]=legal[0,k]
+            y[2]=0
+            y[9]=not legal[0,k] and not y[3:6].any()
+        clocks=[CLOCK,CLOCK+45]+[KNOWN+55*k+4 for k in range(6) if v[1088+48*k+3]]
+        for i in clocks:
+            left=v[i:i+45]
+            left[left>0]-=1
+        v[32:122][v[CLOCK:ACTION]<=0]=0
+
+        rows=v[ROWS:BOARD].reshape(-1,WIDTH)
+        kept=[r for r in rows.copy() if r[0] and (r[4]!=1 or r[0]==8) and not (r[3]==1 and r[0] in (2,3,8))]
+        rows[:]=0
+        for i,r in enumerate(kept):
+            if r[4]>1 and r[0]!=8:r[4]-=1
+            rows[i]=r
+        v[TOTAL]=len(kept)
+        return x,legal,opts
+
+    def decide(self,state,live,board,prior=None):
+        x,legal,opts=self.frame(state,live,board)
+        if (prior and prior.get('top') and not prior.get('simulated') and
+                prior.get('legal')==[opts[i] for i in np.flatnonzero(legal[0])]):
+            return prior
+        return self.score(x,legal,opts)
+
+    def blind(self,state,live,board,foes,prior=None):
         """对方倒下后换谁要等我们出招才公开。把每只可能换上的各模拟一遍，按可能性合成一份建议。
 
         从同一份开局和已收到的操作重建独立分支。每次结束恢复原本的引擎状态。
         """
         t=perf_counter()
         frames=[]
-        def restore():
-            for raw in self.requests:self.send(raw)
         try:
             for pid,weight in foes.items():
-                restore()
-                branch=copy.copy(self)
-                branch.requests=[]
-                branch.known_foe=list(self.known_foe)
-                branch.match123=copy.deepcopy(self.match123,{id(self):branch,id(self.book123):self.book123})
+                if not pid:continue
+                self.restore()
+                branch=self.branch()
                 try:
                     seen=branch.play({'enemy':dict(action_type='switch',to_pet_id=pid)})
                     foe=dict(pet_id=seen['enemy']['pet_id'],hp=seen['enemy']['hp'],incoming=True)
@@ -521,13 +668,19 @@ class Runtime:
                 except Exception as ex:
                     print('BLIND',pid,str(ex.args[:2]),file=sys.stderr,flush=True)
         finally:
-            restore()
+            self.restore()
+        if foes.get(0):
+            gone=dict(pet_id=state['enemy']['pet_id'],hp=0)
+            frames.append((foes[0],*self.waiting({**state,'enemy':gone},live,board)))
         require(frames,'对方换谁都没能模拟')
         weight=np.array([f[0] for f in frames],float)
         weight/=weight.sum()
         legal=frames[0][2]
         opts=frames[0][3]
         require(legal.any() and all((f[2]==legal).all() for f in frames),'没有可确认的动作')
+        if (prior and prior.get('top') and prior.get('simulated') and
+                prior.get('legal')==[opts[i] for i in np.flatnonzero(legal[0])]):
+            return prior
         p,v=self.net(np.concatenate([f[1] for f in frames]),np.concatenate([f[2] for f in frames]),bp=False)
         probs=weight@p
         require(np.isfinite(probs).all() and abs(probs.sum()-1)<.001,'模型输出无效')

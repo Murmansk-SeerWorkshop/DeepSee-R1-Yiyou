@@ -1,7 +1,7 @@
-// effect_info 692。致命一击指暴击（effect_des 42、47、57）。
-// 在挡伤阶段读经过免减、锁伤的红伤，直接扣除对手等量体力。
+ 
+ 
 #include "common.h"
-#include "../swarm66A.h"
+#include "../sv_9ae2271f.h"
 
 namespace {
 EffectResult reflect_critical(BattleContext* ctx, const EffectArgs& args) {

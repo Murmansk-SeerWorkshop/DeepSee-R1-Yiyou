@@ -1,4 +1,4 @@
-// 1633，按 529 的同一原始分数交换。优劣在对调前判定。
+ 
 #include "common.h"
 namespace {
 EffectResult exchange(BattleContext* ctx,const EffectArgs& a){

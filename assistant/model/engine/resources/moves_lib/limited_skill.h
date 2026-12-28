@@ -3,10 +3,10 @@
 #include "foe_bound.h"
 #include <effects/spirit_lifecycle.h>
 
-// 同方同效果再施放时刷新。EventCenter 的 once 在事件过滤之前消费，
-// 故由回调在真正领用时注销。只保存值，不把原对局或可变共享指针带入克隆。
+ 
+ 
 namespace limited_skill {
-// 对手的攻击白板。起算看施放方，响应看出招方，切换与断回合看施放方。
+ 
 inline void nullify_attack(BattleContext* ctx, int owner, int effect, int rounds,
                            EffectWindowKind window = EffectWindowKind::InRounds) {
     ctx->rule_center_.grant_attack_nullify(owner, effect, 1 - owner, rounds,
@@ -34,9 +34,9 @@ void watch(BattleContext* ctx, int owner, int effect, EventType type,
         }, scope, ctx->watcher_valid_id[owner], effect, BattleCallbackCopy::Audited);
 }
 
-// 只在本次登场和官方回合窗内响应。起点前的事件不消费，重施替换同源监听。
-// 外窗本身是回合类效果：在施放方桶里占一条，能被断回合算到；断后监听作废。
-// breakable=false 只给 1400：它响应的就是自己被断。
+ 
+ 
+ 
 template<class Fn>
 void during(BattleContext* ctx, int owner, int effect, std::initializer_list<EventType> types,
             int rounds, Fn fn, bool breakable = true) {
@@ -61,8 +61,8 @@ void during(BattleContext* ctx, int owner, int effect, EventType type, int round
     during(ctx, owner, effect, {type}, rounds, fn, breakable);
 }
 
-// 712、749 的监视窗随被监视者离场或被断。计时仍看施放者的出手次序。
-// 与监视触发后的封技是两个独立窗口，不共用来源键。
+ 
+ 
 template<class Fn>
 void monitor_foe(BattleContext* ctx, int caster, int effect, int rounds, Fn fn) {
     const int target = 1 - caster;
@@ -79,9 +79,9 @@ void monitor_foe(BattleContext* ctx, int caster, int effect, int rounds, Fn fn) 
           });
 }
 
-// 「受到攻击」：对手的攻击技能命中就算，伤害为 0、被护盾吃光也算；「受到伤害」才要真掉血。
-// 依据 seer-fight-lab battle-mechanism-findings.md 时点表「受到攻击 | afterHit | 命中即触发，伤害为 0 也算」。
-// 掉血的在扣血时响应；没掉血的等攻击结算完、还活着才补一次。两个事件挂同一个回调，由 attacked 判这次算不算。
+ 
+ 
+ 
 inline constexpr std::initializer_list<EventType> kAttackedEvents{
     EventType::EVENT_TAKE_DAMAGE, EventType::EVENT_ATTACK_RESOLVED};
 inline bool attacked(BattleContext* c, const BattleEvent& ev, int self, int effect) {
@@ -95,9 +95,9 @@ inline bool attacked(BattleContext* c, const BattleEvent& ev, int self, int effe
     return true;
 }
 
-// 词条319。实际事件在原时点处理。没有对应事件的回合，在回合末补一次。
-// 轮次随在场者保存，重施用新一代覆盖旧窗口，断回合由技能桶正常作废。
-// 对局克隆支持 pair<int,int>，依次记录生效代次和响应轮次。
+ 
+ 
+ 
 using ResponseWindow = std::pair<int, int>;
 inline ResponseWindow& response(BattleContext* c, int owner, int effect) {
     auto& cell = c->getPet(owner).on_stage_storage[992900000 + effect];
@@ -124,7 +124,7 @@ void otherwise(BattleContext* ctx, int owner, int effect, int rounds,
         });
 }
 
-// 1702 / 1911 / 1937：只有己方紧接着的那次登场能领取；阵亡、驱逐同样消耗。
+ 
 template<class Fn>
 void on_active_switch(BattleContext* ctx, int owner, int effect, Fn give) {
     watch(ctx, owner, effect, EventType::EVENT_ENTER_STAGE, WatcherScope::TEAM, 0,
@@ -134,4 +134,4 @@ void on_active_switch(BattleContext* ctx, int owner, int effect, Fn give) {
             return true;
         });
 }
-} // namespace limited_skill
+}  

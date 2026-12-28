@@ -1,8 +1,8 @@
-// 时点状态快照实现（见 include/fsm/state_snapshot.h，决策 D16）。
-//
-// 规范化铁律：键序固定（按字段声明序显式枚举）、浮点 %.6g/%.9g 定格式、只含可变状态
-// （静态配置如技能威力不入链——两侧平台必然一致，入链只会稀释漂移信号）、
-// 指针/std::function/std::any 不入链。跨平台幂等是本机制的生命线。
+ 
+ 
+ 
+ 
+ 
 #include <fsm/state_snapshot.h>
 
 #include <fsm/battleContext.h>
@@ -35,7 +35,7 @@ void append_file(const char* path, const std::string& data) {
     }
 }
 
-// ── 规范化文本构建器 ─────────────────────────────────────────────────────────
+ 
 struct Canon {
     std::string s;
     void put(const char* k, long long v) {
@@ -60,9 +60,9 @@ struct Canon {
         s += v;
         s += ' ';
     }
-};  // Canon
+};   
 
-}  // namespace (helpers)
+}   
 
 namespace {
 
@@ -110,7 +110,7 @@ void put_skill_view(Canon& c, const char* k, const SkillView& v) {
     std::snprintf(key, sizeof key, "%s.rw", k); c.putb(key, v.rewritten);
 }
 
-}  // namespace
+}   
 
 bool snapshot_enabled() noexcept {
     static const bool enabled = std::getenv("SBS_SCENARIO_TRACE") != nullptr;
@@ -127,16 +127,16 @@ void snapshot_record(const BattleContext& ctx, std::string_view phase) {
     Canon c;
     const BattleWorkspace& ws = ctx.ws;
 
-    // ── 首要漂移探测器：当前对局的 rand 状态 ──
+     
     c.put("rand", static_cast<long long>(ctx.rng().state()));
 
-    // ── FSM 标量 ──
+     
     c.put("fsm.state", static_cast<int>(ctx.currentState));
     c.put("fsm.round", ctx.roundCount);
     c.put("fsm.cur", ctx.current_player_id_);
     c.putb("fsm.empty", ctx.is_empty);
 
-    // ── workspace 全字段（声明序）──
+     
     for (int i = 0; i < 2; ++i) {
         char key[64];
         for (int j = 0; j < 2; ++j) {
@@ -260,7 +260,7 @@ void snapshot_record(const BattleContext& ctx, std::string_view phase) {
     c.put("ws.firstExhaust", ws.first_to_exhaust_foe);
     c.putb("ws.beforeHitAnchor", ws.before_hit_anchor_fired);
 
-    // ── 上下文关键可变状态 ──
+     
     for (int i = 0; i < 2; ++i) {
         char key[80];
         std::snprintf(key, sizeof key, "ctx.onStage[%d]", i); c.put(key, ctx.on_stage[i]);
@@ -299,7 +299,7 @@ void snapshot_record(const BattleContext& ctx, std::string_view phase) {
     }
     c.putb("ctx.blkOff", ctx.block_offstage_to_onstage);
 
-    // ── 规则票（挡伤/免弱/封属——roll 结果的直接干预者）──
+     
     {
         const auto& tickets = ctx.rule_center_.entries();
         c.put("tickets.n", static_cast<long long>(tickets.size()));
@@ -331,7 +331,7 @@ void snapshot_record(const BattleContext& ctx, std::string_view phase) {
         }
     }
 
-    // ── 双方六宠必变状态（id/hp/盾罩/锁/系别/PP/技能锁）──
+     
     for (int side = 0; side < 2; ++side) {
         for (int slot = 0; slot < 6; ++slot) {
             const ElfPet& pet = ctx.seerRobot[side].elfPets[slot];
@@ -360,7 +360,7 @@ void snapshot_record(const BattleContext& ctx, std::string_view phase) {
         }
     }
 
-    // ── 产出：链 hash（+ 可选全量文本）──
+     
     const std::uint64_t h = fnv1a(c.s);
     char line[160];
     const int length = static_cast<int>(phase.size() < sizeof line ? phase.size() : sizeof line);
@@ -377,4 +377,4 @@ void snapshot_record(const BattleContext& ctx, std::string_view phase) {
     }
 }
 
-}  // namespace fsm
+}   

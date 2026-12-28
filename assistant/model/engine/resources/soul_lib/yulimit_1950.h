@@ -1,5 +1,5 @@
-// effectIcon 1950 伙伴行，effectDes 498/499，https://wiki.biligame.com/seer/尤莉米特
-// 队友出战只登记历史，群芳结算和增幅仅在宿主在场时启用。
+ 
+ 
 namespace flowers {
 struct History {
     unsigned seen=0, awarded=0;
@@ -47,7 +47,7 @@ void consume(BattleContext* c,int s){
     ce->source_id_=1950;
     c->register_skill_effect(st,t,std::move(ce));
 }
-// 使用事件发生于命中判定之前，技能结束后的追伤在行动结束时单独排队。
+ 
 EffectResult after_skill(BattleContext* b,const EffectArgs& args){
     int s=args.int_args[0];
     if(b->on_stage[s]!=args.int_args[1] || !onstage_has_soul_mark(b,s,1950)) return EffectResult::kOk;
@@ -84,8 +84,8 @@ void award(BattleContext* c,int s){
         if((x.seen & ~x.awarded) & (1u<<i)) add_mark_stacks(p,label,row.at(2));
     x.awarded=x.seen;
     if(!p.on_stage_storage.emplace(1950001,true).second) return;
-    // 498 按实际掉血累加。技能附伤在技能效果时点，红伤在攻击伤害时点；
-    // 排除群芳自身的追伤、状态扣血和其它回合末伤害。
+     
+     
     c->event_center_.register_watcher(EventType::EVENT_TAKE_DAMAGE,s,c->roundCount,0,false,
         [s](BattleContext* b,const BattleEvent& e){
             if(e.actor!=1-s || e.target!=s || e.amount<=0) return;
@@ -110,7 +110,7 @@ void award(BattleContext* c,int s){
         auto& d=b->resolvedPink;
         if(d.actor==side && d.target!=side) d.final=d.final*(100+20*visit(b->getPet(side)).pink)/100;
     });
-    if(row.at(0)<=100) return; // 伙伴行独有
+    if(row.at(0)<=100) return;  
     c->event_center_.register_watcher(EventType::EVENT_SKILL_USED,s,c->roundCount,0,false,
         [s](BattleContext* b,const BattleEvent& e){
             if(get_mark_count(b->getPet(s),label)>0) queue(b,s,e.actor,0);
@@ -130,7 +130,7 @@ EffectResult defeat(BattleContext* c,const SoulNodeArgs& a){
     auto& p=c->getPet(s);
     int n=get_mark_count(p,label);
     if(p.hp>0 || n<=0) return EffectResult::kOk;
-    settle(c,a); // 先手击败可能直接进入死亡时点，补记本回合的实扣
+    settle(c,a);  
     remove_mark(p,label);
     for(int i=0;i<6;++i){
         auto& other=c->seerRobot[s].elfPets[i];
@@ -139,7 +139,7 @@ EffectResult defeat(BattleContext* c,const SoulNodeArgs& a){
     }
     const int amount=history(p).recorded*20*n/100;
     if(amount<=0) return EffectResult::kOk;
-    // EventCenter 复制回调再执行，闭包内布尔值无法消费。仅在己方事件命中后移除。
+     
     auto entry=std::make_shared<int>();
     *entry=c->event_center_.register_watcher(EventType::EVENT_ENTER_STAGE,s,c->roundCount,0,false,
         [s,amount,entry](BattleContext* b,const BattleEvent& e) {
@@ -155,4 +155,4 @@ EffectResult defeat(BattleContext* c,const SoulNodeArgs& a){
         },WatcherScope::TEAM);
     return EffectResult::kOk;
 }
-} // namespace flowers
+}  

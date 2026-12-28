@@ -1,36 +1,37 @@
-//
-//
-//   ① 每次登场后，对手2回合内属性技能无效，攻击技能无法附加异常状态与能力下降状态；
-//      若登场当回合对手未使用技能则回合结束后为对手附加2道蚩庸之锁
-//   ② 对手每次使用技能时随机2项能力等级-1，未触发则自身当回合受到的攻击伤害、固定伤害、
-//      百分比伤害减少50%；然后若本次技能为攻击技能则自身下回合所有技能先制+1且必定命中，
-//      若本次技能为属性技能则附加对手最大体力1/3的百分比伤害且对手下次受到的攻击伤害提升100%
-//   ③ 蚩庸之锁：米斯蒂克在场时每有1层对手视为命中等级额外-1；米斯蒂克不在场时每回合减少
-//      1层，且直到消失对手属性技能无效、攻击技能无法附加异常状态与能力下降状态（解析补充：
-//      不在场组与登场组一样含弱化）；最高叠加3道。印记绑定对方在场精灵，下场不保留。
-//
-// 关键口径（用户 2026-09-20 拍板）：
-//   ★ 附加禁令 = **查询式保护**（RuleCategory::ATTACH_BAN 票，施加原语入口查询），不是给
-//     对面全队上一段免疫——票 coverage 只覆盖双方行动段（机制解析："范围大概在对方行动
-//     开始时到对方行动结束时"，回合开始前/结束后的异常与弱化、克雷二段麻痹都挡不住）；
-//     古早主动毒**不拦**；弹控**弹回来**的异常不拦（depth==1 豁免，枫眠弹控反弹睡眠）。
-//   ★ 封属走 **SKILL_BAN 查询票**（官方口径"不是回合类效果、不可被断回合"；SEAL 回合型
-//     票会被断回合清掉，表达不了）——notify 响应，SKILL_INVALID 补偿链路照常。
-//   ★ "次数增伤"（对手下次受到的攻击伤害提升100%）= 通用增伤·加法槽一次性：
-//     **只有使用了攻击技能就会消耗**（官方修复口径；miss/打盔也算"使用了"），
-//     按 ws.skill_type_view 判（存在技能转换，以视图为准）；
-//     绑定授予时对手在场精灵，其下场即失效；米斯蒂克自己下场也失效（训练设定：
-//     精灵下场时，它名下挂在对手身上的效果随之清掉）。
-//   ★ "未使用技能"判据 = 对手本回合没有技能结算（ws.skill_resolution_ready==false）——
-//     换宠/嗑药/被控跳过都算未使用（解析确认）；miss/打盔/被封属 = 已使用。
-//   ★ 随机2项-1 "未触发" = 两项都没改变数值（-6 再弱化还是 -6 → 单纯判断能力变化）；
-//     任一成功即算触发、无补偿。弱化在对手技能效果和伤害结算之前（事件在 ON_SKILL_HIT
-//     桶后 drain、先于 SKILL_EFFECT 桶——天然满足"早于消回合补偿次免"的解析口径）。
-//   ★ ②组只在米斯蒂克存活且在场时触发，增益只给她本人（训练设定机制总则：原文没写
-//     场下生效的，只有本人站场时才生效）；锁的命中-1 同样要求"米斯蒂克在场"。
-//   ★ ①组登场窗口锚定登场回合（先手/中切/死切都一样），她下场或阵亡时窗口随之清掉，
-//     锁还在则由 ③ 接上；每次重新登场刷新窗口与覆盖键。
-//   ★ ③ 的不在场组是下场清除规则的例外（DES 277 写明"不在场时"），含阵亡。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+#include "../entry_window.h"
 #include "common.h"
 #include "../mistike_runtime.h"
 
@@ -38,23 +39,23 @@ namespace {
 
 constexpr int kMarkId = kMistikeMarkId;
 
-// ── 运行时（只在本 dylib 内用；跨库只走 mistike_runtime.h 的 int 发布槽）──
+ 
 struct MistikeRuntime {
     bool watchers_armed = false;
     bool pink_registered = false;
-    int entry_round = -1;       // 最近一次登场的回合（每次登场刷新）
-    // 持锁槽位追踪走发布槽 mistike_pub_lock_slot（魂印与 2211 共写，跨 dylib 可见）。
-    bool boost_armed = false;   // "对手下次受到的攻击伤害提升100%" 已武装
-    int boost_slot = -1;        // 增伤绑定的对方精灵槽（其下场即失效）
-    int haste_round = -1;       // "下回合所有技能先制+1且必定命中"的生效回合
-    int reduce50_round = -1;    // "当回合受到的攻击/固定/百分比伤害减少50%"生效回合
-    int entry_handles[3]{};     // 登场组票柄（封属、异常、弱化），她下场即撤
-    int off_seal_handle = 0;    // 锁期 SKILL_BAN 票柄（0 = 未授）
-    int off_ban_anomaly = 0;    // 锁期 ATTACH_BAN(异常) 票柄
-    int off_ban_drop = 0;       // 锁期 ATTACH_BAN(弱化) 票柄
+    int entry_round = -1;        
+     
+    bool boost_armed = false;    
+    int boost_slot = -1;         
+    int haste_round = -1;        
+    int reduce50_round = -1;     
+    int entry_handles[3]{};      
+    int off_seal_handle = 0;     
+    int off_ban_anomaly = 0;     
+    int off_ban_drop = 0;        
 };
 
-constexpr int kRtKeyBase = kMarkId * 100;   // +side
+constexpr int kRtKeyBase = kMarkId * 100;    
 
 MistikeRuntime& mist_rt(BattleContext* ctx, int side) {
     auto it = ctx->plugin_storage.find(kRtKeyBase + side);
@@ -68,7 +69,7 @@ int host_slot(BattleContext* ctx, int side) {
     return ctx->find_pet_with_soulmark(side, kMarkId);
 }
 
-// 她是否"在场"（存活且在场上）——锁的命中-1 / 锁期禁令的判定轴。
+ 
 bool she_on_stage(BattleContext* ctx, int side) {
     const int slot = host_slot(ctx, side);
     return slot >= 0 && ctx->on_stage[side] == slot
@@ -95,15 +96,15 @@ void set_lock_count(BattleContext* ctx, int opp_side, int slot, int n) {
         if (mark) {
             mark->count = n;
         } else {
-            pet.marks.emplace_back(0, mistike_lock_name(), n);   // Mark(id, name, count)
+            pet.marks.emplace_back(0, mistike_lock_name(), n);    
         }
     }
     mistike_publish_locks(ctx->plugin_storage, opp_side, std::max(0, n));
     mistike_sync_hit_level(ctx, opp_side);
 }
 
-// 登场组/锁期禁令的时点覆盖：双方**行动段**（ACTION_START..AFTER_ACTION_END，不含
-// EXTRA_ACTION/MOVER_DEATH）——"从对方行动开始时到对方行动结束时"的官方窄窗口。
+ 
+ 
 uint64_t action_window_coverage() {
     uint64_t cov = 0;
     for (int s = static_cast<int>(State::BATTLE_FIRST_ACTION_START);
@@ -117,34 +118,34 @@ uint64_t action_window_coverage() {
     return cov;
 }
 
-// ── ① 登场组禁令（source_effect_id = kMarkId；窗口 rounds=2 锚定登场回合，TEAM 域）──
-// ⚠️ 与锁期禁令（source_effect_id = kMarkId*10+1，rounds=0）用不同覆盖键——两条并存时
-//   （登场窗口内她切下场且锁还在）互不覆盖、各自独立到期。
+ 
+ 
+ 
 void grant_entry_bans(BattleContext* ctx, int side, int opp, MistikeRuntime& st) {
-    st.entry_handles[0] = ctx->rule_center_.grant_skill_ban(/*source=*/side, /*source_effect_id=*/kMarkId,
-                                      /*target=*/opp, /*rounds=*/2, ctx->roundCount,
+    st.entry_handles[0] = ctx->rule_center_.grant_skill_ban( side,  kMarkId,
+                                       opp,  2, st.entry_round,
                                       EffectScope::TEAM);
     st.entry_handles[1] = ctx->rule_center_.grant_attach_ban(side, kMarkId, opp, RuleCenter::kAttachBanAnomaly,
-                                       action_window_coverage(), /*rounds=*/2, ctx->roundCount,
+                                       action_window_coverage(),  2, st.entry_round,
                                        EffectScope::TEAM);
     st.entry_handles[2] = ctx->rule_center_.grant_attach_ban(side, kMarkId, opp, RuleCenter::kAttachBanStatDrop,
-                                       action_window_coverage(), /*rounds=*/2, ctx->roundCount,
+                                       action_window_coverage(),  2, st.entry_round,
                                        EffectScope::TEAM);
 }
 
-// ── ③ 锁期禁令（rounds=0 不过期，靠 revoke；她回场/锁清零即撤）──────────
+ 
 void sync_lock_period_bans(BattleContext* ctx, int side, int opp, MistikeRuntime& st) {
     const bool active = !she_on_stage(ctx, side) && lock_count(ctx, opp, mistike_pub_lock_slot(ctx->plugin_storage, opp)) > 0;
     if (active) {
         st.off_seal_handle = ctx->rule_center_.grant_skill_ban(
-            side, /*source_effect_id=*/kMarkId * 10 + 1, opp, /*rounds=*/0, ctx->roundCount,
+            side,  kMarkId * 10 + 1, opp,  0, ctx->roundCount,
             EffectScope::TEAM);
         st.off_ban_anomaly = ctx->rule_center_.grant_attach_ban(
             side, kMarkId * 10 + 1, opp, RuleCenter::kAttachBanAnomaly,
-            action_window_coverage(), /*rounds=*/0, ctx->roundCount, EffectScope::TEAM);
+            action_window_coverage(),  0, ctx->roundCount, EffectScope::TEAM);
         st.off_ban_drop = ctx->rule_center_.grant_attach_ban(
             side, kMarkId * 10 + 1, opp, RuleCenter::kAttachBanStatDrop,
-            action_window_coverage(), /*rounds=*/0, ctx->roundCount, EffectScope::TEAM);
+            action_window_coverage(),  0, ctx->roundCount, EffectScope::TEAM);
     } else {
         if (st.off_seal_handle) ctx->rule_center_.revoke(st.off_seal_handle);
         if (st.off_ban_anomaly) ctx->rule_center_.revoke(st.off_ban_anomaly);
@@ -153,11 +154,11 @@ void sync_lock_period_bans(BattleContext* ctx, int side, int opp, MistikeRuntime
     }
 }
 
-// ── 上下场/阵亡后的统一收口：按当下谁在场，撤掉该撤的、接上该接的 ────────
+ 
 void sync_presence(BattleContext* ctx, int side, int opp, MistikeRuntime& st) {
     const int lock_slot = mistike_pub_lock_slot(ctx->plugin_storage, opp);
     if (lock_slot >= 0 && ctx->on_stage[opp] != lock_slot) {
-        set_lock_count(ctx, opp, lock_slot, 0);   // 持锁精灵下场不保留（解析：中切可消除）
+        set_lock_count(ctx, opp, lock_slot, 0);    
     }
     const bool here = she_on_stage(ctx, side);
     if (!here || (st.boost_slot >= 0 && ctx->on_stage[opp] != st.boost_slot)) {
@@ -171,7 +172,7 @@ void sync_presence(BattleContext* ctx, int side, int opp, MistikeRuntime& st) {
         }
         st.haste_round = -1;
         if (st.reduce50_round == ctx->roundCount) {
-            ctx->ws.damage_reduce_add[side][3] = 0;   // 本回合的减伤不留给接替者
+            ctx->ws.damage_reduce_add[side][3] = 0;    
         }
         st.reduce50_round = -1;
     }
@@ -179,7 +180,7 @@ void sync_presence(BattleContext* ctx, int side, int opp, MistikeRuntime& st) {
     sync_lock_period_bans(ctx, side, opp, st);
 }
 
-// ── ② 减粉半边（常驻管线，回调实时读生效回合）────────────────────────
+ 
 void register_reduce50_pink(BattleContext* ctx, int side, MistikeRuntime& st) {
     if (st.pink_registered) {
         return;
@@ -193,28 +194,28 @@ void register_reduce50_pink(BattleContext* ctx, int side, MistikeRuntime& st) {
             }
             MistikeRuntime& s = mist_rt(c, side);
             if (s.reduce50_round != c->roundCount) {
-                return;   // 非补偿回合零行为
+                return;    
             }
             PinkDamageResolved& pink = c->resolvedPink;
             if (pink.target != side || pink.final <= 0) {
                 return;
             }
-            pink.final /= 2;   // 固定/百分比伤害 -50%
+            pink.final /= 2;    
         },
         EffectScope::TEAM);
 }
 
-// 米斯蒂克 S2-1：使用技能时先降两项，再进入命中和初伤公式。
+ 
 EffectResult weaken_before_hit(BattleContext* ctx, const EffectArgs& args) {
     const int side = args.int_args[0], opp = 1 - side;
     if (!she_on_stage(ctx, side)) return EffectResult::kOk;
     MistikeRuntime& st = mist_rt(ctx, side);
-    // 随机 2 项能力等级-1（互不相同；走 stat_drop 查免弱，actor=米斯蒂克方——她不是被禁方，
-    // 对手的 ATTACH_BAN 不影响本施加）。-6 再弱化还是 -6（AT_FLOOR）= 数值没变 = 未触发。
+     
+     
     int changed = 0;
     constexpr int kStatSlots = BattleContext::kAbilityLevelSlotCount;
     const int first = choose_soul_range(*ctx, kMarkId, 0, side, opp, 0, kStatSlots - 1);
-    // The former second roll indexed the ascending sequence with the first slot omitted.
+     
     ChanceOption remaining[kStatSlots - 1];
     int count = 0;
     for (int slot = 0; slot < kStatSlots; ++slot) {
@@ -226,15 +227,15 @@ EffectResult weaken_before_hit(BattleContext* ctx, const EffectArgs& args) {
     const int slots[2] = {first, second};
     for (const int stat : slots) {
         if (g_core && g_core->stat_drop
-            && g_core->stat_drop(ctx, opp, stat, 1, /*actor=*/side)
+            && g_core->stat_drop(ctx, opp, stat, 1,  side)
                 == StatDropResult::SUCCESS) {
             ++changed;
         }
     }
     if (changed == 0) {
-        // 未触发 → 自身当回合受到的攻击伤害（红）、固定伤害、百分比伤害减少50%（真伤不减）。
+         
         st.reduce50_round = ctx->roundCount;
-        ctx->ws.damage_reduce_add[side][3] = 50;   // 红伤半边；粉伤半边走常驻管线
+        ctx->ws.damage_reduce_add[side][3] = 50;    
     }
     return EffectResult::kOk;
 }
@@ -242,13 +243,13 @@ EffectResult weaken_before_hit(BattleContext* ctx, const EffectArgs& args) {
 void on_opp_skill_use(BattleContext* ctx, int side) {
     const int opp = 1 - side;
     MistikeRuntime& st = mist_rt(ctx, side);
-    // 然后：按本次技能（**视图**——存在技能转换，以 skill_type_view 为准）分岔。
+     
     if (ctx->ws.skill_type_view[opp] != static_cast<int>(SkillType::Attribute)) {
-        // 攻击技能 → 自身下回合所有技能先制+1且必定命中。
+         
         st.haste_round = ctx->roundCount + 1;
     } else {
-        // 属性技能 → 立即附加对手最大体力1/3的百分比伤害（先于其效果结算，本回调时点即满足）
-        // + 武装"对手下次受到的攻击伤害提升100%"（绑定其当前在场精灵）。
+         
+         
         const int max_hp = resolve_pet_max_hp(ctx->seerRobot[opp].elfPets[ctx->on_stage[opp]]);
         if (g_core && g_core->deal_pink_damage) {
             g_core->deal_pink_damage(ctx, opp, max_hp / 3, DamageKind::PERCENT_VALUE, side);
@@ -258,17 +259,17 @@ void on_opp_skill_use(BattleContext* ctx, int side) {
     }
 }
 
-// "米斯蒂克使用技能"：次数增伤的**消费点**——只有使用了攻击技能就会消耗（miss/打盔也算
-// 使用了；EVENT_SKILL_INVALID 也进这里），按视图判（转换后属性技能不消耗）。
+ 
+ 
 void on_her_skill_use(BattleContext* ctx, int side) {
     MistikeRuntime& st = mist_rt(ctx, side);
     if (!st.boost_armed) {
         return;
     }
     if (ctx->ws.skill_type_view[side] == static_cast<int>(SkillType::Attribute)) {
-        return;   // 属性技能不消耗、不生效（官方修复口径）
+        return;    
     }
-    ctx->ws.damage_add_pct[side] += 100;   // 通用增伤·加法槽，本击生效
+    ctx->ws.damage_add_pct[side] += 100;    
     st.boost_armed = false;
 }
 
@@ -277,7 +278,7 @@ void on_skill_event(BattleContext* ctx, int side, const BattleEvent& ev) {
         return;
     }
     if (!she_on_stage(ctx, side)) {
-        return;   // 后台/阵亡不触发，也不替队友消费增伤
+        return;    
     }
     if (ev.actor == 1 - side) {
         on_opp_skill_use(ctx, side);
@@ -300,12 +301,12 @@ void arm_watchers(BattleContext* ctx, int side, MistikeRuntime& st) {
         node->once_ = false;
         ctx->register_soulmark_effect(when, foe, std::move(node));
     }
-    // "对手每次使用技能" 的统一通道：命中（EVENT_HIT，属性技能也算命中）或
-    // 无效/未命中（EVENT_SKILL_INVALID）——两者合起来恰好覆盖"使用了一次技能"。
+     
+     
     for (const EventType type : {EventType::EVENT_HIT, EventType::EVENT_SKILL_INVALID}) {
         ctx->event_center_.register_watcher(
             type, side, ctx->roundCount,
-            /*duration_rounds=*/0, /*once=*/false,
+             0,  false,
             [side](BattleContext* c, const BattleEvent& ev) { on_skill_event(c, side, ev); },
             WatcherScope::TEAM);
     }
@@ -313,7 +314,7 @@ void arm_watchers(BattleContext* ctx, int side, MistikeRuntime& st) {
                                  EventType::EVENT_VANISH}) {
         ctx->event_center_.register_watcher(
             type, side, ctx->roundCount,
-            /*duration_rounds=*/0, /*once=*/false,
+             0,  false,
             [side](BattleContext* c, const BattleEvent&) {
                 if (c) sync_presence(c, side, 1 - side, mist_rt(c, side));
             },
@@ -321,7 +322,7 @@ void arm_watchers(BattleContext* ctx, int side, MistikeRuntime& st) {
     }
 }
 
-// ── 节点①：OPERATION_ENTER_EXIT_STAGE（early, STAGE）—— 登场/离场管理 ──
+ 
 EffectResult mistike_enter_exit(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -336,16 +337,16 @@ EffectResult mistike_enter_exit(BattleContext* ctx, const EffectArgs& args) {
     register_reduce50_pink(ctx, side, st);
 
     if (she_on_stage(ctx, side)) {
-        // 登场（战斗开始/切换上场）：刷新登场窗口（覆盖键重授 → register_round 锚定本回合），
-        // 并撤掉锁期禁令（人回来了）。
-        st.entry_round = ctx->roundCount;
+         
+         
+        st.entry_round = entry_window::first(ctx);
         grant_entry_bans(ctx, side, opp, st);
     }
     sync_lock_period_bans(ctx, side, opp, st);
     return EffectResult::kOk;
 }
 
-// ── 节点②：BATTLE_ROUND_START（ROSTER）—— 锁期禁令 + 命中视图 + 窗口/增益/必中刷新 ──
+ 
 EffectResult mistike_round_start(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -357,25 +358,25 @@ EffectResult mistike_round_start(BattleContext* ctx, const EffectArgs& args) {
     const int opp = 1 - side;
     MistikeRuntime& st = mist_rt(ctx, side);
 
-    sync_presence(ctx, side, opp, st);   // ws 回合初已清零，命中修正在此重写
+    sync_presence(ctx, side, opp, st);    
 
     sync_lock_period_bans(ctx, side, opp, st);
 
-    // "下回合先制+1且必定命中"的必中半边（凭证按回合重写；先制半边在 MOVE_RIGHT 节点）。
+     
     if (st.haste_round == ctx->roundCount) {
         ctx->ws.must_hit_grant[side] = true;
     }
     return EffectResult::kOk;
 }
 
-// ── 节点⑤：回合扣减（ROSTER，她不在场也要减锁；阵亡不会跳过这个时点）—— 减1层，消失即撤锁期禁令 ──
-//
+ 
+ 
 EffectResult mistike_lock_decay(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
     }
     const int side = resolve_owner_from_args(ctx, args);
-    // 自爆或阵亡的当回合她还占着场，不减：接班的队友要拿到完整的 3 回合封属（lab《神觉·米斯蒂克》堕之盛响）。
+     
     if (side < 0 || side > 1 || ctx->on_stage[side] == ctx->find_mark_in_roster(side, kMarkId)) {
         return EffectResult::kOk;
     }
@@ -389,7 +390,7 @@ EffectResult mistike_lock_decay(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 节点③：BATTLE_FIRST_MOVE_RIGHT（STAGE）—— haste 回合先制+1 ──
+ 
 EffectResult mistike_move_right(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -405,7 +406,7 @@ EffectResult mistike_move_right(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 节点④：BATTLE_ROUND_END（STAGE）—— 登场当回合对手未使用技能 → +2道锁 ──
+ 
 EffectResult mistike_round_end(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -417,34 +418,34 @@ EffectResult mistike_round_end(BattleContext* ctx, const EffectArgs& args) {
     const int opp = 1 - side;
     MistikeRuntime& st = mist_rt(ctx, side);
     if (st.entry_round != ctx->roundCount) {
-        return EffectResult::kOk;   // 只看登场当回合
+        return EffectResult::kOk;    
     }
-    // 原文“对手未选择技能”：看其本回合操作是否选择了技能（SELECT_SKILL）。
-    // 已选技能但被控制/跳过仍属“选择了技能”，不能按技能未结算误判；换宠/药剂
-    // 不是选择技能，沿用当前判据计为未选择。
-    if (ctx->roundChoice[opp][0] == 1 /*BattleFsm::ActionType::SELECT_SKILL*/) {
+     
+     
+     
+    if (ctx->roundChoice[opp][0] == 1  ) {
         return EffectResult::kOk;
     }
     const int cur = lock_count(ctx, opp, ctx->on_stage[opp]);
     const int add = std::min(2, kMistikeLockCap - cur);
     if (add <= 0) {
-        return EffectResult::kOk;   // 已到 3 道上限
+        return EffectResult::kOk;    
     }
-    set_lock_count(ctx, opp, ctx->on_stage[opp], cur + add);   // 发布槽在 set 内更新
+    set_lock_count(ctx, opp, ctx->on_stage[opp], cur + add);    
     sync_lock_period_bans(ctx, side, opp, st);
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
 SOUL_PROGRAM(kMarkId,
              {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &mistike_enter_exit,
-                              /*once=*/false, /*early=*/true, SoulScope::STAGE),
+                               false,  true, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_ROUND_START, &mistike_round_start,
-                              /*once=*/false, /*early=*/false, SoulScope::ROSTER),
+                               false,  false, SoulScope::ROSTER),
               SoulMarkNodeRef(State::BATTLE_FIRST_MOVE_RIGHT, &mistike_move_right,
-                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
+                               false,  false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_ROUND_END, &mistike_round_end,
-                              /*once=*/false, /*early=*/false, SoulScope::STAGE),
+                               false,  false, SoulScope::STAGE),
               SoulMarkNodeRef(State::BATTLE_ROUND_REDUCTION_ALL_ROUND_MINUS, &mistike_lock_decay,
-                              /*once=*/false, /*early=*/false, SoulScope::ROSTER)});
+                               false,  false, SoulScope::ROSTER)});

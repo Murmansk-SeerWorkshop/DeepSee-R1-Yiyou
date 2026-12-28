@@ -1,19 +1,19 @@
-// K225 零伤吸取族 —— effect 341（1 宏 / 1 行）
-//
-// 行清单（tools/soul_effects_dump.py 341，2026-10-07）：
-//   341 伊泽雷尔 2702 args[30, 0]：「若本回合自身造成的攻击伤害为0，则本战斗阶段结束
-//     时{吸取}对手最大体力的1/3」→ args 语义存疑不消费（记档）。
-//
-// ⚠️ 实现形态（T4 类型化行参）：双节点（K209 直系变体）——
-//   ①TAKE_DAMAGE watcher（arm-once）：ev.target==opp 且 ev.actor==owner 且 amount>0
-//     → 记"本回合已造成攻击伤害"账本（回合号变更即清）。
-//   ②RC 节点：账本==0（本回合攻击零伤/未攻击）→ deal_pink_damage(opp, max/3,
-//     PERCENT_VALUE) + heal_amount(同值)（yanshou 吸取双段同款）。
-//
-// ⚠️ 三查记录（author k-prod-2 2026-10-07）：①内核无 341 魂印行为硬编码 ②effect_info
-//    无 341 技能模板 ③soul_lib 并集无同 id 注册——真缺口。
-// 先例：k209_damage_to_heal（账本+RC 双节点全形态）、yanshou（吸取双段）。
-// 场景回归：test/scenario/scenario_3700_zerodmg_drain.cpp（号段 3700-3709）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
 #include "../absorb.h"
@@ -48,11 +48,11 @@ EffectResult k225_341_arm(BattleContext* ctx, const SoulNodeArgs& a) {
     rt.watcher_armed = true;
     const int opp = ctx->opponent(owner);
     ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
+        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount,  0,
+         false,
         [owner, opp](BattleContext* wctx, const BattleEvent& ev) {
             if (ev.target != opp || ev.actor != owner || ev.amount <= 0) {
-                return;   // 仅 own 攻击对 opp 的实际伤害入账
+                return;    
             }
             K225Runtime& rt = k225_runtime(wctx, owner);
             if (rt.ledger_round != wctx->roundCount) {
@@ -79,7 +79,7 @@ EffectResult k225_341_round_completion(BattleContext* ctx, const SoulNodeArgs& a
     rt.ledger_round = -1;
     rt.dealt = 0;
     if (damaged_this_round) {
-        return EffectResult::kOk;   // 门：本回合攻击伤害为 0（含未攻击出伤）
+        return EffectResult::kOk;    
     }
     const int opp = ctx->opponent(owner);
     ElfPet& foe = ctx->getPet(opp);
@@ -88,11 +88,11 @@ EffectResult k225_341_round_completion(BattleContext* ctx, const SoulNodeArgs& a
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
-// ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +1（341 入账，只增不改）────────
+ 
 SOUL_PROGRAM(kMarkId,
              {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k225_341_arm,
-                        /*once=*/false, /*early=*/true),
+                         false,  true),
               SOUL_NODE(State::BATTLE_ROUND_COMPLETION,
                         &k225_341_round_completion)});

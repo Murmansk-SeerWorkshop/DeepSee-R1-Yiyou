@@ -9,17 +9,17 @@ constexpr int kPartySize = 6;
 constexpr int kSkillCount = 5;
 constexpr int kNumericCount = 6;
 
-// per-pet 抗性配置（培养线，2026-09-26；可选）：
-//   {"enabled": true, "damage": [暴击,固定,百分比],
-//    "control": [[异常id, 概率], ...≤3], "uncontrol": [...≤3], "completeImmunity": 0}
-// 上限钳制（伤害 35 / 异常槽 50）在组装层；此处只做结构/非负校验。
+ 
+ 
+ 
+ 
 bool parse_resist(const nlohmann::json& node, ResistConfig& out, std::string& err) {
     if (!node.is_object()) {
         err = "cultivate.resist must be an object";
         return false;
     }
     ResistConfig cfg;
-    cfg.enabled = true;   // 显式携带 resist 段 = 开启（可写 "enabled": false 显式关）
+    cfg.enabled = true;    
     if (node.contains("enabled")) {
         if (!node["enabled"].is_boolean()) {
             err = "cultivate.resist.enabled must be a boolean";
@@ -77,8 +77,8 @@ bool parse_resist(const nlohmann::json& node, ResistConfig& out, std::string& er
     return true;
 }
 
-// 一只精灵。字段全可缺省（缺省 = 0），但 petId 必须 > 0 —— 否则建队时查库必然失败，
-// 早报错比让 FSM 建到一半抛出来好定位。
+ 
+ 
 bool parse_pet(const nlohmann::json& node, BattlePetMessage& out, std::string& err) {
     if (!node.is_object()) {
         err = "pet entry must be an object";
@@ -138,7 +138,7 @@ bool parse_pet(const nlohmann::json& node, BattlePetMessage& out, std::string& e
         out.common_trait_id = node["traitId"].get<int>();
     }
 
-    // 神谕开关（精灵王线 K1）：可选布尔，缺省 false = 未神谕。
+     
     if (node.contains("oracle")) {
         if (!node["oracle"].is_boolean()) {
             err = "oracle must be a boolean";
@@ -147,8 +147,8 @@ bool parse_pet(const nlohmann::json& node, BattlePetMessage& out, std::string& e
         out.oracle_on = node["oracle"].get<bool>();
     }
 
-    // 官方回放口径（官方验证线）：可选布尔，缺省 false = 技能归属校验照旧。
-    // true = 信任官方实测技能栏（battle_replay 回放 2503 栏位用）。
+     
+     
     if (node.contains("trustBar")) {
         if (!node["trustBar"].is_boolean()) {
             err = "trustBar must be a boolean";
@@ -157,9 +157,9 @@ bool parse_pet(const nlohmann::json& node, BattlePetMessage& out, std::string& e
         out.trust_bar = node["trustBar"].get<bool>();
     }
 
-    // 词条参数覆盖（调试台"词条编辑"线，2026-09-26；可选）：
-    // "effectParams": [{"skill": 技能id, "effect": 效果id, "index": 模板{n}下标, "value": 新值}]
-    // 装配期生效（Skills::loadSkills 先改记录后建效果），index 越界补 0、效果不存在报错。
+     
+     
+     
     if (node.contains("effectParams")) {
         const auto& arr = node["effectParams"];
         if (!arr.is_array()) {
@@ -199,9 +199,9 @@ bool parse_pet(const nlohmann::json& node, BattlePetMessage& out, std::string& e
         }
     }
 
-    // 效果禁用（2026-09-26 禁用基建；可选）：
-    // "disabledEffects": {"skillEffects": [id...], "soulMarks": [id...]}
-    // 兼容旧式扁平数组 ["id"...] = 只禁技能效果（soulMarks 省）。
+     
+     
+     
     if (node.contains("disabledEffects")) {
         const auto& d = node["disabledEffects"];
         const auto read_ids = [](const nlohmann::json& arr, std::vector<int>& dst,
@@ -240,8 +240,8 @@ bool parse_pet(const nlohmann::json& node, BattlePetMessage& out, std::string& e
         }
     }
 
-    // 培养段（培养线，2026-09-26；可选）。present 即 cultivate=true（拟真合成模式，
-    // "base" 不得同传——互斥校验在 PetFactory::create_numerical_base）。
+     
+     
     if (node.contains("cultivate")) {
         const auto& c = node["cultivate"];
         if (!c.is_object()) {
@@ -331,9 +331,9 @@ bool parse_pet(const nlohmann::json& node, BattlePetMessage& out, std::string& e
     return true;
 }
 
-// 阵容级 "resistDefault"："off"（缺省）/ "opened"（开启，伤害抗性 5/5/5）/
-// "maxed_damage"（伤害抗性 35×3）。异常抗性槽需要指定抗哪种异常，无阵容级默认形态，
-// 一律 per-pet 显式配置。返回 false = 文档带非法值。
+ 
+ 
+ 
 bool parse_resist_default(const nlohmann::json& doc, ResistConfig& out, bool& has_default) {
     has_default = false;
     if (!doc.contains("resistDefault")) {
@@ -362,7 +362,7 @@ bool parse_resist_default(const nlohmann::json& doc, ResistConfig& out, bool& ha
     return false;
 }
 
-// 一侧阵容。数组 = 逐只；对象 = 同一只重复 6 遍（调机制时的便捷写法）。
+ 
 bool parse_party(const nlohmann::json& node, std::array<BattlePetMessage, kPartySize>& out,
                  std::string& err) {
     if (node.is_object()) {
@@ -379,9 +379,9 @@ bool parse_party(const nlohmann::json& node, std::array<BattlePetMessage, kParty
         err = "side must be an array of pets or a single pet object";
         return false;
     }
-    // 上场少于 6（2026-09-26）：接受 1~6 只，低位开始填充、空位垫底——
-    // 官方允许少于 6 上场；空位恒 hp=0（fainted 不可选），0 号位必须为真实精灵。
-    // 空位标记 pet_id=-1（0 是合法精灵 id，测试宠常用；负数才是非精灵）。
+     
+     
+     
     if (node.size() > static_cast<std::size_t>(kPartySize)) {
         err = "side must contain at most " + std::to_string(kPartySize) + " pets, got " +
               std::to_string(node.size());
@@ -401,11 +401,11 @@ bool parse_party(const nlohmann::json& node, std::array<BattlePetMessage, kParty
         err = "side[0] must be a real pet (empty slots go last)";
         return false;
     }
-    // 低位填充校验：真实精灵（pet_id>=0）必须连续排在前面（官方口径：
-    // 不会出现 0、3、5 这种排序）；空位槽统一标记 pet_id=-1。
+     
+     
     for (int i = 0; i < kPartySize; ++i) {
         if (out[static_cast<std::size_t>(i)].pet_id == 0) {
-            out[static_cast<std::size_t>(i)].pet_id = -1;   // 0 = JSON 未提供，归一化为空位
+            out[static_cast<std::size_t>(i)].pet_id = -1;    
         }
     }
     bool seen_empty = false;
@@ -421,19 +421,19 @@ bool parse_party(const nlohmann::json& node, std::array<BattlePetMessage, kParty
     return true;
 }
 
-// 阵容级 resistDefault 只填未显式带 resist 的精灵（party 节点为数组或单对象两种形态）。
+ 
 void apply_resist_default(const nlohmann::json& doc, const nlohmann::json& party,
                           std::array<BattlePetMessage, kPartySize>& pets) {
     ResistConfig def;
     bool has_def = false;
     if (!parse_resist_default(doc, def, has_def) || !has_def) {
-        return;   // 无/非法默认——非法值由调用方报错路径处理，这里不静默吞
+        return;    
     }
     const auto pet_node = [&](std::size_t i) -> const nlohmann::json* {
         if (party.is_array()) {
             return &party[i];
         }
-        return &party;   // 单对象 = 同一只重复 6 遍
+        return &party;    
     };
     for (std::size_t i = 0; i < pets.size(); ++i) {
         const nlohmann::json* node = pet_node(i);
@@ -446,7 +446,7 @@ void apply_resist_default(const nlohmann::json& doc, const nlohmann::json& party
     }
 }
 
-}  // namespace
+}   
 
 bool decode_party_json(const std::string& text, std::array<BattlePetMessage, 6>& out,
                        std::string& err) {
@@ -508,7 +508,7 @@ bool decode_lineup_json(const std::string& text, BattleCreateRequest& out, std::
         err = std::string("side2: ") + err;
         return false;
     }
-    // boss 挑战开关（2026-09-26 "boss 有效"线；可选）：顶层 "bossChallenge": true。
+     
     if (doc.contains("bossChallenge")) {
         if (!doc["bossChallenge"].is_boolean()) {
             err = "\"bossChallenge\" must be a boolean";
@@ -529,9 +529,9 @@ bool decode_lineup_json(const std::string& text, BattleCreateRequest& out, std::
         apply_resist_default(doc, doc["side1"], out.side1);
         apply_resist_default(doc, doc["side2"], out.side2);
     }
-    // 可选药剂段（嗑药线，2026-09-24）："medicines": {"side1": {itemId: 数量, ...},
-    // "side2": {...}}。item_id 必须在 battle_items 表（SeerRobot::use_medicine 查表结算），
-    // 数量 ≥1。缺省 = 无药剂（legal.medicines 为空、前端嗑药区显示"无"）。
+     
+     
+     
     if (doc.contains("medicines")) {
         const auto& meds = doc["medicines"];
         if (!meds.is_object()) {
@@ -563,9 +563,9 @@ bool decode_lineup_json(const std::string& text, BattleCreateRequest& out, std::
             return false;
         }
     }
-    // 可选装备段（套装线，2026-09-19）："equip": {"side1": [itemId...], "side2": [...]}。
-    // 缺省 = 不带装备；给出的数组元素必须是非负整数（部件 item_id）。
-    // 待命背包（精灵王线）：可选 "standby": {"side1": [petId...], "side2": [...]}，各 ≤6。
+     
+     
+     
     if (doc.contains("standby")) {
         const auto& standby = doc["standby"];
         if (!standby.is_object()) {
@@ -629,4 +629,4 @@ bool decode_lineup_json(const std::string& text, BattleCreateRequest& out, std::
     return true;
 }
 
-}  // namespace server
+}   

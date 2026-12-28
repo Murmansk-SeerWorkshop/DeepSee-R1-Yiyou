@@ -2,8 +2,8 @@
 #include "limited_skill.h"
 #include <effects/duel_defeat.h>
 
-// 时点一览509。确认本次击败只登记一次性回调，等阵亡方完成断回合再授予。
-// 1090为“回合内”，2012/2013为“下回合”，原有施放方与窗口口径不变。
+ 
+ 
 namespace late_defeat_seal {
 inline EffectResult grant(BattleContext* c,const EffectArgs& a) {
     const auto* p=a.int_args;
@@ -14,7 +14,7 @@ inline EffectResult grant(BattleContext* c,const EffectArgs& a) {
     } else {
         const bool attack=effect==2012;
         c->grant_skill_invalid(s,1-s,-1,effect,attack?SealKind::SEAL_ATTACK:SealKind::SEAL_ATTRIBUTE,
-                               0,1,false, /* 116B：2012 封攻不能穿，2013 原来即不可穿 */EffectScope::ON_STAGE,EffectWindowKind::NextRounds);
+                               0,1,false,  EffectScope::ON_STAGE,EffectWindowKind::NextRounds);
     }
     return EffectResult::kOk;
 }

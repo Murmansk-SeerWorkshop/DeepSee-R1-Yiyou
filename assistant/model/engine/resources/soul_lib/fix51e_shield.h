@@ -1,8 +1,8 @@
 #pragma once
 #include "common.h"
 
-// M1- T25、M26- T46：只清原持有者的魂印盾。与技能盾一样，离场不引发破盾。
-// 回调跟随队伍，后续再次获得同源盾也能处理。
+ 
+ 
 namespace soul_shield {
 inline void expire_on_leave(BattleContext* ctx, int owner, int source) {
     const int slot = ctx->on_stage[owner];

@@ -40,8 +40,8 @@ private:
     sqlite3_stmt* stmt_ = nullptr;
 };
 
-// Preserve the original per-ID decoders (including nullable medicine fields
-// and the order of equipment modifiers). Publish only a complete table.
+ 
+ 
 template<class Map, class Load>
 void preload(sqlite3* db, const char* keys, std::optional<Map>& cache, Load load) {
     Statement ids(db, keys);
@@ -82,8 +82,8 @@ std::vector<int> parse_int_list(const std::string& raw) {
     return values;
 }
 
-// 解析官方 JSON 数组文本（如 "[5, 15, -1]"、"[]"）为 int 列表。
-// 官方 moves.side_effect / side_effect_arg 是数组，C++ 侧做轻量解析。
+ 
+ 
 std::vector<int> parse_json_int_array(const std::string& raw) {
     std::vector<int> values;
     std::size_t i = 0;
@@ -95,7 +95,7 @@ std::vector<int> parse_json_int_array(const std::string& raw) {
             if (negative) {
                 ++i;
             }
-            long long value = 0;   // 坑14：long 在 Windows 是 32 位，统一显式 64 位（值域实际小，纯卫生）
+            long long value = 0;    
             bool any = false;
             while (i < n && std::isdigit(static_cast<unsigned char>(raw[i]))) {
                 value = value * 10 + (raw[i] - '0');
@@ -112,7 +112,7 @@ std::vector<int> parse_json_int_array(const std::string& raw) {
     return values;
 }
 
-// 解析官方 JSON 字符串数组（如 "[\"grass\", \"fight\"]"）为字符串列表。
+ 
 std::vector<std::string> parse_json_string_array(const std::string& raw) {
     std::vector<std::string> values;
     std::size_t i = 0;
@@ -127,7 +127,7 @@ std::vector<std::string> parse_json_string_array(const std::string& raw) {
             }
             values.push_back(std::move(token));
             if (i < n) {
-                ++i;  // 跳过结尾引号
+                ++i;   
             }
         } else {
             ++i;
@@ -161,8 +161,8 @@ std::optional<int> query_side_effect_arg_count(sqlite3* db, int effect_id) {
 }
 
 void fill_effect_metadata(sqlite3* db, SkillEffectRecord& effect) {
-    // 注意：新 Unity 库 effect_info 无 sp 列（旧 H5 遗留），查询只取实际存在的列，
-    // 否则整个语句失败 → info 永远为空（2026-08-22 组合语法解析时发现）。
+     
+     
     Statement stmt(
         db,
         "SELECT args_num, info, param FROM effect_info WHERE id = ?1"
@@ -193,10 +193,10 @@ std::vector<SkillEffectRecord> build_skill_effects(
         SkillEffectRecord effect;
         effect.effect_id = effect_id;
         fill_effect_metadata(db, effect);
-        // 切片数 = side_effect.arg_count；**表缺行时**（神谕新效果段常见：2380/2428/2429、
-        // 2425~2432 整段都没有行，2026-09-25 圣莫技能组发现）用 effect_info.args_num 兜底
-        // ——否则切片长度算 0，尾部效果的参数整段饿死（带参技能效果静默 no-op）。
-        // 两表都有行时以 side_effect 为准（口径存在既存不一致，如 118/596/1154，不可互换）。
+         
+         
+         
+         
         effect.arg_count = query_side_effect_arg_count(db, effect_id).value_or(effect.effect_args_num);
 
         if (effect.arg_count > 0) {
@@ -212,7 +212,7 @@ std::vector<SkillEffectRecord> build_skill_effects(
     return effects;
 }
 
-} // namespace
+}  
 
 OfficialDataRepository::~OfficialDataRepository() {
     close();
@@ -269,12 +269,12 @@ void OfficialDataRepository::close() {
     medicines_.reset();
     type_components_cache_loaded_ = false;
     type_components_cache_.clear();
-    // 连击规则缓存随连接生命周期清空（J326）——换库重开（如负测切临时库）后
-    // load_combo_rules 重新装载，旧库规则不残留。
+     
+     
     combo_rules_loaded_ = false;
     combo_rules_ok_ = false;
     combo_rules_cache_.clear();
-    // 选择期路由缓存随连接生命周期清空（J327）——语义同上。
+     
     selection_routes_loaded_ = false;
     selection_routes_ok_ = false;
     selection_routes_cache_.clear();
@@ -323,8 +323,8 @@ std::vector<SkillEffectRecord> OfficialDataRepository::load_skill_effects(int mo
 }
 
 std::optional<CustomProgramRecord> OfficialDataRepository::load_custom_program(int effect_id, int skill_id) const {
-    // 认证数据层：查离线编码效果程序。effect_id/skill_id 传 -1 表示"不按该维过滤"；
-    // 表空时返回 nullopt → 调用方走既有注册函数/parser 路径，行为不变。
+     
+     
     if (!db_) {
         last_error_ = "database is not open";
         return std::nullopt;
@@ -333,7 +333,7 @@ std::optional<CustomProgramRecord> OfficialDataRepository::load_custom_program(i
         db_,
         "SELECT effect_id, skill_id, kind, name_zh, unit_json, memo "
         "FROM custom_effect_programs "
-        // （skill_id=-1 = 通用模板, 适用于任意技能；否则=仅该技能）
+         
         "WHERE (?1 = -1 OR effect_id = ?1) AND (?2 = -1 OR skill_id = -1 OR skill_id = ?2) "
         "LIMIT 1"
     );
@@ -355,7 +355,7 @@ std::optional<CustomProgramRecord> OfficialDataRepository::load_custom_program(i
 }
 
 std::optional<CustomOverrideRecord> OfficialDataRepository::load_custom_override(int effect_id) const {
-    // 认证数据层：查官方差异纠偏(此 effect 是否采用与官方不同的解释/处置)。
+     
     if (!db_) {
         last_error_ = "database is not open";
         return std::nullopt;
@@ -401,12 +401,12 @@ std::vector<std::pair<int, std::string>> OfficialDataRepository::load_effect_win
     return out;
 }
 
-// ── 静态连击索引规则（J326，2026-11-05）────────────────────────────────
-// 授权来源：数据刀清缴线（用户批方向）+ R4 计划 §2
-//（docs_local/docs/05-任务清单/数据刀清缴线二批计划.md；内核+DB 授权单 J326，
-// 唯一内核+DB 写者 a01-j326）。自 skills.cpp combo_arg_indices（13 case）与
-// combo_fixed_range（1608/1609/1610 常量旁路）数据化迁移；种子与配套载体行参
-// 见 tools/db_patches/j4/1608_combo_rules.sql。
+ 
+ 
+ 
+ 
+ 
+ 
 bool OfficialDataRepository::load_combo_rules() const {
     if (combo_rules_loaded_) {
         return combo_rules_ok_;
@@ -421,8 +421,8 @@ bool OfficialDataRepository::load_combo_rules() const {
         "FROM custom_skill_combo_rules"
     );
     if (!stmt) {
-        // prepare 失败最常见 = 表缺失＝旧库未打 j4 迁移补丁。**显式失败**，
-        // 不静默当"无规则"（R4 §2.2：旧库未打补丁应报缺迁移，不留静默旁路）。
+         
+         
         last_error_ = std::string("custom_skill_combo_rules 不可查询（缺 j4 迁移补丁?）: ")
                       + sqlite3_errmsg(db_);
         return false;
@@ -454,7 +454,7 @@ bool OfficialDataRepository::load_combo_rules() const {
                           + " evidence 为空（来源不可审计）";
             return false;
         }
-        rules.emplace(rec.effect_id, std::move(rec));  // PK 表不会重复；emplace 兜底
+        rules.emplace(rec.effect_id, std::move(rec));   
     }
     if (rc != SQLITE_DONE) {
         last_error_ = std::string("custom_skill_combo_rules 扫描中断: ") + sqlite3_errmsg(db_);
@@ -467,17 +467,17 @@ bool OfficialDataRepository::load_combo_rules() const {
 
 const ComboRuleRecord* OfficialDataRepository::find_combo_rule(int effect_id) const {
     if (!combo_rules_ok_) {
-        return nullptr;  // 未成功装载（调用方须先 load_combo_rules）
+        return nullptr;   
     }
     const auto it = combo_rules_cache_.find(effect_id);
     return it != combo_rules_cache_.end() ? &it->second : nullptr;
 }
 
-// ── 选择期路由（J327，2026-11-06）──────────────────────────────────────
-// 授权来源：数据刀清缴线（用户批方向）+ R4 计划 §3
-//（docs_local/docs/05-任务清单/数据刀清缴线二批计划.md；内核+DB 授权单 J327，
-// 唯一内核+DB 写者 a01-j327）。自 skills.cpp loadSkills 两段选择期 id 开关表
-//（27 plain + 微弱族 3）数据化迁移；种子见 tools/db_patches/j4/selection_routes_29.sql。
+ 
+ 
+ 
+ 
+ 
 bool OfficialDataRepository::load_selection_routes() const {
     if (selection_routes_loaded_) {
         return selection_routes_ok_;
@@ -492,8 +492,8 @@ bool OfficialDataRepository::load_selection_routes() const {
         "FROM custom_skill_selection_routes"
     );
     if (!stmt) {
-        // prepare 失败最常见 = 表缺失＝旧库未打 j4 迁移补丁。**显式失败**，
-        // 不静默当"无路由"（R4 §3.2：旧库未打补丁应报缺迁移，不留静默旁路）。
+         
+         
         last_error_ = std::string("custom_skill_selection_routes 不可查询（缺 j4 迁移补丁?）: ")
                       + sqlite3_errmsg(db_);
         return false;
@@ -522,8 +522,8 @@ bool OfficialDataRepository::load_selection_routes() const {
             return false;
         }
         if (rec.state != kSelectionRouteStateFirstMoveRight) {
-            // on_selected 实际只建 FIRST_MOVE_RIGHT 一个桶（R4 §3.2）——写别的
-            // state 是"表面可配置、实际无效"的假接口，直接拒绝不静默。
+             
+             
             last_error_ = "custom_skill_selection_routes effect "
                           + std::to_string(rec.effect_id) + " state=\"" + rec.state
                           + "\" 越出首版白名单（on_selected 只注册 FIRST_MOVE_RIGHT 桶）";
@@ -541,15 +541,15 @@ bool OfficialDataRepository::load_selection_routes() const {
                           + " evidence 为空（来源不可审计）";
             return false;
         }
-        routes.emplace(rec.effect_id, std::move(rec));  // PK 表不会重复；emplace 兜底
+        routes.emplace(rec.effect_id, std::move(rec));   
     }
     if (rc != SQLITE_DONE) {
         last_error_ = std::string("custom_skill_selection_routes 扫描中断: ") + sqlite3_errmsg(db_);
         return false;
     }
     if (routes.empty()) {
-        // 空表 = 种子被清/迁移半途（J327 派发口径：缺表/空表/版本不符/坏行全拒绝）。
-        // 与 combo_rules 不同：路由表只为本特性而建，0 行没有任何合法部署形态。
+         
+         
         last_error_ = "custom_skill_selection_routes 为空表（0 行）——疑似未打 "
                       "tools/db_patches/j4/selection_routes_29.sql 种子或迁移半途";
         return false;
@@ -561,7 +561,7 @@ bool OfficialDataRepository::load_selection_routes() const {
 
 const SelectionRouteRecord* OfficialDataRepository::find_selection_route(int effect_id) const {
     if (!selection_routes_ok_) {
-        return nullptr;  // 未成功装载（调用方须先 load_selection_routes）
+        return nullptr;   
     }
     const auto it = selection_routes_cache_.find(effect_id);
     return it != selection_routes_cache_.end() ? &it->second : nullptr;
@@ -651,8 +651,8 @@ OracleMoves OfficialDataRepository::load_monster_oracle_moves(int monster_id) co
         return oracle;
     }
 
-    // 分类判据用 moves 表的威力列（sp_hide_moves 自身无威力）：≥155 = 第五，
-    // 其余（属性位 0 / 先三 85 / 150 位）= 1~4 号槽候选。kind 列不参与分类。
+     
+     
     Statement stmt(
         db_,
         "SELECT s.moves, COALESCE(m.power, 0) "
@@ -752,7 +752,7 @@ std::optional<MonsterRecord> OfficialDataRepository::load_monster(int monster_id
     monster.sp_atk = sqlite3_column_int(stmt.get(), 8);
     monster.sp_def = sqlite3_column_int(stmt.get(), 9);
     monster.spd = sqlite3_column_int(stmt.get(), 10);
-    // 新 Unity 结构：双属性精灵 type 用合并 id，分解为两个单属性 id。
+     
     const std::pair<int, int> components = decompose_type(raw_type);
     monster.type = components.first;
     monster.secondary_type = components.second;
@@ -795,7 +795,7 @@ std::optional<SoulMarkRecord> OfficialDataRepository::load_soul_mark(int soul_ma
     record.stat = sqlite3_column_int(stmt.get(), 1);
     record.effect_id = sqlite3_column_int(stmt.get(), 2);
     record.args = parse_int_list(column_text(stmt.get(), 3));
-    record.can_reset = 0;  // 新 Unity 数据无 CanReset 字段
+    record.can_reset = 0;   
     record.description = column_text(stmt.get(), 4);
     record.intro = column_text(stmt.get(), 5);
     record.star_level = sqlite3_column_int(stmt.get(), 6);
@@ -918,7 +918,7 @@ std::vector<EquipStatRecord> OfficialDataRepository::load_equip_stats(int item_i
         "FROM custom_equip_stats WHERE item_id = ?1"
     );
     if (!stmt || !bind_int(stmt.get(), 1, item_id)) {
-        return rows;   // custom 表可能尚未建（旧库）——视为无数值，不报错
+        return rows;    
     }
     while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
         EquipStatRecord row;
@@ -946,7 +946,7 @@ std::optional<std::array<int, 6>> OfficialDataRepository::load_awakened_race(
         "WHERE monster_id = ?1 AND icon_id = ?2"
     );
     if (!stmt || !bind_int(stmt.get(), 1, monster_id) || !bind_int(stmt.get(), 2, icon_id)) {
-        // 缺表若当成「没有觉醒」会悄悄用回觉醒前的数，必须报出来。
+         
         throw std::runtime_error(std::string("custom_awakened_race: ") + sqlite3_errmsg(db_)
                                  + "（先执行 tools/db_patches/zz_fix42/awakened_race.sql）");
     }
@@ -972,7 +972,7 @@ std::optional<NatureRecord> OfficialDataRepository::load_nature(int nature_id) c
         "FROM nature WHERE id = ?1"
     );
     if (!stmt || !bind_int(stmt.get(), 1, nature_id)) {
-        return std::nullopt;   // nature 表可能尚未建（旧库）——视为无性格
+        return std::nullopt;    
     }
     if (sqlite3_step(stmt.get()) != SQLITE_ROW) {
         return std::nullopt;
@@ -981,11 +981,11 @@ std::optional<NatureRecord> OfficialDataRepository::load_nature(int nature_id) c
     NatureRecord record;
     record.id = sqlite3_column_int(stmt.get(), 0);
     record.name = column_text(stmt.get(), 1);
-    record.mult[0] = sqlite3_column_double(stmt.get(), 2);  // 攻
-    record.mult[1] = sqlite3_column_double(stmt.get(), 3);  // 特攻
-    record.mult[2] = sqlite3_column_double(stmt.get(), 4);  // 防
-    record.mult[3] = sqlite3_column_double(stmt.get(), 5);  // 特防
-    record.mult[4] = sqlite3_column_double(stmt.get(), 6);  // 速
+    record.mult[0] = sqlite3_column_double(stmt.get(), 2);   
+    record.mult[1] = sqlite3_column_double(stmt.get(), 3);   
+    record.mult[2] = sqlite3_column_double(stmt.get(), 4);   
+    record.mult[3] = sqlite3_column_double(stmt.get(), 5);   
+    record.mult[4] = sqlite3_column_double(stmt.get(), 6);   
     return record;
 }
 
@@ -1001,7 +1001,7 @@ std::optional<TitleRecord> OfficialDataRepository::load_title(int title_id) cons
         "FROM title_stats WHERE id = ?1"
     );
     if (!stmt || !bind_int(stmt.get(), 1, title_id)) {
-        return std::nullopt;   // title_stats 表可能尚未建（旧库）——视为无称号
+        return std::nullopt;    
     }
     if (sqlite3_step(stmt.get()) != SQLITE_ROW) {
         return std::nullopt;
@@ -1009,12 +1009,12 @@ std::optional<TitleRecord> OfficialDataRepository::load_title(int title_id) cons
     TitleRecord record;
     record.id = sqlite3_column_int(stmt.get(), 0);
     record.name = column_text(stmt.get(), 1);
-    record.stats[0] = sqlite3_column_int(stmt.get(), 2);   // 攻
-    record.stats[1] = sqlite3_column_int(stmt.get(), 3);   // 特攻
-    record.stats[2] = sqlite3_column_int(stmt.get(), 4);   // 防
-    record.stats[3] = sqlite3_column_int(stmt.get(), 5);   // 特防
-    record.stats[4] = sqlite3_column_int(stmt.get(), 6);   // 速
-    record.stats[5] = sqlite3_column_int(stmt.get(), 7);   // 体
+    record.stats[0] = sqlite3_column_int(stmt.get(), 2);    
+    record.stats[1] = sqlite3_column_int(stmt.get(), 3);    
+    record.stats[2] = sqlite3_column_int(stmt.get(), 4);    
+    record.stats[3] = sqlite3_column_int(stmt.get(), 5);    
+    record.stats[4] = sqlite3_column_int(stmt.get(), 6);    
+    record.stats[5] = sqlite3_column_int(stmt.get(), 7);    
     record.target_monster = sqlite3_column_int(stmt.get(), 8);
     record.memo = column_text(stmt.get(), 9);
     return record;
@@ -1030,7 +1030,7 @@ std::optional<int> OfficialDataRepository::find_title_id_by_name(
         "SELECT id FROM title_stats WHERE name LIKE ?1 || '%' ORDER BY id LIMIT 1"
     );
     if (!stmt || !bind_text(stmt.get(), 1, name_prefix)) {
-        return std::nullopt;   // title_stats 表可能尚未建（旧库）
+        return std::nullopt;    
     }
     if (sqlite3_step(stmt.get()) != SQLITE_ROW) {
         return std::nullopt;
@@ -1052,7 +1052,7 @@ std::optional<MintmarkRecord> OfficialDataRepository::load_mintmark(int item_id)
         "FROM mintmark WHERE id = ?1"
     );
     if (!stmt || !bind_int(stmt.get(), 1, item_id)) {
-        return std::nullopt;   // mintmark 表可能尚未建（旧库）
+        return std::nullopt;    
     }
     if (sqlite3_step(stmt.get()) != SQLITE_ROW) {
         return std::nullopt;
@@ -1072,15 +1072,15 @@ std::optional<MintmarkRecord> OfficialDataRepository::load_mintmark(int item_id)
             out[i] = v[i];
         }
     };
-    // 官方 mintmark 六维序 = [攻, 防, 特攻, 特防, 速, 体]（圣·虚无 effect_des 实测钉死：
-    // "攻击/防御/特防/速度/体力"五项 ↔ max=[55,25,0,25,35,90]——防在 index1、特攻恒 0
-    // 在 index2；圣·元素 max=[55,30,0,30,30,85] 同构印证）。⚠️ 与引擎 NumericalPropertyIndex
-    // 序 [攻,特攻,防,特防,速,体] 不同，此处重排，调用方拿到的统一是引擎序。
-    // extra_json = 官方 2026 改版新增的"附加属性"（全库 342 件 type3 有值）：强化满的
-    // 实际面板 = max + extra。口径对账钉死（2026-09-28 官方面板）：圣战之锋α
-    // max=[55,25,0,25,30,80] + extra=[5,3,0,3,2,2] = [60,28,0,28,32,82]——与游戏内
-    // 刻印加成（攻击 2×60+65=185 等）及 seerinfo 刻印库逐一吻合；漏算 extra 会让
-    // 面板系统性偏低（圣战之锋系列攻 −10、防 −6、体 −4/件）。旧库无此列时 COALESCE 为空。
+     
+     
+     
+     
+     
+     
+     
+     
+     
     std::array<int, 6> raw_arg{}, raw_base{}, raw_max{}, raw_extra{};
     read6(7, raw_arg);
     read6(8, raw_base);
@@ -1106,8 +1106,8 @@ std::optional<BattleItemRecord> OfficialDataRepository::load_battle_item(int ite
         return std::nullopt;
     }
 
-    // hp / pp / remove_mon_stat 保留 NULL 语义（官方 JSON 无该字段 = 无此效果），
-    // 不能 COALESCE 成 0——0 会和"回复 0 点"混淆，也让"带 HP 效果"判定失真。
+     
+     
     Statement stmt(
         db_,
         "SELECT item_id, COALESCE(name, ''), COALESCE(item_type, 0), hp, pp, remove_mon_stat, "
@@ -1116,7 +1116,7 @@ std::optional<BattleItemRecord> OfficialDataRepository::load_battle_item(int ite
         "FROM battle_items WHERE item_id = ?1"
     );
     if (!stmt || !bind_int(stmt.get(), 1, item_id)) {
-        return std::nullopt;   // battle_items 表可能尚未建（旧库）——视为无此物品
+        return std::nullopt;    
     }
     if (sqlite3_step(stmt.get()) != SQLITE_ROW) {
         return std::nullopt;
@@ -1143,7 +1143,7 @@ std::optional<BattleItemRecord> OfficialDataRepository::load_battle_item(int ite
     return record;
 }
 
-// 去除官方富文本标记（[color=#xxx]...[/color]、[sprite name=xxx]、\n 转义）。
+ 
 std::string strip_rich_text(const std::string& raw) {
     std::string out;
     out.reserve(raw.size());
@@ -1181,7 +1181,7 @@ std::optional<SoulMarkDisplayRecord> OfficialDataRepository::load_soul_mark_disp
     if (all.empty()) {
         return std::nullopt;
     }
-    return all.back();   // 多版本取 icon_id 最大（= 当前版本，含神谕版）
+    return all.back();    
 }
 
 std::vector<SoulMarkDisplayRecord> OfficialDataRepository::load_soul_mark_displays_by_monster(
@@ -1203,8 +1203,8 @@ std::vector<SoulMarkDisplayRecord> OfficialDataRepository::load_soul_mark_displa
         return rows;
     }
 
-    // pet_id 是 JSON 数组字符串（如 "[4911]"），必须解析后精确比对，
-    // LIKE 匹配会把 14911 误认成 4911。多行（基础/强化/神谕版本）按 icon_id 升序返回。
+     
+     
     while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
         const std::vector<int> pet_ids = parse_json_int_array(column_text(stmt.get(), 1));
         if (std::find(pet_ids.begin(), pet_ids.end(), monster_id) == pet_ids.end()) {
@@ -1318,7 +1318,7 @@ void OfficialDataRepository::ensure_type_components_cache() const {
     }
     type_components_cache_loaded_ = true;
 
-    // en 名 -> 单属性 id（如 "grass" -> 1）。仅单元素数组为单属性。
+     
     std::unordered_map<std::string, int> name_to_id;
     std::vector<std::pair<int, std::pair<std::string, std::string>>> pending_combined;
 
@@ -1336,8 +1336,8 @@ void OfficialDataRepository::ensure_type_components_cache() const {
         } else if (names.size() == 2) {
             pending_combined.emplace_back(id, std::make_pair(names[0], names[1]));
         } else {
-            // J322 未知属性审计：en 数组长度非法（0 个名字 / >2 个）——这条 type_id
-            // 无法表达组件集合，克制的全组合聚合会静默算错。记账响亮报出。
+             
+             
             type_audit::instance().record(
                 "skill_types.en", id, "",
                 "skill_types id=" + std::to_string(id) + " 的 en 数组长度=" +
@@ -1350,9 +1350,9 @@ void OfficialDataRepository::ensure_type_components_cache() const {
     for (const auto& [id, names] : pending_combined) {
         const auto ait = name_to_id.find(names.first);
         const auto bit = name_to_id.find(names.second);
-        // J322 未知属性审计：复合条目引用的组件名字必须在单属性名集里有归属
-        //（如 "light"→12）。旧实现静默填 0（组件被丢成"空"），聚合与本系判定
-        // 会静默算错——现在记账响亮报出；组件仍填 0 保持容错（报告在启动统一判定）。
+         
+         
+         
         if (ait == name_to_id.end()) {
             type_audit::instance().record(
                 "skill_types.en", id, names.first,
@@ -1391,7 +1391,7 @@ bool OfficialDataRepository::load_elemental_restraints(
         return false;
     }
 
-    // en 名 -> 单属性 id（克制表用 en 名作外键，需映射回 skill_types.id）。
+     
     std::unordered_map<std::string, int> name_to_id;
     {
         Statement stmt(
@@ -1410,9 +1410,9 @@ bool OfficialDataRepository::load_elemental_restraints(
                 name_to_id[names[0]] = id;
             }
         }
-        // J322：单属性名集与映射表共用同一条权威来源（skill_types 单属性行）。
-        // 复合行不进本 name_to_id——types_relation 的外键是单属性 en 名，
-        // 复合名若出现在 types_relation 属数据错误，下面逐行记账。
+         
+         
+         
     }
 
     Statement stmt(
@@ -1431,8 +1431,8 @@ bool OfficialDataRepository::load_elemental_restraints(
         const auto ait = name_to_id.find(attacker);
         const auto dit = name_to_id.find(defender);
         if (ait == name_to_id.end() || dit == name_to_id.end()) {
-            // J322 未知属性审计：克制表引用的名字不在单属性名集——旧实现静默
-            // continue（该格落缺省 1.0，克制动静默错）。现在记账，启动统一响亮报出。
+             
+             
             const std::string src = type_audit::source_of(__FILE__, __LINE__);
             if (ait == name_to_id.end()) {
                 type_audit::instance().record(
@@ -1459,8 +1459,8 @@ bool OfficialDataRepository::load_elemental_restraints(
             defender_id >= static_cast<int>(matrix[static_cast<std::size_t>(attacker_id)].size())) {
             continue;
         }
-        // 直接存官方原始倍率 {0.0 免疫, 0.5 减半, 1.0 普通, 2.0 克制}。
-        // 旧实现压缩成 int 三档把 0.5 减半丢成 0（免疫）→ 半克制伤害归 0 的 bug，已修复。
+         
+         
         matrix[static_cast<std::size_t>(attacker_id)][static_cast<std::size_t>(defender_id)] = multiple;
     }
     return true;
@@ -1479,7 +1479,7 @@ std::string OfficialDataRepository::audit_type_references() const {
     const std::string src = type_audit::source_of(__FILE__, __LINE__);
     auto& ledger = type_audit::instance();
 
-    // ① moves.type_id 全量校验（排除 0 = 无属性哨兵，make_pet/空位合法值）。
+     
     {
         Statement stmt(
             db_,
@@ -1504,7 +1504,7 @@ std::string OfficialDataRepository::audit_type_references() const {
         }
     }
 
-    // ② monsters 属性全量校验（raw_json $.type；0 = 无属性合法值）。
+     
     {
         Statement stmt(
             db_,
@@ -1514,7 +1514,7 @@ std::string OfficialDataRepository::audit_type_references() const {
             "GROUP BY t ORDER BY t"
         );
         if (!stmt) {
-            // 旧库 raw_json 结构缺失等：审计不可用不阻断启动（报告为空）。
+             
             return {};
         }
         while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
@@ -1546,4 +1546,4 @@ void OfficialDataStore::shutdown() {
     repository_.close();
 }
 
-} // namespace official_data
+}  

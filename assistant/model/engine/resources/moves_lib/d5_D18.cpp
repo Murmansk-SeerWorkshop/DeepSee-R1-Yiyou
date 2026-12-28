@@ -1,30 +1,30 @@
-// D 组批产 · D18（2026-09-28，night-3；工单：docs_local/docs/05-任务清单/技能组批产工单.md）
-//
-//   百罗鬼帝 4444 第五技 蔑天行·戾杀 38384 缺失效果五支：
-//     726  下{0}回合若对手先出手，则令对手当回合使用的攻击技能无效（切片 [2]）
-//     820  未击败对手则下{0}回合自身技能先制+{1}（切片 [2,1]）
-//     1843 造成的攻击伤害若高于{0}则{1}%令对手{2}（切片 [250,100,6=害怕]）
-//     2469 消耗自身的鬼祰，每消耗1道自身恢复最大体力的1/4与所有技能1点PP值，
-//          达到4道时为双方进入四杀鬼囹（0 参）
-//     2472 对对方所有精灵附加4点固定伤害，然后对手每有一只精灵未受到此伤害，
-//          本场战斗此伤害额外乘4，最高不超过自身的最大体力（0 参）
-//
-// 实现要点：
-//   · 726：NextRounds(MOVE_RIGHT, 2) 每回合 tick → rule_center_.grant_seal
-//     (SEAL_ATTACK, counts=1, rounds=1, condition=「user 是当回合先手方」)。
-//     条件盔求值在 notify（对手真正用技能时，先手权已定）→ 不白挂不残留（854 同款）；
-//     counts=1 = 每回合至多无效其一次攻击；penetrable=false（条件盔既有分类）。
-//   · 820：AFTER_ACTION 桥（对手存活）→ NextRounds(FIRST_MOVE_RIGHT, 2) tick
-//     preemptive_level += 1（1880/D13 同落点）。
-//   · 1843：AFTER_ACTION 桥读裸伤视图 resolvedDamage（final > 250 且 attackerId=self）
-//     → apply_anomaly_checked(害怕6, 100%)（1679 同款时点：免死检测之后）。
-//   · 2469：消耗 = bailuo::kind_count 全清（lose_kinds，魉→魑反序）；每道 heal(max/4)
-//
-//     词条 514 分别登记双方四回合锁换、禁止附加异常、禁疗与命中效果失效。
-//   · 2472：炸背包——在场宠走 deal_pink_damage(FIXED)（吃护罩/抗性管线），场下宠
-//     直写 hp（背包无盾/罩数据，死宠/消逝不计入"受到"）；未受到的每只使
-//
-//     钳自身最大体力。⚠️ 场下炸伤绕过伤害管线是当前无场下粉伤原语的保守实现（见 finish 备注）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
 #include "../bailuo_runtime.h"
@@ -38,8 +38,8 @@
 namespace {
 
 constexpr int k820PrioBonus = 1;
-constexpr int kSishGuiYinKey = 44442000;   // 四杀鬼囹战场标记（双方共用，绝对失效轮）
-constexpr int k2472MulBase = 44442100;     // + side：2472 战斗级伤害倍率（×4 累乘）
+constexpr int kSishGuiYinKey = 44442000;    
+constexpr int k2472MulBase = 44442100;      
 
 int storage_int(const BattleContext* ctx, int key) {
     if (!ctx) {
@@ -68,7 +68,7 @@ void register_after_action_bridge(BattleContext* ctx, int owner, int effect_id,
     }
 }
 
-// ── 726 下{n}回合若对手先出手 → 无效其当回合攻击技能 ───────────────────────────
+ 
 EffectResult effect_726_round_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 2) {
         return EffectResult::kOk;
@@ -78,7 +78,7 @@ EffectResult effect_726_round_tick(BattleContext* ctx, const EffectArgs& args) {
     if (self < 0 || self > 1 || opp < 0 || opp > 1) {
         return EffectResult::kOk;
     }
-    // 条件在 notify 时求值（先手权已定）：user（被封方）== 当回合先手方。
+     
     auto condition = [opp](BattleContext* c, int user, int, bool) {
         if (!c) {
             return false;
@@ -87,11 +87,11 @@ EffectResult effect_726_round_tick(BattleContext* ctx, const EffectArgs& args) {
         return user == opp && user == first;
     };
     ctx->rule_center_.grant_seal(
-        /*source_owner=*/self, /*source_slot=*/-1, /*source_effect_id=*/726,
-        /*target=*/opp, SealKind::SEAL_ATTACK,
-        /*counts=*/1, /*rounds=*/1,
-        /*penetrable=*/false, /*scope=*/EffectScope::ON_STAGE,
-        /*condition=*/condition, /*source_valid_id=*/0);
+         self,  -1,  726,
+         opp, SealKind::SEAL_ATTACK,
+         1,  1,
+         false,  EffectScope::ON_STAGE,
+         condition,  0);
     return EffectResult::kOk;
 }
 
@@ -110,7 +110,7 @@ EffectResult effect_726_arm_window(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 820 未击败 → 下{n}回合先制+{b} ─────────────────────────────────────────────
+ 
 EffectResult effect_820_prio_window_tick(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 2) {
         return EffectResult::kOk;
@@ -136,15 +136,15 @@ EffectResult effect_820_undeathed_bridge(BattleContext* ctx, const EffectArgs& a
         return EffectResult::kOk;
     }
     if (ctx->getPet(opp).hp <= 0) {
-        return EffectResult::kOk;   // 击败了对手 → 不给
+        return EffectResult::kOk;    
     }
     register_next_rounds_effect(ctx, State::BATTLE_FIRST_MOVE_RIGHT, self, 820, rounds,
                                 {self, bonus}, &effect_820_prio_window_tick);
     return EffectResult::kOk;
 }
 
-// ── 1843 攻击伤害 > 阈值 → 概率令对手异常 ──────────────────────────────────────
-// 伤害在 ATTACK_DAMAGE 才可知 → AFTER_ACTION 桥读 resolvedDamage（1679 同款时点）。
+ 
+ 
 EffectResult effect_1843_after_action(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 5 || !g_core
         || !g_core->apply_anomaly_checked) {
@@ -161,7 +161,7 @@ EffectResult effect_1843_after_action(BattleContext* ctx, const EffectArgs& args
     }
     const DamageSnapshot& dmg = ctx->resolvedDamage;
     if (dmg.attackerId != self || dmg.defenderId != opp || dmg.final <= threshold) {
-        return EffectResult::kOk;   // 没打出高于阈值的攻击伤害
+        return EffectResult::kOk;    
     }
     (void)g_core->apply_anomaly_checked(ctx, opp, anomaly, random_anomaly_duration(),
                                         self, chance, ChanceSource::Skill);
@@ -184,8 +184,8 @@ EffectResult effect_1843_damage_threshold_anomaly(BattleContext* ctx, const Effe
     return EffectResult::kOk;
 }
 
-// ── 2469 消耗鬼祰：每道 max/4 回血 + 全技能 +1 PP；4 道 → 四杀鬼囹标记 ───────────
-// 百罗鬼帝篇 M1-2：本刀结算后消费既有鬼祰，先回复，再自然扣本次 PP。
+ 
+ 
 EffectResult effect_2469_refund(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx || !args.int_args || args.int_count < 2 || !g_core || !g_core->heal_amount
         || !g_core->pp_restore) {
@@ -200,9 +200,9 @@ EffectResult effect_2469_refund(BattleContext* ctx, const EffectArgs& args) {
         ctx->seerRobot[self].elfPets[ctx->on_stage[self]].numericalBase[NumericalPropertyIndex::HP];
     for (int i = 0; i < n; ++i) {
         (void)g_core->heal_amount(ctx, self, self_max / 4);
-        (void)g_core->pp_restore(ctx, self, /*amount=*/1, /*only_empty=*/false);
+        (void)g_core->pp_restore(ctx, self,  1,  false);
     }
-    // effect_des 514：退款完成后，接下来四轮覆盖双方（含强制补位）。
+     
     if (n >= 4) {
         const int start = ctx->roundCount + 1;
         auto& rules = ctx->rule_center_;
@@ -230,7 +230,7 @@ EffectResult effect_2469_consume_guixiao(BattleContext* ctx, const EffectArgs& a
     }
     const int n = bailuo::kind_count(ctx, self);
     if (n <= 0) {
-        return EffectResult::kOk;   // 无鬼祰可消耗
+        return EffectResult::kOk;    
     }
     ctx->event_center_.register_watcher(EventType::EVENT_ATTACK_RESOLVED, self, ctx->roundCount, 1, false,
         [self, n](BattleContext* c, const BattleEvent& e) {
@@ -242,9 +242,9 @@ EffectResult effect_2469_consume_guixiao(BattleContext* ctx, const EffectArgs& a
     return EffectResult::kOk;
 }
 
-// ── 2472 炸背包 ────────────────────────────────────────────────────────────────
+ 
 EffectResult effect_2472_roster_bomb(BattleContext* ctx, const EffectArgs& args) {
-    // 0 参效果：base 固定 4 点（"对对方所有精灵附加4点固定伤害"），args 只带 [owner, opp]。
+     
     constexpr int kBase = 4;
     if (!ctx || !args.int_args || args.int_count < 2 || !g_core
         || !g_core->deal_pink_damage) {
@@ -258,13 +258,13 @@ EffectResult effect_2472_roster_bomb(BattleContext* ctx, const EffectArgs& args)
     }
     int mult = storage_int(ctx, k2472MulBase + self);
     if (mult <= 0) {
-        mult = 1;   // 首次：×1
+        mult = 1;    
     }
     const int self_max =
         ctx->seerRobot[self].elfPets[ctx->on_stage[self]].numericalBase[NumericalPropertyIndex::HP];
     int dmg = base * mult;
     if (dmg > self_max) {
-        dmg = self_max;   // 最高不超过自身的最大体力
+        dmg = self_max;    
     }
     int untouched = 0;
     const int on_stage = ctx->on_stage[opp];
@@ -272,25 +272,25 @@ EffectResult effect_2472_roster_bomb(BattleContext* ctx, const EffectArgs& args)
         ElfPet& pet = ctx->seerRobot[opp].elfPets[slot];
         if (pet.id <= 0) continue;
         if (ctx->is_vanished(opp, slot) || pet.hp <= 0) {
-            ++untouched;   // 消逝/已阵亡：未受到此伤害
+            ++untouched;    
             continue;
         }
         if (slot == on_stage) {
             const int before = pet.hp;
             (void)g_core->deal_pink_damage(ctx, opp, dmg, DamageKind::FIXED, self);
             if (pet.hp >= before) {
-                ++untouched;   // 在场但被护罩/臣服等拦下 → 视为未受到
+                ++untouched;    
             }
             continue;
         }
-        // 百罗篇 M1-3：满律、元神神谕等场下保护统一判定，挡住也计入下一次倍率。
+         
         if (ctx->off_field_stats_protected(opp, slot)) {
             ++untouched;
             continue;
         }
-        pet.hp = pet.hp > dmg ? pet.hp - dmg : 0;   // 背包直写（无盾/罩数据，保守实现）
+        pet.hp = pet.hp > dmg ? pet.hp - dmg : 0;    
     }
-    // 每有一只未受到 → 倍率 ×4（战斗级持久；封顶防溢出）
+     
     for (int i = 0; i < untouched && mult <= (1 << 20); ++i) {
         mult *= 4;
     }
@@ -298,7 +298,7 @@ EffectResult effect_2472_roster_bomb(BattleContext* ctx, const EffectArgs& args)
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
 SKILL_EFFECT(726, effect_726_arm_window);
 SKILL_EFFECT(820, effect_820_undeathed_bridge);

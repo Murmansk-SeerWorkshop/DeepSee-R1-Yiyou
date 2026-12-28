@@ -1,35 +1,35 @@
-// J85 · 受击掷骰族 —— 1195×15（2026-10-03，worktree ../agents/j85）
-//
-// 家族语义（effect_info 官方模板 + 载体切片核对）：
-//
-// 1195（args_num=4）"{0}回合内自身受到攻击{1}%使对手{2}，若未触发则对手受到{3}点
-//   固定伤害"：
-//   - 窗 = InRounds({0}) EVENT_TAKE_DAMAGE 自侧 watcher（J24 153 事件面：
-//     ev.target==self、NORMAL 红伤、amount>0）；
-//   - 掷骰 = apply_anomaly_checked 申报制（{1}%，J3/J14 口径）；"未触发" = 非
-//     SUCCESS/REPLACED_EXISTING/DURATION_EXTENDED 三档（j14_landed 取补——掷歪/
-//     免疫都算）→ fixed_damage(对手, {3})（J70 兜底分叉同款）。
-//   - 实例：极速幻影 25545 [1194,1195,1017]|[4,4,100,19,300]（属性技；1194=反转
-//     自身下降+免降窗，已注册 canglan——空场无下降反转失败=良性）。
-//
-// 动工前置三查（2026-10-03）：①内核 grep 1195 无硬编码 ②effect_meta 无分类牵连
-//   ③moves_lib 全 worktree 并集无注册——真缺口。切片：side_effect 表 arg_count
-//   1195=4 与 effect_info.args_num 一致；15 载体切片自洽（[回合,概率,异常码,固伤]）。
-// 先例：J24 153（TAKE_DAMAGE watcher）、J14（申报制 landed 三档）、J70（兜底分叉）。
-// 场景回归：test/scenario/scenario_1750_taken_roll_fallback.cpp（1750 号段）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
 #include "limited_skill.h"
-#include "add09_carrier.h"
+#include "ade_d43d5761_carrier.h"
 
 #include <abnormal-system/abnormal-types.h>
 
 namespace {
 
-}  // namespace
+}   
 
-// ── 1195 —— {0}回合内自身受到攻击{1}%使对手{2}，未触发→对手受到{3}点固伤 ──
-// int_args = [owner, target, rounds, chance, anomaly, fixed]（args_num=4）。
+ 
+ 
 EffectResult effect_1195_taken_roll_fallback(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1195, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 6, 1195, args,

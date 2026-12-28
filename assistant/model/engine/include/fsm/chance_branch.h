@@ -5,11 +5,11 @@
 #include <functional>
 #include <string>
 
-// Public values returned by LocalBattleControl. None borrow the working battle.
+ 
 struct BattleChanceRecord {
     ChancePoint point;
-    int outcome;      // Candidate ID, not a position in the candidate array.
-    bool enumerated;  // False for a draw sampled naturally by this run.
+    int outcome;       
+    bool enumerated;   
     bool operator==(const BattleChanceRecord&) const = default;
 };
 
@@ -24,8 +24,8 @@ using BattleChanceFilter = std::function<bool(const ChancePoint&)>;
 
 struct BattleChanceOptions {
     std::size_t max_advances = 128;
-    // Empty means enumerate all semantic sites. Otherwise use a pure predicate;
-    // do not call the controller from it. Unselected sites still draw normally.
+     
+     
     BattleChanceFilter filter;
 };
 

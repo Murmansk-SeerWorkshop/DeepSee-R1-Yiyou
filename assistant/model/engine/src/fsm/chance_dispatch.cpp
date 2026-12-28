@@ -149,7 +149,7 @@ Attempt<BattleCloneBranch, EngineFailure> replay_input(const BattleCloneBranch& 
         return {nullptr, false, reason, std::move(error), {}};
     };
     std::string error;
-    auto battle = source.clone(error); // Independent state at the exact decision or handler entry.
+    auto battle = source.clone(error);  
     if (!battle) return fail(EngineFailure::UnsafePause, std::move(error));
     auto& ctx = battle->context();
     ReplayScope replay(ctx, &tape);
@@ -171,8 +171,8 @@ Attempt<BattleCloneBranch, EngineFailure> replay_input(const BattleCloneBranch& 
 
     if (input) {
         const auto [player, action, index] = *input;
-        // The second joint input can reach move-right. The first input (and a
-        // death replacement) uses the normal stop at the next input boundary.
+         
+         
         const bool stops_before_move_right = ctx.currentState == State::OPERATION_CHOOSE_SKILL_MEDICAMENT &&
             player >= 0 && player < 2 && ctx.operation_collected[1 - player];
         const auto accepted = check([&] {

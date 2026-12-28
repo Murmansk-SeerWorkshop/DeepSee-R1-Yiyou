@@ -93,7 +93,7 @@ int DynamicLibraryLoader::loadFromDirectory(const std::string& dir_path,
             if (filename == "." || filename == "..") {
                 continue;
             }
-            // Check if file has the desired extension
+             
             if (extension.empty() ||
                 (filename.size() >= extension.size() &&
                  filename.compare(filename.size() - extension.size(),
@@ -114,13 +114,13 @@ int DynamicLibraryLoader::loadFromDirectory(const std::string& dir_path,
 }
 
 DynamicLibrary* DynamicLibraryLoader::findLibraryWithSymbol(const char* symbol_name) {
-    // Check cache first
+     
     auto it = symbol_to_library_.find(symbol_name);
     if (it != symbol_to_library_.end()) {
         return it->second;
     }
 
-    // Search all libraries
+     
     for (auto& lib : libraries_) {
         if (lib.hasSymbol(symbol_name)) {
             DynamicLibrary* ptr = &lib;

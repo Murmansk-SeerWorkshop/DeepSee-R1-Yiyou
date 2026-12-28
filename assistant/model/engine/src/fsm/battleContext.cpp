@@ -1,6 +1,6 @@
-#include <effects/add11_anomaly.h>
+#include <effects/ade_c1f66584_anomaly.h>
 #include <effects/duel_defeat.h>
-#include <primitives/add02_skill_heal.h>
+#include <primitives/ade_fa7053b3_skill_heal.h>
 #include <fsm/battleContext.h>
 #include <effects/display_registry.h>
 #include <fsm/battleFsm.h>
@@ -84,10 +84,10 @@ const TimedBucket& bucket_for(const BattleContext* ctx, EffectContainer containe
     return ctx->skills_effects;
 }
 
-// 时点桶的执行逻辑已移入 TimedBucket::execute_at（src/effects/timed_bucket.cpp）。
+ 
 
-constexpr std::uint32_t kMaxChanceWeight = 2147483646u; // Size of the nonzero MINSTD cycle.
-// Legacy modulo includes the zero ticket emitted by some seeds and may use the full domain.
+constexpr std::uint32_t kMaxChanceWeight = 2147483646u;  
+ 
 constexpr std::uint32_t kMaxLegacyRangeWidth = kMaxChanceWeight + 1;
 
 std::uint32_t range_width(int low, int high) {
@@ -102,7 +102,7 @@ std::array<ChanceOption, 2> percent_options(int percent) {
             ChanceOption{0, static_cast<std::uint32_t>(100 - percent)}};
 }
 
-} // namespace
+}  
 
 std::uint32_t BattleContext::draw_chance_ticket(ChanceTicket ticket) noexcept {
     if (auto& replay = binary_chance_replay) {
@@ -196,7 +196,7 @@ int BattleContext::choose_weighted_impl(std::span<const ChanceOption> options, C
         const auto [id, weight] = options[i];
         if (reject_disabled && weight > 1)
             throw std::invalid_argument("rejection slots must be enabled or disabled");
-        // Sites have small candidate lists; no hash set/allocation on the ordinary path.
+         
         for (std::size_t j = 0; j < i; ++j)
             if (options[j].id == id) throw std::invalid_argument("duplicate chance option ID");
         if (weight > max_total - total) throw std::invalid_argument("chance weight total exceeds RNG range");
@@ -208,7 +208,7 @@ int BattleContext::choose_weighted_impl(std::span<const ChanceOption> options, C
     }
     if (positive == 0) throw std::invalid_argument("chance site needs a positive-weight option");
     auto* replay = site && binary_chance_replay ? &*binary_chance_replay : nullptr;
-    // Count only draws performed here, not draws a resolver or effect makes separately.
+     
     const auto ticket_kind = site ? ChanceTicket::Semantic : ChanceTicket::SampleOnly;
     const auto next_ticket = [&]() noexcept { return draw_chance_ticket(ticket_kind); };
     const auto sample_ticket = [&](std::span<const ChanceOption> candidates) -> std::uint32_t {
@@ -225,7 +225,7 @@ int BattleContext::choose_weighted_impl(std::span<const ChanceOption> options, C
         return r % total;
     };
     if (positive == 1) {
-        if (reject_disabled) (void)sample_ticket(options); // The old full pool can still reject a ticket.
+        if (reject_disabled) (void)sample_ticket(options);  
         else if (singleton == ChanceSingleton::ConsumeDraw) (void)next_ticket();
         return sole_id;
     }
@@ -239,7 +239,7 @@ int BattleContext::choose_weighted_impl(std::span<const ChanceOption> options, C
         }
         throw std::logic_error("validated chance intervals do not cover the draw");
     };
-    // A native two-slot choice is not a bool, even if its IDs happen to be 0 and 1.
+     
     const bool legacy_binary = replay && site->kind == ChanceSiteKind::ParsedPercent &&
                                options.size() == 2 && options[0].id == 1 && options[1].id == 0 &&
                                total == 100 && static_cast<int>(options[0].weight) == site->percent;
@@ -248,7 +248,7 @@ int BattleContext::choose_weighted_impl(std::span<const ChanceOption> options, C
         site->state = currentState;
         site->draw = draw;
         site->range.reset();
-        // Snapshot only on replay. The input span may itself refer to site->options.
+         
         site->options = std::vector<ChanceOption>(options.begin(), options.end());
 
         int forced;
@@ -269,7 +269,7 @@ int BattleContext::choose_weighted_impl(std::span<const ChanceOption> options, C
         }
         for (auto option : site->options) {
             if (option.id == forced && option.weight != 0) {
-                (void)sample_ticket(site->options);  // Match even the natural path's rejected tickets.
+                (void)sample_ticket(site->options);   
                 return forced;
             }
         }
@@ -325,8 +325,8 @@ BattleContext::BattleContext(IControlBlock* control_block, const SeerRobot robot
                              bool pvp_battle, std::optional<unsigned int> seed)
     : BattleContext(control_block, robots, SbsRng(seed ? *seed : static_cast<unsigned int>(sbs_rand_state()))) {
     is_pvp_battle = pvp_battle;
-    // 装备/套装静态数据：穿戴清单从机器人原样拷入，激活套装与数值加成在此一次算定
-    // （战斗中只读）。空穿戴清单不触 DB（场景测试/旧协议零开销）。
+     
+     
     for (int side = 0; side < 2; ++side) {
         worn_equipment[side] = robots[side].equip_item_ids;
         if (!worn_equipment[side].empty()) {
@@ -340,13 +340,13 @@ BattleContext::~BattleContext() {
 }
 
 void BattleContext::init_battle() {
-    // 初始化逻辑
+     
     on_stage[0] = 0;
     on_stage[1] = 0;
-    // 登场特性槽：首发两只的特性从 pet 数据拷入 context（查询/行为函数读槽）
+     
     sync_on_stage_trait(0);
     sync_on_stage_trait(1);
-    elf_element_view_bound_slot[0] = -1;  // 首回合 sync 时从 pet.elementalAttributes 基线系别
+    elf_element_view_bound_slot[0] = -1;   
     elf_element_view_bound_slot[1] = -1;
     clear_all_on_stage_abnormal_statuses();
     reset_operation_collection();
@@ -362,13 +362,13 @@ void BattleContext::init_battle() {
     install_default_damage_floor();
     pink_damage_pipeline_.clear();
     install_default_pink_mitigation();
-    // ⚠️ 必须排在 `pink_damage_pipeline_.clear()` **之后**：本函数也往粉伤管线注册
-    //    （星哲 34 的增粉），放在 clear 之前会被整条清掉——红伤侧不受影响（那边没有 clear）。
-    install_default_abnormal_mods();   // 异常状态自带的增/减伤与增粉（2026-09-18）
+     
+     
+    install_default_abnormal_mods();    
     install_common_trait_effects(this);
-    // 死亡归因初值 -1（"无来源"）。不能靠零初始化：0 是合法方 id，会被误读成"第 0 方击杀"。
-    // clearAllEffects 也复位它（连续对局复用同一 context 的场景）。落血记录一并复位。
-    // 低段抗性惩罚一并清零（曝印记线：印记插件负责战斗中写，这里只管对局复位）。
+     
+     
+     
     for (int side = 0; side < 2; ++side) {
         for (int slot = 0; slot < 6; ++slot) {
             last_damage_actor[side][slot] = -1;
@@ -376,20 +376,20 @@ void BattleContext::init_battle() {
             anomaly_resist_low_penalty[side][slot] = 0;
         }
     }
-    // 套装激活（2026-09-19 套装线接手收口）：把 active_suits 的程序展开为套装桶的
-    // TEAM 常驻条目（全队、整场、不可抹除/屏蔽）。放在全部 install_* 之后：
-    // 套装条目不经 clear/reset（只有 clearAllEffects 清，见 suit_effects 注释），
-    // 位置只影响"和默认管线安装的相对序"——套装条目按 trigger_state 进桶，
-    // 与 install_* 注册的默认管线节点各占各的桶位，无覆盖关系。
-    // ⚠️ 空穿戴清单时 active_suits 为空 → 本调用零开销（Suit 构造都不发生）。
+     
+     
+     
+     
+     
+     
     activate_suits();
 
-    // ── 携带类效果扫描（2026-09-19 迁入 init_battle，用户拍板"更早的 init 阶段更保险"）──
-    // "携带此技能时魂印/专属特性…"族：loadSkills 装槽时已把 (effect_id, fn) 装进
-    // Skills::carryEffects（加载期识别），这里只读槽位执行——授予改写票等（典型载荷
-    // ANOMALY_POOL_MOD / 魂印参数改写票，见台账"携带类技能强化"行）。
-    // ⚠️ 每场战斗只扫一次（BattleContext 构造期）；技能替换后的重扫待做。
-    // 不按存活过滤：携带是 loadout 事实，效果体自判（需要宿主存活的自查）。
+     
+     
+     
+     
+     
+     
     for (int side = 0; side < 2; ++side) {
         for (int slot = 0; slot < 6; ++slot) {
             ElfPet& carry_pet = seerRobot[side].elfPets[slot];
@@ -402,15 +402,15 @@ void BattleContext::init_battle() {
         }
     }
 
-    // ── 战前魂印补丁（两时段，2026-09-19）──
-    // 快照段（PANEL_SNAPSHOT）：任何魂印面板修改之前，原始面板上做一次性判定（极战·
-    // 阿尔斯兰的"攻击高于对手"族），结果自存 pet.soulmark_storage，后续时点直读。
-    // 修改段（STAT_MODIFY）：快照段全部跑完后按注册序执行面板改写（无为觉者减半、
-    // 卫岳双防改写族）——先执行的改写会被后执行的看到。
-    // 两个注册表都扫：soul_plugin 的 flush 落 SoulMarkManager（soul_lib 通道），
-    // EffectFactory 收核心侧/其他库的手动注册（086 携带先例同款）。每时段先
-    // SoulMarkManager 后 EffectFactory——插件库先加载，其补丁先注册先执行。
-    // 两段都放在携带扫描之后：改写票（loadout 层）先就位，魂印补丁（面板层）后落笔。
+     
+     
+     
+     
+     
+     
+     
+     
+     
     SoulMarkManager::getInstance().run_pre_battle_patches(this, PreBattlePhase::PANEL_SNAPSHOT);
     EffectFactory::getInstance().run_pre_battle_patches(this, PreBattlePhase::PANEL_SNAPSHOT);
     SoulMarkManager::getInstance().run_pre_battle_patches(this, PreBattlePhase::STAT_MODIFY);
@@ -419,12 +419,12 @@ void BattleContext::init_battle() {
 
 void BattleContext::install_default_pink_mitigation() {
     for (int owner = 0; owner < 2; ++owner) {
-        // 粉伤免减只从"承受方"桶读。run 每阶段按 {actor, target} 各走一趟，
-        // 因此回调里用 resolvedPink.target 判断当前桶 owner 是否为承受方。
-        //
-        // ① RESIST：**抗性免减粉伤** —— 链条第一位（流程图最左）。
-        // ⚠️ 取整：剩余量 `伤害量×(100−抗性)/100` 舍去小数，后面每层减粉同此（派单 42，照 seer-fight-lab
-        //    `simulator/resistance.mjs` applyDamageResistance；极渊DS-001 篇实机 997→699 扣 298 与之相符）。
+         
+         
+         
+         
+         
+         
         register_default_pink_effect(
             PinkDamagePhase::RESIST,
             owner,
@@ -442,16 +442,16 @@ void BattleContext::install_default_pink_mitigation() {
                 if (r.final <= 0) {
                     return;
                 }
-                // 抗性按来源分型：FIXED 走固定抗性、百分比走百分比抗性（官方：暴击/固定/百分比）。
-                // ⚠️ 读的是 ws **有效视图**而非 pet 本体——临时 buff 可修改抗性，
-                //    视图基线由 sync_damage_resist_view 在回合开始/换宠重基。
-                // ★ 三档读取（2026-11-22 三层模型，用户定稿）：
-                //   ① SP④（kPierceResistBoost）→ base 底层（"无视抗性提升"= 回落本体）；
-                //   ② 星皇之怒二段（ws.ignore_top_resist[actor]）→ base+mid 中层以下
-                //     （官方观测推断：本体未开抗性 + 天尊buff 仍受二段粉伤 → 二段忽略
-                //     **最上层**；旗标生命周期归星皇效果，本批只建查询口——
-                //     pink_damage_pipeline.h:113 挂账）；
-                //   ③ 常态 → eff（三层合成）。
+                 
+                 
+                 
+                 
+                 
+                 
+                 
+                 
+                 
+                 
                 const bool resist_pierced =
                     r.actor >= 0 && r.actor <= 1
                     && ctx->rule_center_.has_attach_pierce(ctx, r.actor, kPierceResistBoost,
@@ -474,8 +474,8 @@ void BattleContext::install_default_pink_mitigation() {
                 }
                 if (resist_pct > 0 && ctx->event_center_.has_watchers(EventType::EVENT_RESISTANCE_TRIGGERED))
                     ctx->event_center_.emit({EventType::EVENT_RESISTANCE_TRIGGERED,r.actor,r.target,resist_pct});
-                //
-                // 竞技固定与百分比粉伤均舍去减免量的小数。
+                 
+                 
                 if (ctx->is_pvp_battle)
                     r.final -= static_cast<int>(r.final * static_cast<long long>(resist_pct) / 100);
                 else
@@ -484,14 +484,14 @@ void BattleContext::install_default_pink_mitigation() {
                     r.final = 0;
                 }
             }, BattleCallbackCopy::Audited);
-        // ② IMMUNE：**免疫粉伤 / 免疫并反弹粉伤** —— 排在抗性**之后**（流程图第二个框）。
-        //    ★ **免粉与"挡伤"走同一条路**（用户 2026-09-15 口径）：同一个 RuleCenter 免疫票据
-        //      （`ImmunityType::PINK_DAMAGE`）、同一个 `is_immune` / `consume_immune` 消费点，
-        //      与红伤 BLOCK 阶段的"次数型免伤"完全同构——不再另设 `pink_immune` 裸 bool。
-        //    ★ **次数型免粉只挡一段**：多段粉 = N 次独立结算 → 只消费掉票据的 1 次，
-        //      其余各段照常落到本体。窗口型/永久型（counts=0）则每段都查、每段都免。
-        //    ⚠️ 免疫与"抗性 100% / 效果减粉"在下游检测里**不做区分**（都只是把 final 削到 0）。
-        //    ⚠️ 「免疫并**反弹**粉伤」**未做**——反弹量应取抗性后的值（即此刻的 final）。
+         
+         
+         
+         
+         
+         
+         
+         
         register_default_pink_effect(
             PinkDamagePhase::IMMUNE,
             owner,
@@ -509,13 +509,13 @@ void BattleContext::install_default_pink_mitigation() {
                 if (r.final <= 0) {
                     return;
                 }
-                // ★ ATTACH_PIERCE（2026-11-22 圣光灵神SP 2567④免粉穿透）：施加方持免粉位
-                //   凭证 → 免粉票**本段不查不消费**，伤害照落本体。多段粉是 N 次独立结算
-                //   → 每段各自判穿透（与次数型免粉"只挡一段"同构）。与格劳瑞 ARMOR_SUPPRESS
-                //   盔遮蔽同型（持有方让对方防御票本段不触发），作用对象/时点不同。
-                //   ⚠️ 「免疫并反弹粉伤」未实现（见下注）：反弹量=免疫量，被穿后无量不弹
-                //   （语料 post497"无法附加免疫量的反弹粉"）——落地时反弹半边读本次免疫量，
-                //   本穿透路径无需特判。
+                 
+                 
+                 
+                 
+                 
+                 
+                 
                 if (r.actor >= 0 && r.actor <= 1
                     && ctx->rule_center_.has_attach_pierce(ctx, r.actor, kPiercePink,
                                                            ctx->roundCount)) {
@@ -527,9 +527,9 @@ void BattleContext::install_default_pink_mitigation() {
                     return;
                 }
                 ctx->consume_immune(r.target, immunity, ctx->currentState);
-                // 伤害类免疫成功事件（T5b 2026-10-21）：只在免疫票命中时发——
-                // 4830 鲨鱼辣椒「对手免疫固定伤害则消除回合类」的检测点。
-                //（红伤侧同款见 BLOCK 相；与 EVENT_ATTACK_BLOCKED 的分工见事件注释。）
+                 
+                 
+                 
                 {
                     BattleEvent ev{EventType::EVENT_DAMAGE_IMMUNED, r.actor, r.target,
                                    r.final, static_cast<int>(ctx->currentState)};
@@ -540,8 +540,8 @@ void BattleContext::install_default_pink_mitigation() {
                 }
                 r.final = 0;
             }, BattleCallbackCopy::Audited);
-        // ③ REDUCE_EXTRA：**百分比免减粉伤**（技能特效 + 魂印特效共用本阶段，乘法连乘）。
-        //    排在抗性之后——L463 的乘算链 `×(1−抗性免减)×(1−技能特效免减)×(1−魂印特效免减)`。
+         
+         
         register_default_pink_effect(
             PinkDamagePhase::REDUCE_EXTRA,
             owner,
@@ -561,26 +561,26 @@ void BattleContext::install_default_pink_mitigation() {
                     r.final = 0;
                 }
             }, BattleCallbackCopy::Audited);
-        // 从这里开始接下来应该是：粉伤提升n% -> 粉转护罩检测点（目前没有这个效果要实现但是最好留着这个阶段） -> 粉转真（未受到粉伤）检测点 -> 消费护罩 -> 粉转真（免疫粉伤）检测点 -> 最终粉伤
-        // 然后在抗性过后，后面的区间一直到最终粉伤都是星皇之怒二段无视的区间，也就是只用经过抗性减免就可以直接得到最终粉伤
-        // ⑤ PINK_TO_HOOD：**粉转护罩 检测点**（挂在"粉伤提升 n%"之后、护罩之前）。
-        //    ⚠️ **暂无生产者**——阶段先留着（用户 2026-09-15：目前没有这个效果要实现，但阶段要占位）。
-        //       要接的时候：把本段转成护罩（`to_hood`）+ 终止后续（护罩不再吃这段）。
-        //
-        // ⑥ PINK_TO_TRUE_IMMUNE：**粉转真（免疫粉伤）检测点** —— 挂在**护罩之前**。
-        //    ⚠️ **引擎不注册默认回调**（用户 2026-09-15 口径）：粉伤是**即时结算**的，
-        //       谁的效果谁在 `deal_pink_damage` 返回后直接读 `ctx->resolvedPink` 就能判
-        //       （`final <= 0 && absorbed == 0` = 被免疫/免减挡下），或往本阶段注册一条
-        //       带自己条件的条目。曾经这里有一个 `ctx->pink_to_true[2]` 全局 bool——
-        //       那会把一个效果附带的粉转真串给下一个无关的粉伤效果，已删。
-        //    ⚠️ 因为检测点在护罩之前，这里转出的真伤**不消耗护罩**（真伤直通护盾/护罩）。
-        //
-        // ⑦ CAP：上限/锁伤（沧岚 2343「不超过此护盾的数值」）——**非流程图节点**，
-        //    是本引擎为"受到的粉伤不超过X"一族留的槽；位置（护罩之前）待实测确认。
-        //
-        // ⑧ HOOD：**护罩免减粉伤**——**消费护罩**（流程图：算完抗性/免减/增粉/转护罩才扣护罩）。
-        //    记 absorbed 供"护罩算不算受到伤害"判定；破罩发 EVENT_SHIELD_BROKEN。
-        //    ⚠️ **扣体力不在这里**：管线只把值定形，扣血由 deal_damage 在管线之后统一做。
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
         register_default_pink_effect(
             PinkDamagePhase::HOOD,
             owner,
@@ -598,7 +598,7 @@ void BattleContext::install_default_pink_mitigation() {
                 if (r.final <= 0) {
                     return;
                 }
-                // 攻击方可设 ws.ignore_shield[actor] 使本次伤害无视护盾/护罩响应（如无极圣武魂印）。
+                 
                 const int actor = r.actor;
                 if (actor >= 0 && actor <= 1 && ctx->ws.ignore_shield[actor]) {
                     return;
@@ -608,36 +608,36 @@ void BattleContext::install_default_pink_mitigation() {
                 r.absorbed += r.final - remaining;
                 r.final = remaining;
                 if (broken > 0) {
-                    // 同一事件兼容已有监听者。粉伤击破的是护罩，护盾专属效果据此排除。
+                     
                     BattleEvent broken_hood{EventType::EVENT_SHIELD_BROKEN, actor, r.target};
                     broken_hood.damage_kind = static_cast<int>(
                         r.tier == PinkDamageTier::FIXED ? DamageKind::FIXED : DamageKind::PERCENT_VALUE);
                     ctx->event_center_.emit(broken_hood);
                 }
             }, BattleCallbackCopy::Audited);
-        // ⑨ PINK_TO_TRUE_UNHARMED：**粉转真（未受到粉伤）检测点** —— 挂在**护罩之后**。
-        //    ★ 位置不能提前：要判"有没有受到粉伤"，必须等护罩消费完（护罩吃光 → 没落到本体）。
-        //    ★ 这是个**给效果挂**的检测点（免粉补偿一族，L338 三类）：
-        //      · 只看体力有没有降（类1）→ 本段此刻 `final <= 0` 即"没受到"，效果自行决定补什么；
-        //      · 连护罩一起看（类2）→ 读 `r.absorbed`；
-        //      · "体力变化 < n 点则触发"（类3）→ 读 `r.final`。
-        //    ⚠️ 引擎自身**不在这里做任何事**——这里只是给效果留的挂钩；"免疫粉伤型"（见 ⑥）
-        //       与"未受到粉伤型"是两条不同的判据，别混成一个开关。
-        //    ⚠️ 此刻**体力还没扣**（扣血在管线之后）——要按"实际掉血"判的效果请挂
-        //       `EVENT_TAKE_PINK_DAMAGE`（它只在真的扣到本体时才发）。
-        //
-        // ⑩ FINAL：**本次最终受到的粉伤**（终点读点）。
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
+         
     }
 }
 
 void BattleContext::install_default_damage_reduction() {
     for (int owner = 0; owner < 2; ++owner) {
-        // 减伤只从"防御方"的槽位读取。管线会先后走攻击方/防御方两个桶，
-        // 因此回调里用 resolvedDamage.defenderId 判断当前桶 owner 是否为防御方，是才施加。
-        // MITIGATE 类别 → 可被 damage_suppress_mask 抑制（如沧岚"挡伤失效"）。
-        //
-        // ① REDUCE_FLAT：**点数减伤**——官方减伤区顺序的第一位（L402「点数减伤——百分比减伤」）。
-        //    先在裸伤上扣点数，再算百分比，与"反序"结果不同（(base-30)×0.5 vs base×0.5-30）。
+         
+         
+         
+         
+         
+         
         register_default_damage_effect(
             DamagePhase::REDUCE_FLAT,
             owner,
@@ -659,8 +659,8 @@ void BattleContext::install_default_damage_reduction() {
                 }
                 ctx->resolvedDamage.final = std::max(0, ctx->resolvedDamage.final - flat_sum);
             }, BattleCallbackCopy::Audited);
-        // ② REDUCE_PCT：**百分比减伤**——加算槽求和（钳 100；2026-09-20 口径：叠加超 100% 修正为\n        //    100%——红伤归零，而不是整段减伤失效）
-        //    + 乘算槽逐条连乘。合成与取整在 DamageSnapshot::reduce_general / reduce_extra。
+         
+         
         register_default_damage_effect(
             DamagePhase::REDUCE_PCT,
             owner,
@@ -687,18 +687,18 @@ void BattleContext::install_default_damage_reduction() {
     }
 }
 
-// 链首受击快照（GUARD_DETECT 阶段）——把"增伤前"的伤害值记进 ws，供「受高伤/受低伤」一族魂印读。
-//
-// 为什么需要它（而不是让插件自己在攻击时点的桶里读 `resolvedDamage`）：
-//   攻击伤害时点（`BATTLE_*_ATTACK_DAMAGE`）的桶**只跑当回合 mover 那一侧** ——
-//   犀牛作为防守方、自己不是 mover 时根本不执行（谱尼虚无的注释早就点过这个坑）。
-//   而伤害管线是双方都走的（每阶段先攻击方桶、再防守方桶），所以 GUARD_DETECT 挂在管线上
-//   对"防守方"天然生效，且位置就在**增伤之前**（链首）。
-//
-// 为什么必须是"增伤前"：官方时点链是「犀牛魂印—通用增伤—693增伤—保底伤害—护盾」。
-//   693 增伤（AMP_EXTRA）落在犀牛检测**之后** → 它把实际伤害顶过 350 时犀牛看不到
-//   —— 这就是「693 增伤乱穿犀牛」（检测早于增伤）。
-// DETECT 类别 → 吃 `damage_suppress_mask`（"挡伤失效"也该废掉受高伤检测）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 void BattleContext::install_default_damage_guard_detect() {
     for (int owner = 0; owner < 2; ++owner) {
         register_default_damage_effect(
@@ -712,7 +712,7 @@ void BattleContext::install_default_damage_guard_detect() {
                 const DamageSnapshot& damage = ctx->resolvedDamage;
                 const int defender = damage.defenderId;
                 if (defender < 0 || defender > 1 || bucket_owner != defender) {
-                    return;   // 只记"我是本次攻击的防守方"的那一趟
+                    return;    
                 }
                 const bool red = damage.isRed && damage.final > 0;
                 ctx->ws.guard_detect_damage[defender] = red ? damage.final : 0;
@@ -721,11 +721,11 @@ void BattleContext::install_default_damage_guard_detect() {
     }
 }
 
-// 非通用增伤（乘法通道）——官方 L352：「通用增伤……**所有的通用增伤加法计算，
-// 而非通用增伤全部乘法计算**」。措辞判据是"**额外**提升X%"（如 693 圣光吟诵）。
-// 单独一个阶段（AMP_EXTRA）且排在通用增伤（AMP）之后——这正是"693 增伤乱穿犀牛"的结构：
-// 犀牛的受高伤检测在链首（GUARD_DETECT），之后才被 693 抬起来的伤害它看不到。
-// AMP 类别 → **不被** damage_suppress_mask 抑制（增伤不是"挡伤"）。
+ 
+ 
+ 
+ 
+ 
 void BattleContext::install_default_damage_amp_extra() {
     for (int owner = 0; owner < 2; ++owner) {
         register_default_damage_effect(
@@ -758,29 +758,29 @@ void BattleContext::install_default_damage_amp_extra() {
     }
 }
 
-// ── 异常状态自带的伤害/回复修正（2026-09-18）────────────────────────────────
-//
-// 官方 effect_des kind=2 的逐条文本驱动。**全部用"常驻管线条目 + 回调里实时查异常"**：
-// 异常状态**不是回合类效果** —— `abnormal_status_end_round` 在 context、不参与断回合、
-// 也没有"每回合重写"的注册点，所以**绝不能**写 `ws.damage_add_pct` 那类回合槽
-// （ws 每回合 `memset` 清 0 → 会退化成"只在施加那回合生效"的静默失败，
-//   见 battleWorkspace.h 的字段表）。放在这里的条目是 TEAM 绑定的，换宠不作废。
-//
-// 阶段归属判据（与 693/犀牛那套同源，官方 L352）：
-//   · 原文**没有**"额外"二字 → 通用通道（增伤 AMP / 减伤 REDUCE_PCT）
-//   · 原文**有**"额外"二字   → 非通用（乘法）通道 AMP_EXTRA
-//
-// 清单（原文见 abnormal-types.h 或数据库 effect_des.kind=2）：
-//   14 狂暴    「造成的攻击伤害翻倍」              → AMP_EXTRA 攻击方 ×2（独立乘）
-//   33 星赐    「造成的攻击伤害提升30%」            → AMP 攻击方 +30
-//   26 虚弱诅咒「造成的攻击伤害额外降低50%」        → AMP_EXTRA 攻击方 -50
-//   25 致命诅咒「受到的攻击伤害额外提升50%」        → AMP_EXTRA 承受方 +50
-//   11 衰弱    「按衰弱回合数受到攻击伤害额外提升 25/50/100/250/500%」→ REDUCE_TRAIT 承受方，先于坚硬
-//   12 山神守护「每回合**对手**受到的攻击伤害减少80%」→ REDUCE_PCT 承受方（查对面）
-//   34 星哲    「造成的**固定伤害、百分比伤害**提升30%」→ 粉伤 AMP
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 void BattleContext::install_default_abnormal_mods() {
     for (int owner = 0; owner < 2; ++owner) {
-        // ① AMP·攻击方：星赐（+30%）
+         
         register_default_damage_effect(
             DamagePhase::AMP, owner, DamageEffectCategory::AMP,
             [](BattleContext* ctx, int bucket_owner) {
@@ -793,18 +793,18 @@ void BattleContext::install_default_abnormal_mods() {
                     return;
                 }
                 int pct = 0;
-                if (add11::anomaly_effect(ctx, bucket_owner,
+                if (ade_c1f66584::anomaly_effect(ctx, bucket_owner,
                         static_cast<int>(AbnormalStatusId::StarBlessing))) {
                     pct += 30;
                 }
                 if (pct == 0) {
-                    return;   // 无异常 → 零行为（不碰 ws.damage_add_pct 那条既有通道）
+                    return;    
                 }
                 d.addPct += pct;
                 d.final = checked_pct_mul(d.final, pct, "battleContext 异常增伤");
             }, BattleCallbackCopy::Audited);
 
-        // ② AMP_EXTRA·攻击方：虚弱诅咒（造成的攻击伤害额外降低50%）/ 狂暴（翻倍）
+         
         register_default_damage_effect(
             DamagePhase::AMP_EXTRA, owner, DamageEffectCategory::AMP,
             [](BattleContext* ctx, int bucket_owner) {
@@ -816,17 +816,17 @@ void BattleContext::install_default_abnormal_mods() {
                     || d.final <= 0) {
                     return;
                 }
-                if (add11::anomaly_effect(ctx, bucket_owner,
+                if (ade_c1f66584::anomaly_effect(ctx, bucket_owner,
                         static_cast<int>(AbnormalStatusId::WeaknessCurse))) {
                     d.final = d.final * 50 / 100;
                 }
-                if (add11::anomaly_effect(ctx, bucket_owner,
+                if (ade_c1f66584::anomaly_effect(ctx, bucket_owner,
                         static_cast<int>(AbnormalStatusId::Berserk))) {
                     d.final = checked_pct_mul(d.final, 100, "battleContext 狂暴翻倍");
                 }
             }, BattleCallbackCopy::Audited);
 
-        // ③ AMP_EXTRA·承受方：致命诅咒（受到攻击伤害额外 +50%）
+         
         register_default_damage_effect(
             DamagePhase::AMP_EXTRA, owner, DamageEffectCategory::AMP,
             [](BattleContext* ctx, int bucket_owner) {
@@ -838,14 +838,14 @@ void BattleContext::install_default_abnormal_mods() {
                     || !d.isRed || d.final <= 0) {
                     return;
                 }
-                if (add11::anomaly_effect(ctx, bucket_owner,
+                if (ade_c1f66584::anomaly_effect(ctx, bucket_owner,
                         static_cast<int>(AbnormalStatusId::DeathCurse))) {
-                    d.final = d.final * 150 / 100;   // 额外 +50%
+                    d.final = d.final * 150 / 100;    
                 }
             }, BattleCallbackCopy::Audited);
 
-        // ③b REDUCE_TRAIT·承受方：衰弱（按回合数 +25%~500%）。与坚硬同阶段、先注册先算
-        //     （《时点一览》5.1 第4、5项：衰弱增伤 → 坚硬，都在受高伤检测和增伤区之前）。
+         
+         
         register_default_damage_effect(
             DamagePhase::REDUCE_TRAIT, owner, DamageEffectCategory::AMP,
             [](BattleContext* ctx, int bucket_owner) {
@@ -858,11 +858,11 @@ void BattleContext::install_default_abnormal_mods() {
                     return;
                 }
                 const int weakness = static_cast<int>(AbnormalStatusId::Weakness);
-                if (add11::anomaly_effect(ctx, bucket_owner, weakness)) {
-                    // 官方 11：「若衰弱的**回合数**为 1/2/3/4/5 及以上，则受到的攻击伤害
-                    // 额外提升 25%/50%/100%/250%/500%」。语料 idx=119「**衰弱层数取决于衰弱回合数**」
-                    // → 层数 = 异常图标上显示的剩余回合数（`end - roundCount`，clamp 1..5）。
-                    // ⚠️ 口径**待实测**：另一种读法是"施加以来的第几个回合"，两者在长时长衰弱上不同。
+                if (ade_c1f66584::anomaly_effect(ctx, bucket_owner, weakness)) {
+                     
+                     
+                     
+                     
                     const int remaining = ctx->get_abnormal_status_end_round(bucket_owner, weakness)
                                         - ctx->roundCount;
                     static constexpr int kWeaknessPct[5] = {25, 50, 100, 250, 500};
@@ -871,9 +871,9 @@ void BattleContext::install_default_abnormal_mods() {
                 }
             }, BattleCallbackCopy::Audited);
 
-        // ④ REDUCE_PCT·承受方：山神守护（"每回合**对手**受到的攻击伤害减少80%"）
-        //    ⚠️ 判定方是**对面**：山神守护挂在 A 身上时，减伤落在 B 的受击上。
-        //    减伤区 → MITIGATE 类别（可被"挡伤失效"抑制），与其它减伤先后见本阶段注册序。
+         
+         
+         
         register_default_damage_effect(
             DamagePhase::REDUCE_PCT, owner, DamageEffectCategory::MITIGATE,
             [](BattleContext* ctx, int bucket_owner) {
@@ -885,16 +885,16 @@ void BattleContext::install_default_abnormal_mods() {
                     || !d.isRed || d.final <= 0) {
                     return;
                 }
-                if (add11::anomaly_effect(ctx, 1 - bucket_owner,
+                if (ade_c1f66584::anomaly_effect(ctx, 1 - bucket_owner,
                         static_cast<int>(AbnormalStatusId::MountainGuardian))) {
                     d.reduce_general(80);
                 }
             }, BattleCallbackCopy::Audited);
 
-        // ⑤ 粉伤 AMP·来源方：星哲（造成的固定伤害、百分比伤害提升30%）
-        //    粉伤管线每阶段按 {actor, target} 各走一趟 → 用 resolvedPink.actor 自守。
-        //    真伤不走粉伤管线（deal_damage 只把 FIXED/PERCENT/PERCENT_VALUE 分流进去）
-        //    → 天然只作用于固定/百分比，与官方文本一致。
+         
+         
+         
+         
         register_default_pink_effect(
             PinkDamagePhase::AMP, owner,
             [](BattleContext* ctx, int bucket_owner) {
@@ -905,16 +905,16 @@ void BattleContext::install_default_abnormal_mods() {
                 if (r.actor < 0 || r.actor > 1 || bucket_owner != r.actor || r.final <= 0) {
                     return;
                 }
-                if (add11::anomaly_effect(ctx, r.actor,
+                if (ade_c1f66584::anomaly_effect(ctx, r.actor,
                         static_cast<int>(AbnormalStatusId::StarWisdom))) {
                     r.final = r.final * 130 / 100;
                 }
             }, BattleCallbackCopy::Audited);
 
-        // ⑥ FLOOR·承受方：沸涌 36（官方 effect_des 304「受到的攻击伤害至少为其最大体力的
-        //    30%，对手打出致命一击时效果提升至50%」；2026-09-20 烧伤三精灵线入编，燔薪照日
-        //    effect 1676 施加）。红伤规则、与 FLOOR 阶段既有的 447 保底同相位——取 max 语义
-        //    （两个保底并存时抬到更高者）；AMP 类别 → 不被挡伤失效掩码抑制。
+         
+         
+         
+         
         register_default_damage_effect(
             DamagePhase::FLOOR, owner, DamageEffectCategory::AMP,
             [](BattleContext* ctx, int bucket_owner) {
@@ -926,7 +926,7 @@ void BattleContext::install_default_abnormal_mods() {
                     || !d.isRed || d.final < 0) {
                     return;
                 }
-                if (!add11::anomaly_effect(ctx, bucket_owner,
+                if (!ade_c1f66584::anomaly_effect(ctx, bucket_owner,
                         static_cast<int>(AbnormalStatusId::Boil))) {
                     return;
                 }
@@ -942,12 +942,12 @@ void BattleContext::install_default_abnormal_mods() {
     }
 }
 
-// 保底伤害（FLOOR 阶段）——"造成的伤害不少于{0}"（effect 447 族，133 个技能在用）。
-// 官方时点链（L345）：「犀牛魂印—通用增伤—693增伤—**保底伤害**—护盾」：保底在
-// GUARD_DETECT/AMP/减伤区之后、锁伤（CAP）之前 → 前面被减下去的伤由它抬回 {0}，
-// 也穿不过它之后的挡伤/免伤（BLOCK 在 FLOOR 后，照样能归零）。
-// 数值来源 `ws.damage_floor[attackerId]`：攻击技能的效果体在 SKILL_EFFECT（管线之前）写入。
-// AMP 类别 → 不被 damage_suppress_mask 抑制（保底是数值修正不是"挡伤"）。
+ 
+ 
+ 
+ 
+ 
+ 
 void BattleContext::install_default_damage_floor() {
     for (int owner = 0; owner < 2; ++owner) {
         register_default_damage_effect(
@@ -961,10 +961,10 @@ void BattleContext::install_default_damage_floor() {
                 DamageSnapshot& damage = ctx->resolvedDamage;
                 if (damage.attackerId < 0 || damage.attackerId > 1
                     || bucket_owner != damage.attackerId) {
-                    return;   // 只处理"我是本次攻击的攻方"的那一趟
+                    return;    
                 }
                 if (!damage.isRed || damage.final < 0) {
-                    return;   // 保底是红伤规则；负值留给后续阶段钳
+                    return;    
                 }
                 const int floor_value = ctx->ws.damage_floor[damage.attackerId];
                 if (floor_value > 0 && damage.final < floor_value) {
@@ -976,9 +976,9 @@ void BattleContext::install_default_damage_floor() {
 
 void BattleContext::install_default_damage_block() {
     for (int owner = 0; owner < 2; ++owner) {
-        // 挡伤归零只对"防御方"生效。管线在 BLOCK 阶段先后走攻击方/防御方两个桶，
-        // 因此回调里用 resolvedDamage.defenderId 判断当前桶 owner 是否为防御方。
-        // BLOCK 类别 → 可被 damage_suppress_mask 抑制（蚀砚之泪≥4滴"挡伤失效"）。
+         
+         
+         
         register_default_damage_effect(
             DamagePhase::BLOCK,
             owner,
@@ -993,21 +993,21 @@ void BattleContext::install_default_damage_block() {
                     return;
                 }
                 if (!damage.isRed || damage.final <= 0) {
-                    return;  // 只挡红伤（技能攻击伤害），已被挡下的不重复处理
+                    return;   
                 }
                 if (damage.skip_routine_block) {
-                    // 属性伤害不吃**常规**挡伤（用户 2026-09-18 口径，见 DamageSnapshot 注释）：
-                    // "免疫下N次攻击伤害"票不响应它；但**系别条件性**抵挡（如岚"免疫非本系技能
-                    // 伤害"）是插件自己注册的 BLOCK 条目，不看本标志、按 attribute_element 自行判。
+                     
+                     
+                     
                     return;
                 }
-                // 次数型免伤（"免疫下N次攻击伤害"）：纯查询命中才消费——非次数型（窗口/永久）
-                // 命中也不扣，故两个调用都要走。
+                 
+                 
                 if (!ctx->is_immune(defender, ImmunityType::DAMAGE, ctx->currentState)) {
                     return;
                 }
                 ctx->consume_immune(defender, ImmunityType::DAMAGE, ctx->currentState);
-                // 伤害类免疫成功事件（T5b 2026-10-21，红伤侧）：amount = 挡下前 final。
+                 
                 {
                     BattleEvent ev{EventType::EVENT_DAMAGE_IMMUNED, damage.attackerId,
                                    defender, damage.final,
@@ -1015,7 +1015,7 @@ void BattleContext::install_default_damage_block() {
                     ev.damage_kind = static_cast<int>(DamageKind::NORMAL);
                     ctx->event_center_.emit(ev);
                 }
-                // 完全挡下：整段快照归零（不只 final——下游若读 base 不应看到幻影伤害）。
+                 
                 damage.base = 0;
                 damage.afterAdd = 0;
                 damage.afterMul = 0;
@@ -1037,10 +1037,10 @@ void BattleContext::install_default_damage_amp() {
                     if (grant.stage == BoostStage::Late)
                         d.final = checked_pct_mul(d.final, grant.pct, "后置额外增伤");
             }, BattleCallbackCopy::Audited);
-        // 增伤只从"攻击方"的槽位读取。管线在 AMP 阶段会先后走攻击方/防御方两个桶，
-        // 因此回调里用 resolvedDamage.attackerId 判断当前桶 owner 是否为攻击方。
-        // AMP 类别 → **不被** damage_suppress_mask 抑制（官方口径：增伤/减伤都不是"挡伤"，
-        // "使对手挡伤失效"只废归零类，见 DamageEffectCategory）。
+         
+         
+         
+         
         register_default_damage_effect(
             DamagePhase::AMP,
             owner,
@@ -1066,7 +1066,7 @@ void BattleContext::install_default_damage_amp() {
                 if (pct == 0 && flat == 0) {
                     return;
                 }
-                damage.addPct += pct;   // 记进快照，供调试/下游读取
+                damage.addPct += pct;    
                 damage.final = checked_pct_mul(damage.final, pct, "battleContext 增伤乘加平顶") + flat;
                 if (damage.final < 0) {
                     damage.final = 0;
@@ -1079,10 +1079,10 @@ bool BattleContext::need_input() const {
     if (!is_empty) return false;
     switch (currentState) {
         case State::CHOOSE_AFTER_DEATH:
-        // 判据统一为 hp <= 0（与 BATTLE_AFTER_DEFEATED / needDeathSwitch JSON 同口径；
-        // 原先 == 0 漏掉负体力——死后选择入场判 hp<=0、这里判 hp==0 会两头不一致）。
-        // 若两边场上都活着（死亡被奶活/复活逆转），这里返回 false、
-        // handle_ChooseAfterDeath 的活锁守卫负责推进状态——两处判据必须一致。
+         
+         
+         
+         
         if (seerRobot[0].elfPets[on_stage[0]].hp <= 0
             || seerRobot[1].elfPets[on_stage[1]].hp <= 0
         ) return true;
@@ -1114,15 +1114,15 @@ void BattleContext::generateState() {
     currentState = kLinearStateOrder[index + 1];
 }
 
-// 终局（D5 结束标志位模型）：立旗 + 跳 FINISHED + 单次回调。
-// 各检查点（漏斗完成评估 / ROUND_START 回合上限 / 死切入口）都收敛到这里；
-// 可重入 —— 旗已立时只保证 FINISHED 与回调幂等，不重复通知。
+ 
+ 
+ 
 void BattleContext::finish_battle() {
     const bool first_time = !finish_flag;
     finish_flag = true;
     if (first_time) {
-        // 结算快照（D5）：立旗瞬间的存活数定档——晚到的亡语复活不翻盘
-        //（官方口径"己方压轴击杀对手压轴重生也算自己赢"）。
+         
+         
         for (int side = 0; side < 2; ++side) {
             int alive = 0;
             for (int i = 0; i < 6; ++i) {
@@ -1154,8 +1154,8 @@ int BattleContext::settlement_alive_count(int side) const {
             }
         }
     }
-    // "视为存活"加账（薇尔诗黄金万象，effect_des 523）：快照口径下已死、
-    // 但结算视为存活的槽——在汇报时点读取（晚于立旗，亡语侧的置位赶得上）。
+     
+     
     for (int i = 0; i < 6; ++i) {
         if (settlement_treated_alive[side][i] && seerRobot[side].elfPets[i].hp <= 0) {
             ++alive;
@@ -1187,7 +1187,7 @@ void BattleContext::back_to_last_state() {
 
 void BattleContext::registerEffect(State trigger, int owner, std::unique_ptr<ContinuousEffect> effect,
                                    EffectContainer container) {
-    // valid_id 绑定 / 同源去重 / 回合计数回滚都在 TimedBucket::register_effect 内完成。
+     
     bucket_for(this, container).register_effect(trigger, owner, std::move(effect),
                                                 round_effect_valid_id[owner]);
 }
@@ -1205,46 +1205,46 @@ void BattleContext::clear_all_on_stage_abnormal_statuses() {
 }
 
 void BattleContext::cleanup_expired_effects() {
-    // 清理每个时点桶中：
-    //   1. 自然过期的效果（isExpired）
-    //   2. 被断回合/切换作废的效果（valid_id 不匹配）
-    // 同时扣减各自的回合计数。判定谓词只在 TimedBucket::cleanup 内写一次。
+     
+     
+     
+     
     skills_effects.cleanup(roundCount, round_effect_valid_id);
     soul_mark_effects.cleanup(roundCount, round_effect_valid_id);
-    suit_effects.cleanup(roundCount, round_effect_valid_id);   // 套装 TEAM 条目不随回合过期，清理只走惰性移除
+    suit_effects.cleanup(roundCount, round_effect_valid_id);    
     passive_effects.cleanup(roundCount, round_effect_valid_id);
 
-    // 清理过期的断回合补偿 watcher（事件中心统一管理生命周期）
-    // 传 watcher_valid_id 供 cleanup 检查 ON_STAGE 监听器是否被切换作废
+     
+     
     event_center_.cleanup(roundCount, watcher_valid_id);
 
-    // 清理窗口已过的免疫 Provider
+     
     rule_center_.cleanup(roundCount);
 }
 
 void BattleContext::advanceRound() {
     ++roundCount;
-    // 回合扣减点之后还有几个本回合的时点，窗口刚好到这一回合为止的效果要留到现在才清。
-    // 不清就会算作下一回合「有回合类效果」，对手断回合断到空的也判成功。
+     
+     
     skills_effects.cleanup(roundCount, round_effect_valid_id);
     soul_mark_effects.cleanup(roundCount, round_effect_valid_id);
 }
 
-// invalidate_all_round_effects 已内联至头文件（插件需可见）。
+ 
 
 int BattleContext::register_break_callback(int owner, int duration_rounds,
                                            std::function<void(BattleContext*)> fn) {
     if (owner < 0 || owner > 1) return -1;
-    // ON_STAGE 监听器：绑定当前 watcher_valid_id[owner]，切换精灵时作废（补偿不继承给新精灵）
+     
     return event_center_.register_watcher(
         EventType::EVENT_BREAK,
         owner,
-        roundCount,        // register_round
-        duration_rounds,   // 0 = 永久
-        /*once=*/true,     // 被断补偿只触发一次，触发后自动移除
+        roundCount,         
+        duration_rounds,    
+         true,      
         [fn = std::move(fn), owner](BattleContext* ctx, const BattleEvent& event) {
             if (event.target != owner) {
-                return;  // 只有自己被断才触发
+                return;   
             }
             fn(ctx);
         },
@@ -1253,7 +1253,7 @@ int BattleContext::register_break_callback(int owner, int duration_rounds,
 }
 
 void BattleContext::remove_break_callback(int owner, int callback_id) {
-    (void)owner;  // 兼容层：watcher 自含 owner，注销只需 id
+    (void)owner;   
     event_center_.remove_watcher(callback_id);
 }
 
@@ -1286,16 +1286,16 @@ bool BattleContext::has_active_abnormal_status(int robotId, int statusId) const 
     return roundCount < abnormal_status_end_round[robotId][statusId];
 }
 
-// 「被击败效果失效」覆盖的死亡时点桶（百罗鬼帝 2085，2026-09-22）。
-// 只收"倒下方自己的被击败效果"两个桶：DEFEAT_STATUS = 新版"未被击败/被击败时"、
-// AFTER_DEFEATED = "被击败后"。击败方的两个桶（OPPONENT_DEFEAT_STATUS /
-// AFTER_DEFEATING_OPPONENT）是击杀者的击败类效果，不在压制面；免死拦截器层也
-// 不在（见 battleContext.h 字段注释）。
-// 引擎内部保留 source 段（插件 source_id 均为正的技能/魂印 id）：印记结算节点的
-//
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 static constexpr int kHpConsumeMarkSourceId = 999900001;
 
-// 印记结算节点（被动桶，挂印者侧 13/23 各一个）：转发逐印记结算。
+ 
 static EffectResult hp_consume_mark_settle_node(BattleContext* ctx, const EffectArgs& args) {
     if (ctx && args.int_count >= 1) {
         ctx->settle_hp_consume_marks(args.int_args[0]);
@@ -1307,7 +1307,7 @@ unsigned EventCenter::blocked_defeat_sides(BattleContext* c, const BattleEvent& 
     if (!c || e.target < 0 || e.target > 1 || e.slot < 0 || e.slot >= 6) return 0;
     const int victim = e.target, killer = 1 - victim;
     unsigned mask = duel_defeat::lost_duel(c, victim, e.slot) ? 1u << victim : 0;
-    // 部分粉伤只有落血记录带击杀者。无归属死亡与自毁不封对方的监听。
+     
     const auto& hit = c->last_landed_hit[victim][e.slot];
     const bool credited = e.actor == killer ||
         (e.actor < 0 && hit.valid && hit.round == c->roundCount && hit.actor == killer &&
@@ -1321,20 +1321,20 @@ static bool is_defeated_timing_state(State state) {
         || state == State::BATTLE_AFTER_DEFEATED;
 }
 
-// 动作流程时点：这些桶的前提是"该 owner 本回合出了手（选择技能）"。
-// 嗑药(USE_MEDICINE)/空操作(NONE)不产生出手，这些时点整条不执行——
-//   ① 常规技能的出手前后效果（要求出手才有意义）不触发；
-//   ② 受击类效果不归时点桶管（注册在 event 中心，由对方出手派发，不受影响）；
-//   ③ 死亡/额外动作时点（15 先手死亡/26 后手死亡/14、24 EXTRA_ACTION）不在此列——
-//      斩杀印记等"就算嗑药也触发"的效果以及免死/复活拦截照常走到。
+ 
+ 
+ 
+ 
+ 
+ 
 static bool is_action_flow_state(State state) {
     const int id = static_cast<int>(state);
     return (id >= 6 && id <= 13) || (id >= 16 && id <= 23);
 }
 
 void BattleContext::execute_registered_actions(int robotId, State state) {
-    // 时点一览438–443。通用回合末先跑完两方，再按房主顺序结算坦普瑞/1294。
-    // 这个时点不属于出手流程或被击败时点，非出招方也须结算。
+     
+     
     if (robotId == -1 && state == State::BATTLE_OLD_ROUND_END_1) {
         for (int side : {host_side, challenger_side()}) {
             soul_mark_effects.execute_at(state, side, this);
@@ -1347,21 +1347,21 @@ void BattleContext::execute_registered_actions(int robotId, State state) {
         return;
     }
     if (robotId == -1) {
-        // 时点一览 §2、§3、§7 挑战方机制：房主方先判定，挑战方后判定。
+         
         execute_registered_actions(host_side, state);
         execute_registered_actions(challenger_side(), state);
         return;
     }
 
-    // 非出手（嗑药/空操作/无法行动）owner 跳过动作流程时点的魂印/套装/技能桶——
-    // 大量技能效果的前提是"出手"。"就算嗑药/空操作也会触发"的效果（死亡印记结算等）
-    // 注册进被动桶，不受此守门（时点本身照常走到，只是桶跳过）。
+     
+     
+     
     const bool acted =
         roundChoice[robotId][0] == static_cast<int>(BattleFsm::ActionType::SELECT_SKILL);
     const bool run_action_buckets = acted || !is_action_flow_state(state);
 
-    // 「被击败效果失效」（event_center_.defeat_effects_suppressed，2026-09-22）：
-    // 该方被压制时，它的"被击败时/被击败后"桶整体不执行 = 被击败效果无法触发。
+     
+     
     const bool defeated_suppressed =
         (event_center_.defeat_effects_suppressed[robotId] && is_defeated_timing_state(state)) ||
         (((is_defeated_timing_state(state) && getPet(robotId).hp <= 0) ||
@@ -1369,20 +1369,20 @@ void BattleContext::execute_registered_actions(int robotId, State state) {
            && getPet(1 - robotId).hp <= 0)) && duel_defeat::lost_duel(this, robotId, on_stage[robotId]));
 
     if (run_action_buckets && !defeated_suppressed) {
-        // 魂印容器 → 套装容器 → 技能容器（官方口径：回合开始"先结算魂印，后结算套装"，
-        // "造成伤害前"链套装节点同样在魂印之后；技能侧现状保持不变。见套装线设计文档）。
+         
+         
         soul_mark_effects.execute_at(state, robotId, this);
         suit_effects.execute_at(state, robotId, this);
         skill_heal::Scope skill_source(this, robotId);
         skills_effects.execute_at(state, robotId, this);
     }
-    // 被动桶：不受动作流程守门；被击败压制同口径生效。
+     
     if (!defeated_suppressed) {
         passive_effects.execute_at(state, robotId, this);
     }
 }
 
-//--- 消耗全部体力印记（死亡印记）---
+ 
 
 void BattleContext::attach_hp_consume_mark(int marker_side, int marker_slot,
                                            int target_side, int target_slot) {
@@ -1393,32 +1393,32 @@ void BattleContext::attach_hp_consume_mark(int marker_side, int marker_slot,
     for (const auto& mark : hp_consume_marks) {
         if (mark.marker_side == marker_side && mark.marker_slot == marker_slot &&
             mark.target_side == target_side && mark.target_slot == target_slot) {
-            return;  // 幂等：同挂印者-同目标只挂一条
+            return;   
         }
     }
     if (seerRobot[target_side].elfPets[target_slot].hp <= 0) {
-        return;  // 目标已倒：没有可消耗的体力
+        return;   
     }
     hp_consume_marks.push_back(
-        {marker_side, marker_slot, target_side, target_slot, /*last_settled_round=*/-1});
+        {marker_side, marker_slot, target_side, target_slot,  -1});
 
-    // 结算节点（被动桶）：挂印者侧的先/后手**额外行动时点（14/24）**各注册一个
-    // ON_STAGE 常驻节点——嗑药/空操作/被控的跳过路径（ACTION_START 直跳 14/24）与
-    // 正常路径都必然经过这里，是"对方行动结束后"的唯一收敛点；逐印记
-    // last_settled_round 保证每回合只结一次，无印记时节点空转。
-    static constexpr int kSettleEffectId = 1;  // 低 32 位；source 段已隔离
+     
+     
+     
+     
+    static constexpr int kSettleEffectId = 1;   
     const EffectArgs args(std::vector<int>{marker_side});
     for (const State st : {State::BATTLE_FIRST_EXTRA_ACTION,
                            State::BATTLE_SECOND_EXTRA_ACTION}) {
-        Effect wrapper(kSettleEffectId, 0, marker_side, /*left_round=*/-1, args,
+        Effect wrapper(kSettleEffectId, 0, marker_side,  -1, args,
                        &hp_consume_mark_settle_node);
         auto ce = std::make_unique<ContinuousEffect>(
-            wrapper, st, marker_side, /*duration=*/-1, roundCount);
+            wrapper, st, marker_side,  -1, roundCount);
         ce->source_id_ = kHpConsumeMarkSourceId;
-        // ON_STAGE（用户 2026-09-23 口径"挂印者切走即失效"）：挂印者下场时
-        // perform_switch bump epoch 使节点作废；断回合不走此路
-        // （invalidate_all_round_effects 对被动桶常驻条目刷 epoch 保命——
-        // 印记是非回合类，不吃断回合）。
+         
+         
+         
+         
         ce->scope_ = EffectScope::ON_STAGE;
         passive_effects.register_effect(st, marker_side, std::move(ce),
                                         round_effect_valid_id[marker_side]);
@@ -1447,23 +1447,23 @@ void BattleContext::settle_hp_consume_marks(int marker_side) {
     if (hp_consume_marks.empty()) {
         return;
     }
-    // ⚠️ defeat_pet 内部会因"目标真死"清印记（erase 本向量），迭代必须走快照；
-    // last_settled_round 回写到真表的同条记录上。
+     
+     
     const std::vector<HpConsumeMark> snapshot = hp_consume_marks;
     for (const HpConsumeMark& mark : snapshot) {
         if (mark.marker_side != marker_side || mark.last_settled_round == roundCount) {
-            continue;  // 14/24 两个结算节点只让先到的生效
+            continue;   
         }
         ElfPet& target = seerRobot[mark.target_side].elfPets[mark.target_slot];
         if (target.hp <= 0) {
-            continue;  // 已死：尾部统一解除
+            continue;   
         }
-        // 消耗全部体力：目标体力直清 0 → 死亡漏斗（免死不可见 / 复活可见，
-        // 真二命每回合掉一命——赛学必修15口径）。
+         
+         
         target.hp = 0;
         defeat_pet(this, mark.target_side, mark.target_slot, marker_side,
                    DefeatCause::HP_CONSUME);
-        // INTERCEPTED（复活拉起）→ 印记保留，下回合再算（白龙"斩杀延后"）
+         
         for (auto& m : hp_consume_marks) {
             if (m.marker_side == mark.marker_side && m.marker_slot == mark.marker_slot &&
                 m.target_side == mark.target_side && m.target_slot == mark.target_slot) {
@@ -1472,7 +1472,7 @@ void BattleContext::settle_hp_consume_marks(int marker_side) {
             }
         }
     }
-    // 目标已死（含本次结算致死）→ 印记解除（"直到挂上印记的精灵死亡或切走为止"）
+     
     hp_consume_marks.erase(
         std::remove_if(hp_consume_marks.begin(), hp_consume_marks.end(),
                        [this](const HpConsumeMark& m) {
@@ -1481,9 +1481,9 @@ void BattleContext::settle_hp_consume_marks(int marker_side) {
         hp_consume_marks.end());
 }
 
-// §7③ 异常自然扣减早于 §10 阵亡补位，roundCount 到补位完成才推进。
-// 两个客户端出口都显示结算后的剩余回合。倒地者不扣，回合上限终局已推进。
-// 到期轮、异常效果、可选动作仍由原来的结算路径维护。
+ 
+ 
+ 
 static int displayed_status_round(const BattleContext& c, int side) {
     const bool pending = c.currentState == State::CHOOSE_AFTER_DEATH ||
         (c.currentState == State::FINISHED && (c.max_rounds <= 0 || c.roundCount < c.max_rounds));
@@ -1492,7 +1492,7 @@ static int displayed_status_round(const BattleContext& c, int side) {
 }
 
 std::string BattleContext::getStateJson() const {
-    // ... (existing implementation kept below)
+     
     auto append_skills = [](std::ostringstream& oss, const ElfPet& pet) {
         oss << "\"skills\":[";
         for (int i = 0; i < 5; ++i) {
@@ -1509,8 +1509,8 @@ std::string BattleContext::getStateJson() const {
         oss << "]";
     };
 
-    // 玩家级异常状态（异常挂在 robot 上，不跟单只宠物走）：id + 中文名 + 剩余回合。
-    // 快照（INPUT_REQUIRED/SYNC_STATE 内嵌）就带上，前端不必再追问 fullstate。
+     
+     
     auto json_escape = [](const std::string& s) -> std::string {
         std::string out;
         for (char c : s) {
@@ -1540,10 +1540,10 @@ std::string BattleContext::getStateJson() const {
         oss << "]";
     };
 
-    // ── 效果显示 G3（规范 docs/07-工具与测试/效果显示gate规范.md §3/§4）──────────
-    // 快照是"立刻可渲染"出口：驻留显示态在此给出渲染就绪的摘要（§1.1 只锁驻留态）。
-    // 场上宠印记：形状与 fullstate marks 一致（id+name+count；name 是过渡字段，
-    // Mark id→描述固定表随 G4 display 段落地后退役，见规范债务 #4）。
+     
+     
+     
+     
     auto append_onstage_marks = [this, &json_escape](std::ostringstream& oss, int robot_id) {
         oss << "\"marks\":[";
         const int slot = on_stage[robot_id];
@@ -1561,13 +1561,13 @@ std::string BattleContext::getStateJson() const {
         }
         oss << "]";
     };
-    // 效果摘要：回合类桶条目（四桶，duration>0）+ RuleCenter 活票，按 robot 分组。
-    // 过滤（规范 §4 G4 枚举器口径）：expired / ON_STAGE epoch 不符（已断回合/切出作废，
-    // 等 cleanup 移除）/ actionOneShot（一次性在途节点，无显示义务）/ 常驻条目
-    // （duration<0：魂印本体已在 soulMark 字段显示，更新器条目是内核机械，均非 buff 面）。
-    // C3 口径：桶条目在此**现算** remaining（渲染面）；fullstate 审计出口仍只出原始两维
-    // duration/registeredRound——字段名不同（remaining vs duration/registeredRound），
-    // 不混口径。按 (effectId, sourceId) 排序保证输出稳定（桶容器是无序 map）。
+     
+     
+     
+     
+     
+     
+     
     auto append_effects_summary = [this](std::ostringstream& oss, int robot_id) {
         struct SummaryEntry {
             int effect_id = 0;
@@ -1649,8 +1649,8 @@ std::string BattleContext::getStateJson() const {
                 oss << ",";
             }
             first_ticket = false;
-            //
-            // 递减窗口已扣过，未起算的下回合效果仍显示完整时长。
+             
+             
             int rounds = t.remaining_rounds;
             if (t.is_round_type() && is_pure_query_category(t.category)) {
                 rounds -= std::max(0, roundCount - t.register_round);
@@ -1661,12 +1661,12 @@ std::string BattleContext::getStateJson() const {
                 << ",\"rounds\":" << rounds << "}";
         }
         oss << "],\"watchers\":[";
-        // 事件 watcher 窗口（G3 新收编的驻留显示态，2026-11-23 考古发现）：
-        // j5_arm 族的"N 回合窗口"不住时点桶也不住 RuleCenter，住 event_center_ 的
-        // watcher 表——摘要第三来源。活跃口径与投递侧一致：duration>0 且
-        // roundCount < register_round+duration（0=永久窗口，remaining 出 -1，
-        // 与桶条目"负=永久"渲染口径统一）；ON_STAGE scope 且 epoch 不符 = 已被
-        // 切换作废，跳过。回调 fn 不可序列化（C1：只出窗口维度）。
+         
+         
+         
+         
+         
+         
         struct WatcherEntry {
             int event = 0;
             int start = 0;
@@ -1674,7 +1674,7 @@ std::string BattleContext::getStateJson() const {
             int remaining = 0;
             bool once = false;
             int scope = 0;
-            int source_effect_id = 0;   // G4 债务 #8：登记效果归属（0 = 未归属）
+            int source_effect_id = 0;    
         };
         std::vector<WatcherEntry> wentries;
         for (const auto& [id, w] : event_center_.watchers()) {
@@ -1720,7 +1720,7 @@ std::string BattleContext::getStateJson() const {
                 << ",\"scope\":" << w.scope
                 << ",\"sourceEffectId\":" << w.source_effect_id << "}";
         }
-        oss << "]}";    // watchers 数组 + effects 对象收口（player 的 "}" 由调用方出）
+        oss << "]}";     
     };
 
     auto append_party = [this, &append_skills](std::ostringstream& oss, int robot_id) {
@@ -1766,7 +1766,7 @@ std::string BattleContext::getStateJson() const {
     oss << "\"player1\":" << (need_death_switch1 ? "true" : "false");
     oss << "},";
 
-    // Player 0 info
+     
     oss << "\"player0\":{";
     oss << "\"onStage\":" << on_stage[0] << ",";
     const ElfPet& pet0 = seerRobot[0].elfPets[on_stage[0]];
@@ -1777,7 +1777,7 @@ std::string BattleContext::getStateJson() const {
     oss << "\"maxHp\":" << pet0.numericalBase[NumericalPropertyIndex::HP] << ",";
     oss << "\"levels\":[";
     for (int i = 0; i < kAbilityLevelSlotCount; ++i) {
-        oss << ability_levels[0][i];   // 等级本体在 context（不再读 pet）
+        oss << ability_levels[0][i];    
         if (i + 1 < kAbilityLevelSlotCount) oss << ",";
     }
     oss << "],";
@@ -1793,7 +1793,7 @@ std::string BattleContext::getStateJson() const {
     append_effects_summary(oss, 0);
     oss << "},";
 
-    // Player 1 info
+     
     oss << "\"player1\":{";
     oss << "\"onStage\":" << on_stage[1] << ",";
     const ElfPet& pet1 = seerRobot[1].elfPets[on_stage[1]];
@@ -1804,7 +1804,7 @@ std::string BattleContext::getStateJson() const {
     oss << "\"maxHp\":" << pet1.numericalBase[NumericalPropertyIndex::HP] << ",";
     oss << "\"levels\":[";
     for (int i = 0; i < kAbilityLevelSlotCount; ++i) {
-        oss << ability_levels[1][i];   // 同上
+        oss << ability_levels[1][i];    
         if (i + 1 < kAbilityLevelSlotCount) oss << ",";
     }
     oss << "],";
@@ -1820,13 +1820,13 @@ std::string BattleContext::getStateJson() const {
     append_effects_summary(oss, 1);
     oss << "},";
 
-    // Last actions
+     
     oss << "\"lastActions\":{";
     oss << "\"player0\":{\"type\":" << ws.lastActionType[0] << ",\"index\":" << ws.lastActionIndex[0] << "},";
     oss << "\"player1\":{\"type\":" << ws.lastActionType[1] << ",\"index\":" << ws.lastActionIndex[1] << "}";
     oss << "},";
 
-    // Damage info
+     
     oss << "\"damage\":{";
     oss << "\"pending\":{";
     oss << "\"attacker\":" << ws.pendingDamage.attackerId << ",";
@@ -1840,9 +1840,9 @@ std::string BattleContext::getStateJson() const {
     oss << "}";
     oss << "}";
 
-    // ── 效果显示 G4（2026-11-23）：快照 storage 摘要（渲染面）────────────────
-    // 只出**已登记** key（STATE_DISPLAY/内核种子），解码就绪立刻可渲染；未登记 key
-    // 是审计面的事（fullstate registered:false），不进"立刻可渲染"出口。
+     
+     
+     
     oss << ",\"storage\":{";
     auto append_storage_summary = [&](std::ostringstream& oss,
                                       const std::map<int, std::any>& store,
@@ -1890,7 +1890,7 @@ std::string BattleContext::getStateJson() const {
 }
 
 std::string BattleContext::getFullStateJson() const {
-    // Shared helpers
+     
     auto json_escape = [](const std::string& s) -> std::string {
         std::string out;
         out.reserve(s.size() + 8);
@@ -1927,7 +1927,7 @@ std::string BattleContext::getFullStateJson() const {
         oss << "]";
     };
 
-    // 嗑药库存（item_id → 数量）序列化为 [{"id":300011,"count":3}, ...]，按 item_id 升序。
+     
     auto append_medicine_stock = [&](std::ostringstream& oss, const MedicineStock& stock) {
         oss << "[";
         bool first = true;
@@ -1948,13 +1948,13 @@ std::string BattleContext::getFullStateJson() const {
             << "\"maxHp\":" << max_hp << ","
             << "\"alive\":" << (pet.hp > 0 ? "true" : "false") << ","
             << "\"onStage\":" << (on_stage[robot_id] == slot ? "true" : "false") << ","
-            // 真实护盾 = ShieldBank 总额（pet.shield 是未参与计算的旧死字段；2026-09-26
-            // 修正——精灵王线登场盾等全在 bank 里，客户端此前恒显示 0）
+             
+             
             << "\"shield\":" << pet.shield_bank_.total() << ","
             << "\"cover\":" << pet.hood_bank_.total() << ","
             << "\"isLocked\":" << (pet.is_locked ? "true" : "false") << ","
             << "\"speedPriority\":" << pet.speed_priority << ",";
-        // Numerical properties
+         
         oss << "\"stats\":{"
             << "\"attack\":" << pet.numericalProperties[NumericalPropertyIndex::PHYSICAL_ATTACK] << ","
             << "\"specialAttack\":" << pet.numericalProperties[NumericalPropertyIndex::SPECIAL_ATTACK] << ","
@@ -1973,7 +1973,7 @@ std::string BattleContext::getFullStateJson() const {
             << "},";
         oss << "\"levels\":[";
         for (int i = 0; i < kAbilityLevelSlotCount; ++i) {
-            oss << ability_levels[robot_id][i];   // 等级本体在 context（见字段注释）
+            oss << ability_levels[robot_id][i];    
             if (i + 1 < kAbilityLevelSlotCount) oss << ",";
         }
         oss << "],";
@@ -1985,7 +1985,7 @@ std::string BattleContext::getFullStateJson() const {
             << "\"name\":\"" << json_escape(pet.soulMark.name) << "\""
             << "},";
         append_skills_full(oss, pet);
-        // Marks
+         
         oss << ",\"marks\":[";
         for (size_t m = 0; m < pet.marks.size(); ++m) {
             oss << "{\"id\":" << pet.marks[m].id
@@ -1994,7 +1994,7 @@ std::string BattleContext::getFullStateJson() const {
             if (m + 1 < pet.marks.size()) oss << ",";
         }
         oss << "]";
-        // Abnormal states — 从 context 的权威数组读取
+         
         oss << ",\"abnormalStates\":[";
         bool first_ab = true;
         for (int ab_id = 0; ab_id <= kOfficialAbnormalStatusMaxId; ++ab_id) {
@@ -2011,11 +2011,11 @@ std::string BattleContext::getFullStateJson() const {
         oss << "}";
     };
 
-    // --- Build JSON ---
+     
     std::ostringstream oss;
     oss << "{";
 
-    // Basic info
+     
     oss << "\"uuid\":" << uuid << ",";
     oss << "\"round\":" << roundCount << ",";
     oss << "\"state\":" << static_cast<int>(currentState) << ",";
@@ -2023,7 +2023,7 @@ std::string BattleContext::getFullStateJson() const {
     oss << "\"needInput\":" << (need_input() ? "true" : "false") << ",";
     oss << "\"inputPlayer\":" << current_player_id_ << ",";
 
-    // Debug settings
+     
     oss << "\"debug\":{"
         << "\"stepMode\":" << (debug_step_mode ? "true" : "false") << ","
         << "\"breakpoints\":[";
@@ -2037,7 +2037,7 @@ std::string BattleContext::getFullStateJson() const {
     }
     oss << "]},";
 
-    // Need death switch
+     
     const bool need_ds0 = currentState == State::CHOOSE_AFTER_DEATH && is_empty &&
         seerRobot[0].elfPets[on_stage[0]].hp <= 0;
     const bool need_ds1 = currentState == State::CHOOSE_AFTER_DEATH && is_empty &&
@@ -2045,7 +2045,7 @@ std::string BattleContext::getFullStateJson() const {
     oss << "\"needDeathSwitch\":{\"player0\":" << (need_ds0 ? "true" : "false")
         << ",\"player1\":" << (need_ds1 ? "true" : "false") << "},";
 
-    // Player 0 full party
+     
     oss << "\"player0\":{";
     oss << "\"onStage\":" << on_stage[0] << ",";
     oss << "\"medicines\":";
@@ -2058,7 +2058,7 @@ std::string BattleContext::getFullStateJson() const {
         if (slot < 5) oss << ",";
     }
     oss << "],";
-    // Abnormal status end rounds for current on-stage pet
+     
     oss << "\"abnormalStatusEndRounds\":{";
     {
         bool first = true;
@@ -2074,7 +2074,7 @@ std::string BattleContext::getFullStateJson() const {
     oss << "}";
     oss << "},";
 
-    // Player 1 full party
+     
     oss << "\"player1\":{";
     oss << "\"onStage\":" << on_stage[1] << ",";
     oss << "\"medicines\":";
@@ -2102,7 +2102,7 @@ std::string BattleContext::getFullStateJson() const {
     oss << "}";
     oss << "},";
 
-    // Workspace details
+     
     oss << "\"workspace\":{";
     oss << "\"preemptiveRight\":\"" << (preemptive_right == PreemptiveRight::SEER_ROBOT_1 ? "player0"
             : preemptive_right == PreemptiveRight::SEER_ROBOT_2 ? "player1" : "none") << "\",";
@@ -2157,9 +2157,9 @@ std::string BattleContext::getFullStateJson() const {
         << "," << ws.battle_attrs[1][NumericalPropertyIndex::SPEED]
         << "," << ws.battle_attrs[1][NumericalPropertyIndex::HP] << "]"
         << "},";
-    // ── 本回合技能视图 / 攻击凭证（Stage 1 只读序列化，2026-09-27 控制台状态显示开工）──
-    // 数据面只传 id/数值：名字解析在客户端（开工文档 §2.1）。skill_exec_result 传枚举 int
-    // （SkillExecResult，include/effects/effect.h），客户端按枚举表映射。
+     
+     
+     
     oss << "\"views\":{"
         << "\"skillPowerView\":{"
         << "\"player0\":{" << "\"value\":" << ws.skill_power_view[0].value
@@ -2198,7 +2198,7 @@ std::string BattleContext::getFullStateJson() const {
     oss << "\"critHappened\":[" << (crit_happened[0] ? "true" : "false") << ","
         << (crit_happened[1] ? "true" : "false") << "],";
     oss << "\"executingSkillSlot\":[" << executing_skill_slot(0) << "," << executing_skill_slot(1) << "],";
-    // Skill resolution status
+     
     oss << "\"skillResolution\":{";
     oss << "\"player0Ready\":" << (ws.skill_resolution_ready[0] ? "true" : "false") << ",";
     oss << "\"player1Ready\":" << (ws.skill_resolution_ready[1] ? "true" : "false") << ",";
@@ -2209,7 +2209,7 @@ std::string BattleContext::getFullStateJson() const {
     oss << "}";
     oss << "},";
 
-    // Effects tables
+     
     auto append_effect_table = [&](std::ostringstream& oss, const TimedBucket& bucket) {
         oss << "{";
         bool first_state = true;
@@ -2227,10 +2227,10 @@ std::string BattleContext::getFullStateJson() const {
                 size_t ei = 0;
                 for (const auto& [key, eff] : per_player[p]) {
                     (void)key;
-                    // Stage 2（开工文档 §三）：条目补审计维度——sourceId 供客户端按来源
-                    // 分组折叠（§2.2）；invalidated = ON_STAGE 且 epoch 不符（已被断回合/
-                    // 切换作废、等 cleanup 移除的条目，控制台可标灰）；数据面只出原始
-                    // 两维 duration/registeredRound，剩余回合客户端自算（§2.1）。
+                     
+                     
+                     
+                     
                     const bool invalidated = eff->scope_ == EffectScope::ON_STAGE
                         && eff->valid_id_ != round_effect_valid_id[p];
                     oss << "{"
@@ -2245,9 +2245,9 @@ std::string BattleContext::getFullStateJson() const {
                         << "\"invalidated\":" << (invalidated ? "true" : "false") << ","
                         << "\"duration\":" << eff->getDurationRounds() << ","
                         << "\"registeredRound\":" << eff->getRegisteredRound();
-                    // Stage 2 数据面补全（开工文档 §2.1）：桶条目带 args 整数组，
-                    // 客户端按 effect_info 模板 {n} 代入；魂印程序节点的 args 含
-                    // 运行时绑定（owner/host_slot），渲染时以 tips 文本为主。
+                     
+                     
+                     
                     if (const Effect* e = eff->getEffect(); e && e->args.int_count > 0) {
                         oss << ",\"args\":[";
                         for (int ai = 0; ai < e->args.int_count; ++ai) {
@@ -2274,14 +2274,14 @@ std::string BattleContext::getFullStateJson() const {
     append_effect_table(oss, suit_effects);
     oss << ",\"updaterEffects\":";
     append_effect_table(oss, updater_effects);
-    oss << ",";  // 上一版漏了这个逗号：soulMarkEffects 直接怼上 "operationLog"，全量状态 JSON 一直非法
+    oss << ",";   
 
-    // ── RuleCenter 票（Stage 2 只读序列化，开工文档 §三 Stage 2）──────────────
-    // 免疫/盔威封属/③层失效/穿透凭证/概率闸门……全部规则票面以 id+数值导出（§2.1）：
-    //   · category/subtype 的名字由客户端按 registry dump 的 ruleCategories/
-    //     immunityTypes/sealKinds/chanceTags 固定表解析（引擎固定枚举 → 引擎侧给表）；
-    //   · 效果模板名按 sourceEffectId 走 effect_info（同桶条目渠道）；
-    //   · 回调载荷（条件盔/池改写/条件免疫）不可序列化，只出"有无"布尔。
+     
+     
+     
+     
+     
+     
     oss << "\"ruleTickets\":[";
     {
         bool first_ticket = true;
@@ -2303,7 +2303,7 @@ std::string BattleContext::getFullStateJson() const {
                 << "\"expired\":" << (rule_center_.is_expired(t, roundCount) ? "true" : "false") << ","
                 << "\"soul\":" << (t.soul ? "true" : "false") << ","
                 << "\"tier\":" << t.tier;
-            // 类别专属载荷（客户端按 category 取用，其余忽略）
+             
             if (is_immunity_category(t.category)) {
                 oss << ",\"coverage\":" << t.coverage
                     << ",\"anomalyMask\":" << t.anomaly_mask
@@ -2331,13 +2331,13 @@ std::string BattleContext::getFullStateJson() const {
     }
     oss << "],";
 
-    // ── 效果显示 G4（2026-11-23）：storage 段（规范 §4 G4）──────────────────
-    // 审计面：三个 std::any 存储**全部键**导出——已登记 key（DisplayRegistry）给
-    // name/kind/value（decode 或按 kind 通用解码，bad_any_cast → "?"），未登记
-    // key 给 registered:false 裸键（C4 优雅降级）。键族 "+side/+owner" 的归属
-    // 编在登记名里（如 "蚩庸之锁层数(方1)"）。
+     
+     
+     
+     
+     
     oss << "\"storage\":{";
-    bool first_storage = true;  // 同一数组内跨精灵、跨容器共享逗号状态。
+    bool first_storage = true;   
     auto append_storage_list = [&](std::ostringstream& oss,
                                    const std::map<int, std::any>& store,
                                    int robot, int slot, const char* container,
@@ -2382,16 +2382,16 @@ std::string BattleContext::getFullStateJson() const {
     }
     oss << "]},";
 
-    // Operation log
+     
     oss << "\"operationLog\":\"" << json_escape(operation_log_) << "\",";
 
-    // Raw buffer info
+     
     oss << "\"bufferInfo\":{"
         << "\"isEmpty\":" << (is_empty ? "true" : "false") << ","
         << "\"bufferSize\":" << m_buffer.size()
         << "},";
 
-    // Operation collection status
+     
     oss << "\"operationCollected\":{"
         << "\"player0\":" << (operation_collected[0] ? "true" : "false") << ","
         << "\"player1\":" << (operation_collected[1] ? "true" : "false")

@@ -3,7 +3,7 @@
 #include <algorithm>
 
 namespace duel_defeat {
-// effect_des 525。倒下后本人已经不计入存活数，判断最后一只必须排除本人再找队友。
+ 
 inline bool lost_duel(BattleContext* c, int side, int slot) {
     if (!c || side < 0 || side > 1 || slot < 0 || slot >= 6) return false;
     auto& team = c->seerRobot[side].elfPets;
@@ -17,8 +17,8 @@ inline bool lost_duel(BattleContext* c, int side, int slot) {
 
 inline bool suppress_lost_duel_reward(BattleContext* c, int side, int source) {
     if (!lost_duel(c, side, c->on_stage[side])) return false;
-    // 旧版行动后桥未订阅死亡事件。仅识别本次技能的独立击败条款，
-    // 不能跳过整次行动，或吞掉“未击败”等其他条款。
+     
+     
     const int slot = c->executing_skill_slot(side);
     if (slot < 0 || slot >= 5) return false;
     for (const auto& rec : c->getPet(side).skills[slot].rawEffectRecords) {
@@ -29,4 +29,4 @@ inline bool suppress_lost_duel_reward(BattleContext* c, int side, int source) {
     }
     return false;
 }
-}  // namespace duel_defeat
+}   

@@ -1,31 +1,31 @@
-// K10 回合恢复/反弹/双节点族 —— effect 637/693/227/217（4 宏 6 行）
-//
-// 行清单（tools/soul_effects_dump.py 637 693 227 217，2026-10-04）：
-//   637 2 行 args[回量,反比分母,?]：2892 希尔妮妮[150,3,1]「每回合恢复150HP;反弹1/3
-//       对手造成的伤害」/ 2905 九霄雷魂[150,0,1]（无反弹子句）
-//       → ROUND_START heal（622/636 同款桶）+ TAKE_DAMAGE 比例反弹 watcher
-//       （K3 thorn 同款：ev.actor 范围守卫——ev.actor 可能 -1（UBSan fuzz 实录），
-//       is_attack_damage_event 门）
-//   693 3 行 args[攻附flag,已损%,回血flag(1=用攻回/2=用属回),回量]：
-//       2992 圣诞神使[1,50,2,200]「攻击技附加自身已损50%固伤;属性技恢复200HP」/
-//       3144 克拉罗[0,0,1,150]「使用攻击技能时立刻恢复150点体力」/ 3219 铸炼师[1,60]
-//       「攻击附加自身已损60%的固定伤害」（两参半行——回血段缺省=无该子句）
-//       → SKILL_EFFECT 时点（9 宏同款 roundChoice 读所选技）：攻击技→粉伤/heal，
-//       属性技→heal（db[2]==2）
-//   227 1 行（1909/1910 卢恩斯/卢卡斯 args空）「登场后每三回合，必定获得一次致命一击」
-//       → 登场计数器（ENTER_EXIT 重置）+ ROUND_START ++；count%3==0 → ws.must_crit
-//       （每回合 reset → 命中时点消费，battleWorkspace.h must_crit 套路）
-//   217 1 行（1731/1732 哈迪尔/哈迪斯 args空）「出战时，若首回合受到致命伤害则保留
-//       1点体力」→ EVENT_TAKE_DAMAGE watcher + hp==0 → hp=1（undying_1067 同族，
-//       本次出战首个回合开始时登记一回合）
-//
-// 三查记录（2026-10-04）：①内核无四 id 硬编码；②effect_info 同 id 为技能空间模板；
-// ③registry 无四 id，未合并分支无实现。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 #include "common.h"
 
 namespace {
 
-// ── 宿主行参数视图（各文件自治同款）────────────────────────────────────────
+ 
 
 struct HostRow {
     const std::vector<int>* db = nullptr;
@@ -61,7 +61,7 @@ int db_at(const HostRow& row, int idx, int fallback) {
     return fallback;
 }
 
-// arm 幂等守卫（K5/K8 int 槽版，先 find 后 insert）。
+ 
 bool armed_this_epoch(BattleContext* ctx, int owner, int storage_key) {
     ElfPet& pet = ctx->getPet(owner);
     auto it = pet.soulmark_storage.find(storage_key);
@@ -84,7 +84,7 @@ bool is_attack_damage_event(const BattleEvent& ev) {
         || ev.state == static_cast<int>(State::BATTLE_SECOND_ATTACK_DAMAGE);
 }
 
-// ── 637：每回合回血 + 比例反弹 ─────────────────────────────────────────────
+ 
 
 EffectResult soulmark_637_round_start(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -116,13 +116,13 @@ EffectResult soulmark_637_arm(BattleContext* ctx, const EffectArgs& args) {
     const HostRow row = host_row(ctx, args, 637);
     const int denom = db_at(row, 1, row.monster_id == 2892 ? 3 : 0);
     if (denom <= 0) {
-        return EffectResult::kOk;   // 2905 无反弹子句
+        return EffectResult::kOk;    
     }
     ctx->event_center_.register_watcher(
-        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount, /*duration_rounds=*/0,
-        /*once=*/false,
+        EventType::EVENT_TAKE_DAMAGE, owner, ctx->roundCount,  0,
+         false,
         [owner, denom](BattleContext* wctx, const BattleEvent& ev) {
-            // ⚠️ ev.actor 可能 -1（无行动方事件）——范围守卫必须带（K3 thorn 同款）。
+             
             if (!wctx || ev.target != owner || ev.actor < 0 || ev.actor > 1
                 || ev.actor == owner || ev.amount <= 0) {
                 return;
@@ -139,7 +139,7 @@ EffectResult soulmark_637_arm(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-// ── 693：攻击技附粉（已损%）+ 攻/属回血（双节点程序）────────────────────────
+ 
 
 EffectResult soulmark_693_skill_effect(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -149,7 +149,7 @@ EffectResult soulmark_693_skill_effect(BattleContext* ctx, const EffectArgs& arg
     if (owner < 0 || owner > 1 || !onstage_has_soul_mark(ctx, owner, 693)) {
         return EffectResult::kOk;
     }
-    if (ctx->roundChoice[owner][0] != 1 /*SELECT_SKILL*/) {
+    if (ctx->roundChoice[owner][0] != 1  ) {
         return EffectResult::kOk;
     }
     const int idx = ctx->roundChoice[owner][1];
@@ -163,7 +163,7 @@ EffectResult soulmark_693_skill_effect(BattleContext* ctx, const EffectArgs& arg
     const int lost_pct = db_at(row, 1, -1);
     int heal_flag = db_at(row, 2, -1);
     int heal_amount = db_at(row, 3, -1);
-    // 半行兜底（3219 [1,60]：回血段缺省；无参行按 monster 查表）。
+     
     if (heal_flag < 0) {
         if (row.monster_id == 2992) {
             heal_flag = 2;
@@ -195,9 +195,9 @@ EffectResult soulmark_693_skill_effect(BattleContext* ctx, const EffectArgs& arg
     return EffectResult::kOk;
 }
 
-// ── 227：登场后每三回合必爆 ────────────────────────────────────────────────
+ 
 
-constexpr int k227CountBase = 990227000;   // 登场计数器（pet.soulmark_storage）
+constexpr int k227CountBase = 990227000;    
 
 EffectResult soulmark_227_enter(BattleContext* ctx, const EffectArgs& args) {
     if (!ctx) {
@@ -207,7 +207,7 @@ EffectResult soulmark_227_enter(BattleContext* ctx, const EffectArgs& args) {
     if (owner < 0 || owner > 1) {
         return EffectResult::kOk;
     }
-    // 每次登场重置计数（"登场后每三回合"——下场清零）。
+     
     ctx->getPet(owner).soulmark_storage[k227CountBase] = int{0};
     return EffectResult::kOk;
 }
@@ -236,9 +236,9 @@ EffectResult soulmark_227_round_start(BattleContext* ctx, const EffectArgs& args
     return EffectResult::kOk;
 }
 
-// ── 217：首回合受致命伤保留 1 点体力 ───────────────────────────────────────
+ 
 
-// 死亡补位发生在上轮结算期间。以本人首次参加的回合开始为锚点。
+ 
 STATE_DISPLAY(21707, "本次出战已消耗首回合保护", "bool")
 EffectResult soulmark_217_arm(BattleContext* ctx, const EffectArgs& args) {
     const int owner = resolve_owner_from_args(ctx, args);
@@ -258,15 +258,15 @@ EffectResult soulmark_217_arm(BattleContext* ctx, const EffectArgs& args) {
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
-// ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +4（只增不改）────────────────
+ 
 SOUL_PROGRAM(637, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_637_arm,
-                   /*once=*/false, /*early=*/true),
+                    false,  true),
                    SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_637_round_start)});
 SOUL_PROGRAM(693, {SoulMarkNodeRef(State::BATTLE_FIRST_SKILL_EFFECT, &soulmark_693_skill_effect),
                    SoulMarkNodeRef(State::BATTLE_SECOND_SKILL_EFFECT, &soulmark_693_skill_effect)});
 SOUL_PROGRAM(227, {SoulMarkNodeRef(State::OPERATION_ENTER_EXIT_STAGE, &soulmark_227_enter,
-                   /*once=*/false, /*early=*/true),
+                    false,  true),
                    SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_227_round_start)});
 SOUL_PROGRAM(217, {SoulMarkNodeRef(State::BATTLE_ROUND_START, &soulmark_217_arm)});

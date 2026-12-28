@@ -1,7 +1,7 @@
-// effect_info 2327，无视提升成功后才吸取，按实际血线附加异常。见 docs/add-02.md
-#include "add02_common.h"
+ 
+#include "ade_fa7053b3_common.h"
 namespace {
-using namespace add02;
+using namespace ade_fa7053b3;
 R pierce_boost(C *c, A a) {
     int s = a.int_args[0], t = 1 - s;
     c->ws.boost_pierced[t] = true;
@@ -12,5 +12,5 @@ R pierce_boost(C *c, A a) {
                                       ChanceSource::Skill);
     return ok;
 }
-} // namespace
+}  
 SKILL_EFFECT(2327, pierce_boost)

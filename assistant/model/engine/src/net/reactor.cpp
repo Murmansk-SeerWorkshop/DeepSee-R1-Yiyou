@@ -1,10 +1,10 @@
-// 原生事件循环实现（kqueue / epoll / WSAPoll）。
-//
-// 平台差异收敛到两处：本文件头部的 socket API 封装（fd 承载 / 错误码 /
-// 非阻塞 / 唤醒通道），以及 poller_platform.cpp 的多路复用后端。
-// WSAPoll 与 kqueue/epoll 同属 readiness 语义，主循环逻辑三平台共用；
-// IOCP（completion）不属于"再写一个 Poller"，见 docs_local/docs/07-工具与测试/
-// 网络层设计.md（决策 D5：Windows 用 WSAPoll，不用 IOCP）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include <cstdint>
 #include <net/reactor.h>
@@ -18,8 +18,8 @@
 #include <vector>
 
 #if defined(_WIN32)
-// Windows（MinGW/MSYS2 UCRT64）：winsock2 全家桶。
-// _WIN32_WINNT 下限 0x0600：WSAPoll 只在 Vista+ 声明。
+ 
+ 
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600
 #endif
@@ -31,7 +31,7 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <windows.h>  // FormatMessageA（错误码 → 可读文本）
+#include <windows.h>   
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -47,25 +47,25 @@ namespace net {
 namespace {
 
 constexpr int kMaxEventsPerWait = 256;
-// 单次事件回调里最多连续读多少轮，避免一个高速发送方饿死其它连接。
+ 
 constexpr int kMaxReadBurstPerEvent = 64;
-// 单次 accept 最多接收多少连接，理由同上。
+ 
 constexpr int kMaxAcceptBurst = 128;
 
 #if defined(MSG_NOSIGNAL)
 constexpr int kSendFlags = MSG_NOSIGNAL;
 #else
-// macOS/BSD/Windows 没有 MSG_NOSIGNAL：POSIX 侧靠 SO_NOSIGPIPE（见
-// set_common_socket_options）；Windows 上 send 对已关连接返回 WSAECONNABORTED
-// 而不是杀进程，无需兜底。
+ 
+ 
+ 
 constexpr int kSendFlags = 0;
 #endif
 
 #if defined(_WIN32)
 
-// ── winsock 生命周期 ─────────────────────────────────────────────────────────
-// WSAStartup 是 winsock 所有调用的前置条件，进程级一次性。
-// Reactor 构造时调用：listen() 的 getaddrinfo 之前必然经过这里。
+ 
+ 
+ 
 void ensure_winsock() {
     static std::once_flag once;
     std::call_once(once, [] {
@@ -77,14 +77,14 @@ void ensure_winsock() {
     });
 }
 
-// ── fd 承载约定 ──────────────────────────────────────────────────────────────
-// 接口层（reactor.h / poller.h）统一用 int 承载 socket。Windows 的 SOCKET 是
-// 64 位无符号句柄，但内核分配的 socket 值实践中远小于 2^31，int 足够承载；
-// INVALID_SOCKET（全 1）经 static_cast 映射为 -1，与全代码的 fd<0 判定吻合。
+ 
+ 
+ 
+ 
 inline int socket_to_fd(SOCKET s) { return static_cast<int>(s); }
 inline SOCKET fd_to_socket(int fd) { return static_cast<SOCKET>(fd); }
 
-// winsock 错误码家族（WSAE*），与 errno.h 的 E* 取值不同，不能混用。
+ 
 inline int sock_err() { return static_cast<int>(::WSAGetLastError()); }
 constexpr int kSockErrWouldBlock = WSAEWOULDBLOCK;
 constexpr int kSockErrInProgress = WSAEINPROGRESS;
@@ -92,7 +92,7 @@ constexpr int kSockErrInterrupted = WSAEINTR;
 constexpr int kSockErrBadFd = WSAENOTSOCK;
 constexpr int kSockErrConnAborted = WSAECONNABORTED;
 
-// 错误码 → 可读文本（FormatMessage 本地化文案 + 原始码，日志用）。
+ 
 std::string sock_err_str(int err) {
     char buf[256] = {0};
     ::FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
@@ -111,15 +111,15 @@ std::string sock_err_str(int err) {
 
 void close_socket_fd(int fd) { ::closesocket(fd_to_socket(fd)); }
 
-// O_NONBLOCK/fcntl → ioctlsocket(FIONBIO)。
+ 
 bool set_nonblocking(int fd) {
     u_long mode = 1;
     return ::ioctlsocket(fd_to_socket(fd), FIONBIO, &mode) == 0;
 }
 
-// Windows 没有 pipe()，且多路复用只吃 SOCKET —— 唤醒通道用一对回环 TCP 互联
-// socket 等价替代：临时监听 127.0.0.1 → 双向互联 → 关监听。
-// TCP_NODELAY 必须关：唤醒字节若被 Nagle+延迟 ACK 拖住，post 的实时性就没了。
+ 
+ 
+ 
 bool create_wakeup_pair(int out[2]) {
     SOCKET listener = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (listener == INVALID_SOCKET) {
@@ -128,7 +128,7 @@ bool create_wakeup_pair(int out[2]) {
     sockaddr_in addr;
     std::memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = ::htonl(0x7F000001u);  // 127.0.0.1（INADDR_LOOPBACK 并非所有 MinGW 头都有）
+    addr.sin_addr.s_addr = ::htonl(0x7F000001u);   
     addr.sin_port = 0;
     if (::bind(listener, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
         ::listen(listener, 1) != 0) {
@@ -167,12 +167,12 @@ bool create_wakeup_pair(int out[2]) {
     ::ioctlsocket(write_end, FIONBIO, &nonblocking);
     ::ioctlsocket(read_end, FIONBIO, &nonblocking);
 
-    out[0] = socket_to_fd(read_end);   // loop 线程读端
-    out[1] = socket_to_fd(write_end);  // post/stop 写端
+    out[0] = socket_to_fd(read_end);    
+    out[1] = socket_to_fd(write_end);   
     return true;
 }
 
-// 唤醒通道走 socket（send/recv）；连接收发同型。长度 int（winsock 签名如此）。
+ 
 inline int wakeup_notify(int fd, const void* buf, std::size_t len) {
     return ::send(fd_to_socket(fd), static_cast<const char*>(buf), static_cast<int>(len), 0);
 }
@@ -186,9 +186,9 @@ inline int sock_recv(int fd, char* buf, int len, int flags) {
     return ::recv(fd_to_socket(fd), buf, len, flags);
 }
 
-#else  // POSIX
+#else   
 
-// POSIX：SOCKET == int，恒等映射，保证与 Windows 分支共用同一套调用点。
+ 
 inline int socket_to_fd(int fd) { return fd; }
 inline int fd_to_socket(int fd) { return fd; }
 
@@ -220,7 +220,7 @@ bool create_wakeup_pair(int out[2]) {
     return true;
 }
 
-// 唤醒通道在 POSIX 上是 pipe（write/read；send 不认 pipe fd）。
+ 
 inline ssize_t wakeup_notify(int fd, const void* buf, std::size_t len) {
     return ::write(fd, buf, len);
 }
@@ -234,17 +234,17 @@ inline ssize_t sock_recv(int fd, char* buf, std::size_t len, int flags) {
     return ::recv(fd, buf, len, flags);
 }
 
-#endif  // platform
+#endif   
 
 void set_common_socket_options(int fd) {
     int one = 1;
-    // setsockopt 第 4 参：POSIX 是 const void*，Windows 是 const char*——
-    // 统一按 char* 转发，两边都成立。
+     
+     
     const char* one_p = reinterpret_cast<const char*>(&one);
     ::setsockopt(fd_to_socket(fd), IPPROTO_TCP, TCP_NODELAY, one_p, sizeof(one));
     ::setsockopt(fd_to_socket(fd), SOL_SOCKET, SO_KEEPALIVE, one_p, sizeof(one));
 #if defined(SO_NOSIGPIPE)
-    // 没有这个的话，向已被对端关闭的连接 write() 会直接给进程发 SIGPIPE 把服务打死。
+     
     ::setsockopt(fd_to_socket(fd), SOL_SOCKET, SO_NOSIGPIPE, one_p, sizeof(one));
 #endif
 }
@@ -265,15 +265,15 @@ std::string format_peer(const sockaddr* sa, socklen_t len) {
     return std::string(host) + ":" + serv;
 }
 
-}  // namespace
+}   
 
-// ---------------------------------------------------------------- Connection
+ 
 
 Connection::Connection(Reactor* reactor, int fd, std::string peer)
     : reactor_(reactor), fd_(fd), peer_(std::move(peer)) {}
 
 Connection::~Connection() {
-    // 正常路径下 request_close 已经释放过 fd；这里是兜底，防止构造后立刻失败的路径泄漏。
+     
     if (!closed_.load(std::memory_order_acquire) && fd_ >= 0) {
         close_socket_fd(fd_);
     }
@@ -307,9 +307,9 @@ bool Connection::write(std::string bytes, WriteDoneHandler on_done) {
         if (closed_.load(std::memory_order_relaxed)) {
             return false;
         }
-        // 上限约束的是**积压**，不是单条消息长度：对端读得慢时积压才会涨。
-        // 若把单条消息也算进去，一条合法的、比上限还长的快照就永远发不出去。
-        // （服务端自己决定单条写多大，所以这里不对单条长度设限。）
+         
+         
+         
         if (queued_bytes_ >= max_backlog) {
             overflow = true;
             backlog_snapshot = queued_bytes_;
@@ -324,7 +324,7 @@ bool Connection::write(std::string bytes, WriteDoneHandler on_done) {
     }
 
     if (overflow) {
-        // 对端长时间不消费（或故意灌数据）→ 直接断开，不让单个连接把服务端内存拖垮。
+         
         std::fprintf(stderr, "[net] write backlog %zu >= %zu (msg %zu) on %s, closing\n",
                      backlog_snapshot, max_backlog, attempted, peer_.c_str());
         close();
@@ -343,7 +343,7 @@ void Connection::close() {
         do_close();
         return;
     }
-    // 跨线程关闭：交给 loop 线程做 fd 注销，避免并发动 poller。
+     
     auto self = shared_from_this();
     reactor_->post([self] { self->do_close(); });
 }
@@ -351,7 +351,7 @@ void Connection::close() {
 void Connection::do_close() {
     bool expected = false;
     if (!closed_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-        return;  // 已经有人关过
+        return;   
     }
     reactor_->request_close(shared_from_this());
 }
@@ -370,12 +370,12 @@ void Connection::handle_readable() {
                 read_handler_(shared_from_this(), buf, static_cast<std::size_t>(n));
             }
             if (closed_.load(std::memory_order_acquire)) {
-                return;  // 回调里关了连接，立刻停手
+                return;   
             }
             continue;
         }
         if (n == 0) {
-            do_close();  // 对端有序关闭
+            do_close();   
             return;
         }
         const int err = sock_err();
@@ -383,9 +383,9 @@ void Connection::handle_readable() {
             continue;
         }
         if (err == kSockErrWouldBlock || err == kSockErrInProgress) {
-            return;  // 读干净了
+            return;   
         }
-        do_close();  // 真错误
+        do_close();   
         return;
     }
 }
@@ -425,31 +425,31 @@ void Connection::flush() {
                 continue;
             }
             if (err == kSockErrWouldBlock || err == kSockErrInProgress) {
-                need_write_watch = true;  // 内核缓冲满了，订阅可写后再继续
+                need_write_watch = true;   
                 break;
             }
             fatal = true;
             break;
         }
 
-        // 积压的**持续**检查：write() 入口只能拦住"已经超限还来写"的调用，
-        // 拦不住"每次进来都在上限之下、队列却在多次调用间爬过上限"——
-        // 对端不消费时积压单调上涨，超过硬顶就必须断开，否则无界内存 +
-        // 与对端互相僵死（台账记录的整测挂死正是这条路径，2026-09-22 抓到：
-        // 客户端阻塞在 send、服务端写队列越顶却无人触发断开）。
+         
+         
+         
+         
+         
         if (!fatal && queued_bytes_ >= reactor_->options_.max_write_queue_bytes) {
             backlog_exceeded = true;
         }
     }
 
     if (!fatal && need_write_watch != want_write_registered_) {
-        // 读方向恒关注；这里只切写方向。
+         
         if (reactor_->poller_->control(fd_, true, need_write_watch, PollOp::kMod)) {
             want_write_registered_ = need_write_watch;
         }
     }
 
-    // 回调放在锁外：on_done 里再调 write() 不会自锁。
+     
     for (auto& cb : completed) {
         cb();
     }
@@ -463,7 +463,7 @@ void Connection::flush() {
     }
 }
 
-// ------------------------------------------------------------------- Reactor
+ 
 
 Reactor::Reactor() : Reactor(Options{}) {}
 
@@ -477,9 +477,9 @@ Reactor::Reactor(Options options) : options_(options) {
         wakeup_pipe_[0] = wakeup_pipe_[1] = -1;
         return;
     }
-    // 唤醒 fd 必须注册进 poller：跨线程 post()/Connection::write()/stop() 都靠往管道写字节
-    // 打断 run 循环的 poll 等待；不注册的话 wait() 永远等不到它，只能靠下一个定时器
-    // （idle sweep，默认 1s）超时兜底——跨线程投递延迟上限 1s（2026-10-25 修复上游既有问题）。
+     
+     
+     
     if (!poller_->control(wakeup_pipe_[0], true, false, PollOp::kAdd)) {
         std::fprintf(stderr, "[net] wakeup fd poller registration failed\n");
     }
@@ -529,7 +529,7 @@ bool Reactor::listen(const std::string& host, std::uint16_t port, int backlog) {
     const int rc = ::getaddrinfo(host.empty() ? nullptr : host.c_str(), port_str.c_str(), &hints, &res);
     if (rc != 0 || res == nullptr) {
 #if defined(_WIN32)
-        // gai 错误码是 Windows 专属 11xxx 家族，直接给数字（gai_strerror 各头版本参差）。
+         
         std::fprintf(stderr, "[net] getaddrinfo(%s:%s) failed: code %d\n", host.c_str(),
                      port_str.c_str(), rc);
 #else
@@ -549,8 +549,8 @@ bool Reactor::listen(const std::string& host, std::uint16_t port, int backlog) {
         ::setsockopt(fd_to_socket(fd), SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one),
                      sizeof(one));
 #ifdef SO_REUSEPORT
-        // 多 acceptor 形态：几个 reactor 各自 bind 同一端口（BSD / Linux 3.9+），
-        // 内核把新连接哈希分给某个监听 fd。单 acceptor 时设了也无害。Windows 无此选项。
+         
+         
         ::setsockopt(fd_to_socket(fd), SOL_SOCKET, SO_REUSEPORT, reinterpret_cast<const char*>(&one),
                      sizeof(one));
 #endif
@@ -611,7 +611,7 @@ void Reactor::run() {
     running_.store(true, std::memory_order_release);
 
     if (options_.idle_sweep_interval_ms > 0) {
-        // 内部定时器：空闲连接清扫。和用户定时器走同一条链。
+         
         run_every(options_.idle_sweep_interval_ms, [this] { sweep_idle(); });
     }
 
@@ -619,13 +619,13 @@ void Reactor::run() {
         run_once(-1);
     }
 
-    // 收尾 drain：最后一轮 wait() 阻塞期间，其它线程可能刚 post 了闭包
-    // （唤醒字节已写进管道，但 loop 检测到 stop 后不再进入下一轮 run_once）。
-    // 不补这一趟，这些闭包就滞留在 posted_ 里直到 Reactor 析构——闭包若持有
-    // Reactor 自身的 shared_ptr（service 停机路径正是这种形态），生命周期就悬在
-    // "loop 线程已退出、对象未亡"的窗口上（台账记录过一次整测挂死，2026-09-21）。
-    // drain_posted 是 FIFO，这趟把已投递的消化完；stop 之后才 post 的属于调用方
-    // 错误，留在队列里随析构丢弃。
+     
+     
+     
+     
+     
+     
+     
     drain_posted();
 
     running_.store(false, std::memory_order_release);
@@ -652,8 +652,8 @@ void Reactor::run_once(int timeout_hint) {
     PollEvent events[kMaxEventsPerWait];
     const int n = poller_->wait(events, kMaxEventsPerWait, timeout_ms);
     if (n < 0) {
-        // 坏 fd 之类通常来自"关闭 fd 与注销 poller 之间的竞态"被上层收敛掉后的残留，
-        // 不致命；日志留痕即可，循环继续。
+         
+         
         const int err = sock_err();
         if (err != kSockErrInterrupted && err != kSockErrBadFd) {
             std::fprintf(stderr, "[net] poller wait failed: %s\n", sock_err_str(err).c_str());
@@ -730,7 +730,7 @@ void Reactor::wakeup() {
         if (sock_err() == kSockErrInterrupted) {
             continue;
         }
-        // EAGAIN/WSAEWOULDBLOCK 说明缓冲已满 → loop 线程马上就会醒，无需重试。
+         
         return;
     }
 }
@@ -748,7 +748,7 @@ void Reactor::drain_wakeup() {
         if (n < 0 && sock_err() == kSockErrInterrupted) {
             continue;
         }
-        return;  // EAGAIN 或错误
+        return;   
     }
 }
 
@@ -804,7 +804,7 @@ void Reactor::sweep_timers() {
         timers_.erase(it);
 
         if (entry.interval_ms > 0) {
-            // 先重新排期再执行：这样回调里 cancel_timer(id) 能生效（否则会被复活）。
+             
             const auto next = now + std::chrono::milliseconds(entry.interval_ms);
             auto rearmed = timers_.emplace(next, entry);
             timer_index_[entry.id] = rearmed;
@@ -820,7 +820,7 @@ void Reactor::sweep_timers() {
 
 int Reactor::next_timeout_ms() const {
     if (timers_.empty()) {
-        return -1;  // 永久阻塞
+        return -1;   
     }
     const auto delta = timers_.begin()->first - std::chrono::steady_clock::now();
     if (delta <= std::chrono::steady_clock::duration::zero()) {
@@ -871,10 +871,10 @@ void Reactor::accept_ready() {
         }
         set_common_socket_options(cfd);
 
-        // 归属路由：路由器决定这条连接归哪个 reactor（多 worker 轮询分发）。
-        // 没配路由器（单 reactor）就留在本 reactor。此刻 fd 还**没有**注册进任何
-        // poller —— 旧实现是立即注册进 acceptor 自己的 kqueue，多 worker 形态下
-        // 必须由属主 reactor 在自己的线程注册（见 adopt_connection）。
+         
+         
+         
+         
         Reactor* owner = this;
         if (connection_router_) {
             if (Reactor* picked = connection_router_()) {
@@ -890,7 +890,7 @@ void Reactor::accept_ready() {
 void Reactor::adopt_connection(const ConnectionPtr& conn) {
     auto do_adopt = [this, conn] {
         if (conn->closed_.load(std::memory_order_acquire)) {
-            return;  // 移交路上已被关掉（防御；正常路径不会发生）
+            return;   
         }
         if (!poller_->control(conn->fd_, true, false, PollOp::kAdd)) {
             std::fprintf(stderr, "[net] adopt: poller register failed: %s\n",
@@ -900,10 +900,10 @@ void Reactor::adopt_connection(const ConnectionPtr& conn) {
         }
         register_connection(conn);
 
-        // accept 回调在注册之后、同一个投递批次里同步执行。
-        // 顺序保证：注册动作在本批次跑完之前不会有下一次 wait() 重新发现事件 ——
-        // 所以 handler 一定先于这条 fd 的任何读写事件就位，不存在"事件到了但
-        // handler 还没挂上"的窗口。
+         
+         
+         
+         
         if (accept_handler_) {
             accept_handler_(conn);
         } else {
@@ -915,8 +915,8 @@ void Reactor::adopt_connection(const ConnectionPtr& conn) {
         do_adopt();
         return;
     }
-    // 跨线程移交：注册与 accept 回调都必须在属主线程做（poller 单线程纪律）。
-    // 移交窗口内到达的数据躺在内核接收缓冲里，水平触发模式注册后自然可见 —— 不丢。
+     
+     
     post(do_adopt);
 }
 
@@ -925,7 +925,7 @@ void Reactor::schedule_flush(const ConnectionPtr& conn) {
         conn->flush();
         return;
     }
-    // 跨线程写：把"该刷了"这件事投回 loop 线程，poller 永远只被 loop 线程碰。
+     
     post([conn] { conn->flush(); });
 }
 
@@ -961,4 +961,4 @@ void Reactor::register_connection(const ConnectionPtr& conn) {
     }
 }
 
-}  // namespace net
+}   

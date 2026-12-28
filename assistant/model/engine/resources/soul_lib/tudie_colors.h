@@ -1,6 +1,6 @@
-#include "../moves_lib/add09_carrier.h"
-// effectDes 420–425。幕属于一方；染色只改变下一次入场结算，不追溯当前精灵。
-// https://wiki.biligame.com/seer/涂蝶
+#include "../moves_lib/ade_d43d5761_carrier.h"
+ 
+ 
 namespace curtain_entry {
 constexpr int original=48610410;
 struct Red {
@@ -61,7 +61,7 @@ void apply(BattleContext* c,int s){
     }
 }
 void install(BattleContext* c,int s){
-    // 双方都带涂蝶时，每个场地只结算一次。
+     
     if(!c->plugin_storage.emplace(48610420+s,true).second) return;
     c->event_center_.register_watcher(EventType::EVENT_ENTER_STAGE,s,c->roundCount,0,false,
         [s](BattleContext* b,const BattleEvent& e){

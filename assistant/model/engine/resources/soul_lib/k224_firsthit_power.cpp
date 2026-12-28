@@ -1,19 +1,19 @@
-// K224 首回合必中增伤族 —— effect 257（1 宏 / 1 行）
-//
-// 行清单（tools/soul_effects_dump.py 257，2026-10-07）：
-//   257 琳娜 2389 / 赛琳娜 2390 args[]（零参）：「出战首回合所有技能必中,出战首回合
-//     攻击技能造成的伤害提升15%」
-//
-// ⚠️ 实现形态（T4 类型化行参）：双节点（K218 直系变体）——
-//   ①FMR 桶：登场首回合门（soulmark_storage{entry_round}）→
-//     ws.must_hit_grant[owner] += 1（memset 后写，CLAUDE 判据；必中=跳过命中率掷骰）。
-//   ②SKILL_EFFECT view（K187 直系）：登场首回合门 + roundChoice/类型表门 →
-//     view×115/100。
-//
-// ⚠️ 三查记录（author k-prod-2 2026-10-07）：①内核无 257 魂印行为硬编码 ②effect_info
-//    无 257 技能模板 ③soul_lib 并集无同 id 注册——真缺口。
-// 先例：k218_entry_priority（FMR + entry_round 账本全形态）、k187_shield_power（view）。
-// 场景回归：test/scenario/scenario_3680_firsthit_power.cpp（号段 3680-3689）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "common.h"
 
@@ -41,7 +41,7 @@ EffectResult k224_257_enter(BattleContext* ctx, const SoulNodeArgs& a) {
     return EffectResult::kOk;
 }
 
-// ① FMR 桶：登场首回合 → 必中授予。
+ 
 EffectResult k224_257_move_right(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -58,7 +58,7 @@ EffectResult k224_257_move_right(BattleContext* ctx, const SoulNodeArgs& a) {
     return EffectResult::kOk;
 }
 
-// ② SKILL_EFFECT 桶：登场首回合攻击技 → 威力 +15%。
+ 
 EffectResult k224_257_skill_effect(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx) {
         return EffectResult::kOk;
@@ -67,7 +67,7 @@ EffectResult k224_257_skill_effect(BattleContext* ctx, const SoulNodeArgs& a) {
     if (owner < 0 || owner > 1 || !onstage_has_soul_mark(ctx, owner, kMarkId)) {
         return EffectResult::kOk;
     }
-    if (ctx->roundChoice[owner][0] != 1 /*SELECT_SKILL*/) {
+    if (ctx->roundChoice[owner][0] != 1  ) {
         return EffectResult::kOk;
     }
     const int idx = ctx->roundChoice[owner][1];
@@ -86,9 +86,9 @@ EffectResult k224_257_skill_effect(BattleContext* ctx, const SoulNodeArgs& a) {
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
-// ── 效果注册（静态自注册）—— SOUL_PROGRAM 总数 +1（257 入账，只增不改）────────
+ 
 SOUL_PROGRAM(kMarkId,
              {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &k224_257_enter),
               SOUL_NODE(State::BATTLE_FIRST_MOVE_RIGHT, &k224_257_move_right),

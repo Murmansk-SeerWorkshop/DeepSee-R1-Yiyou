@@ -1,19 +1,19 @@
-// sim_server 入口。
-//
-// 启动序列：初始化数据层 → BattleService（建 worker 舰队 + 各自线程跑事件循环
-// + 战斗线程池）→ 主线程阻塞等信号。
-// 关闭序列：POSIX=SIGINT/SIGTERM → 自管道唤醒主线程；Windows=Ctrl-C/控制台关闭 →
-// SetConsoleCtrlHandler 置事件唤醒主线程 → service.stop()（停所有事件循环、
-// join 线程、回收房间与战斗池）。
-//
-// 事件循环全部跑在 service 自己的线程上之后，main 不再需要"主线程跑 loop +
-// 守候线程收信号"的结构 —— 主线程直接阻塞等待就是最简单的等待方式。
-// POSIX 仍用自管道收信号：信号处理函数里只有 async-signal-safe 的调用能用，
-// 直接调 service.stop()（内部有互斥锁与 join）是未定义行为。
-// Windows 的控制台处理函数跑在系统临时线程上，同样只置标志+置事件，
-// service.stop() 留给主线程做——语义两边对齐。
-// SIGPIPE 在 Windows 不存在：send() 对已关闭连接返回 WSAECONNABORTED 而非杀进程，
-// 相关兜底不需要移植。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include <server/service.h>
 
@@ -26,7 +26,7 @@
 #include <effects/rule_center.h>
 #include <fsm/state.h>
 #include <net/poller.h>
-#include <plugin/id_collision.h>   // id 撞号审计（2026-10-22）
+#include <plugin/id_collision.h>    
 #include <server/output_json.h>
 
 #include <algorithm>
@@ -56,16 +56,16 @@ namespace {
 
 #if defined(_WIN32)
 
-// 收到控制台事件（Ctrl-C / Ctrl-Break / 关窗口 / 注销 / 关机）。
-// 只置事件，stop 逻辑在主线程跑（处理函数线程里 join/锁是雷区）。
+ 
+ 
 std::atomic<int> g_stop_signal{-1};
 HANDLE g_stop_event = nullptr;
 
 BOOL WINAPI console_ctrl_handler(DWORD ctrl_type) {
     g_stop_signal.store(static_cast<int>(ctrl_type), std::memory_order_release);
     ::SetEvent(g_stop_event);
-    // 返回 TRUE = 事件已处理，系统不再走默认行为（默认行为是直接杀进程）。
-    // CTRL_CLOSE_EVENT 下系统给约 5 秒宽限，service.stop() 远快于此。
+     
+     
     return TRUE;
 }
 
@@ -83,14 +83,14 @@ void signal_handler(int signo) {
 
 #endif
 
-// 把三个插件注册表的已注册 id 全集 + 时点/异常对照表写成一行 JSON：
-// {"moves":[...],"soul":[...],"suit":[...],
-//  "states":[{"id":..,"name":".."}...],"anomalies":[{"id":..,"name":".."}...]}
-// id 升序。网关拿注册表和数据库引用的 effect id 做差集（"未实现"徽标），
-// 拿 states/anomalies 给前端当断点下拉与事件带中文化的对照表。
+ 
+ 
+ 
+ 
+ 
 bool dump_registry_json(const std::string& path) {
-    // 组装逻辑 2026-10-01 起收敛到 output_json.cpp 的 build_registry_dump()——
-    // 与 HELLO 版本指纹消费同一份字符串，registry.json 和握手指纹永不漂移。
+     
+     
     const server::RegistryDump dump = server::build_registry_dump();
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file) {
@@ -105,12 +105,12 @@ bool dump_registry_json(const std::string& path) {
                 path.c_str(), dump.moves, dump.soul, dump.suit);
     std::fflush(stdout);
 
-    // ── id 撞号审计 ──────────────────────────────────────────────────────
-    // 判定已移到 PetFactory::initialize_runtime_data() 末尾（**所有 dylib flush
-    // 之后**）——那里是唯一看得见"同 id 两个来源"的时点，且对**所有**入口生效
-    // （服务器 / 场景测试 / 工具），不是只有 --dump-registry 才查。
-    // 这里只做**报告**：已备案存量列出来（存量每条带处置结论）；新增撞号在那边
-    // 就已经抛异常停进程了，走不到这里。
+     
+     
+     
+     
+     
+     
     const std::string collisions = id_collision::instance().report();
     if (!collisions.empty()) {
         const std::size_t fresh = id_collision::instance().new_collisions().size();
@@ -133,9 +133,9 @@ struct CliArgs {
     int idle_timeout_ms = 0;
     int worker_count = 1;
     int acceptor_count = 1;
-    // --dump-registry <path>：插件加载完成后把三个注册表（moves/soul/suit）的
-    // 已注册 effect id 全集写成 JSON，然后继续正常启动。覆盖率对账数据源。
-    // --dump-registry-exit <path>：同上，写完即退出（给网关按需刷新用）。
+     
+     
+     
     std::string dump_registry;
     bool dump_and_exit = false;
     bool ok = true;
@@ -216,7 +216,7 @@ CliArgs parse_args(int argc, char** argv) {
     return a;
 }
 
-}  // namespace
+}   
 
 int main(int argc, char** argv) {
     const CliArgs args = parse_args(argc, argv);
@@ -248,7 +248,7 @@ int main(int argc, char** argv) {
     }
 
 #if defined(_WIN32)
-    g_stop_event = ::CreateEventW(nullptr, TRUE /*手动重置：处理函数先于等待触发也不丢*/, FALSE, nullptr);
+    g_stop_event = ::CreateEventW(nullptr, TRUE  , FALSE, nullptr);
     if (g_stop_event == nullptr) {
         std::fprintf(stderr, "创建停止事件失败: %lu\n", ::GetLastError());
         return 1;
@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
     }
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
-    // 向已关闭的连接写数据不该打死服务（net 层已设 SO_NOSIGPIPE，这里再兜一层）。
+     
     std::signal(SIGPIPE, SIG_IGN);
 #endif
 
@@ -287,11 +287,11 @@ int main(int argc, char** argv) {
 
     int sig = 0;
 #if defined(_WIN32)
-    // 主线程阻塞等控制台事件（处理函数只置标志+置事件）。
+     
     ::WaitForSingleObject(g_stop_event, INFINITE);
     sig = g_stop_signal.load(std::memory_order_acquire);
 #else
-    // 主线程阻塞等信号（信号处理函数只写一个字节进来）。
+     
     unsigned char sig_byte = 0;
     for (;;) {
         const ssize_t n = ::read(g_signal_pipe[0], &sig_byte, 1);
@@ -301,7 +301,7 @@ int main(int argc, char** argv) {
         if (n < 0 && errno == EINTR) {
             continue;
         }
-        break;  // 管道异常：也要走一遍优雅停机
+        break;   
     }
     sig = static_cast<int>(sig_byte);
 #endif

@@ -1,6 +1,6 @@
-//
+ 
 #include "common.h"
-#include "../swarm66C_vessel.h"
+#include "../sv_7a2d2dba_vessel.h"
 namespace {
 using namespace vessel66;
 STATE_DISPLAY(2567600,"神魂之器剩余记录","int")
@@ -15,8 +15,8 @@ EffectResult deploy(BattleContext* c,const EffectArgs& a){
     auto& p=c->seerRobot[s].elfPets[h];
     if(!p.soulmark_storage.emplace(2567601,1).second)return EffectResult::kOk;
     p.soulmark_storage.emplace(key,4);
-    // S5、S7：狮盔拦掉技能本身后，复用无效技能的伤害结算，取被挡的量。
-    // 仅本印所授、确实拦住且有反噬的那次攻击重算。不能让未命中或穿盔触发。
+     
+     
     constexpr int armor=2567602;
     c->event_center_.register_watcher(EventType::EVENT_SKILL_ARMOR_RESOLVED,s,c->roundCount,0,false,
         [s,h,armor](BattleContext* b,const BattleEvent& e){
@@ -41,7 +41,7 @@ EffectResult deploy(BattleContext* c,const EffectArgs& a){
             });
         return true;
     });
-    // 切入、主动切出、驱逐统一还原这次在场的系别与 PP 权限。
+     
     c->event_center_.register_watcher(EventType::EVENT_ENTER_STAGE,s,c->roundCount,0,false,
         [s,h,original=p.elementalAttributes](BattleContext* b,const BattleEvent& e){
             if(e.actor!=s)return;

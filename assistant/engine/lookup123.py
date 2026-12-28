@@ -40,7 +40,7 @@ def panel_base(pet_id,nature,ev,effects,cloth,dv=31,level=100,annual=10,hp_cap=N
     if awake and (5,awake[0]) in eff:
         race=awake[1]
     base=naked(race,nature,ev,dv,level)
-    # 圣光灵神特训与合剂共用上限。继承到 SP 是样本推断。
+
     cap=(32 if pid in ('3311','13311') else 20) if hp_cap is None else hp_cap
     adds=[[annual+cap]+[annual]*5]
     if extra is not None:adds.append(extra)
@@ -54,7 +54,7 @@ def panel_base(pet_id,nature,ev,effects,cloth,dv=31,level=100,annual=10,hp_cap=N
     return [sum(xs) for xs in zip(base,*adds)],raw[2]
 
 def _pack(v,shield=False):
-    # Radix 1024 holds three marks without carry. 玄武 only uses non-HP columns here.
+
     hp,a,_,s,d,z=v
     return (0 if shield else hp)<<40 | a<<30 | s<<20 | d<<10 | z
 
@@ -67,7 +67,7 @@ def complete_defense(data,pet_id,max_hp,stats,nature,ev,effects,cloth,dv=31,leve
     goal[2]=0
     shield=int(pet_id)==4995 and (5,2553) in _eff(effects)
     if min(goal)<0 or max(goal)>=1024:return []
-    # Reject impossible individual marks before building a compact complement table.
+
     vs={}
     for k,m in data['marks'].items():
         v=m['v']
@@ -113,7 +113,7 @@ def prepare(data):
             v=row[0]
             special[4661,sum(v)].append(row)
             special[4995,20*v[0]+3*(v[2]+v[4])].append(row)
-    # 4995 has an exclusive inscription. Index its combinations for the opening effect.
+
     for eid in owners.get(4995,()):
         valid=[int(i) for i,m in data['marks'].items() if not m['pets'] or 4995 in m['pets']]
         projected={}
@@ -128,7 +128,7 @@ def prepare(data):
             row=_extra_row(data,ids)
             v=row[0]
             special[4995,20*v[0]+3*(v[2]+v[4])].append(row)
-    # transform table is built at load, never during posterior updates
+
     prepare.index=index
     prepare.special=special
     prepare.owners=owners

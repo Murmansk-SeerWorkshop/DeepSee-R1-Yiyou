@@ -1,23 +1,23 @@
-// J 组 J157 · 受击响应族四 —— 724×10（2026-10-04，worktree ../agents/j157）
-//
-// 家族语义（effect_info 模板即权威）：
-//   724（args_num=3）"{0}回合内受到攻击{1}%恢复1/{2}体力"
-//     —— 溯洄 28882 [4,50,1]（50% 回满）、烈炎滚滚 36664 [4,100,3]（100% 回 1/3）
-//        （纯链 cat2 攻击技=武装即打，红伤自供）。
-//
-// “受到攻击”按攻击技能命中，护盾全吸收也算。命中后等本次行动结算完再恢复。
-// 切换、断回合、实际攻击方与后手顺延由 limited_skill 和在场版本约束。
-// 动工前置三查（2026-10-04，工单行已核）：内核 grep 724 无硬编码 / battle_effects 无行 /
-// moves_lib 并集无注册——真缺口。
-// 场景回归：test/scenario/scenario_2480_onhit_heal_chance.cpp（号段 2480-2489）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 
 #include "limited_skill.h"
 
 namespace {
 constexpr int kPaid=7240001;
 
-// ── 724 —— {0}回合内受到攻击{1}%恢复1/{2}体力 ──
-// int_args = [owner, target, rounds, chance, denom]（args_num=3）。
+ 
+ 
 EffectResult effect_724_onhit_chance_heal(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 724, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_args != nullptr && args.int_count >= 5, 724, args,
@@ -29,7 +29,7 @@ EffectResult effect_724_onhit_chance_heal(BattleContext* ctx, const EffectArgs& 
     EFFECT_ARG_GUARD(self >= 0 && self <= 1, 724, args, "需要 owner ∈ {0,1}");
     EFFECT_ARG_GUARD(rounds > 0 && chance > 0 && denom > 0, 724, args,
                      "需要 回合/概率/分母 > 0");
-    // 有红伤时仍在扣血事件落地，不能推迟到行动后。同次攻击的护盾兜底不再重复掷骰。
+     
 
     limited_skill::during(ctx,self,724,EventType::EVENT_TAKE_DAMAGE,rounds,
         [self,chance,denom](BattleContext* b,const BattleEvent& ev){
@@ -63,6 +63,6 @@ EffectResult effect_724_onhit_chance_heal(BattleContext* ctx, const EffectArgs& 
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
 SKILL_EFFECT(724, effect_724_onhit_chance_heal)

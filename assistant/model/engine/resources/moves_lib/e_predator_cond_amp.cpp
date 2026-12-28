@@ -1,35 +1,35 @@
-// E9 · 天敌/条件增伤族批产（2026-09-29，工单：docs_local/docs/05-任务清单/E组批量效果工单.md E9）
-//
-// 家族成员（effect_info 模板 × args_num）：
-//   428（1 参 [n]）   "遇到天敌时附加{0}点固定伤害"
-//       —— 银河星爆 13534 [50]、天霸狂龙吼 14245 [50]、灭世魔龙波 14738 [100]、镜水击 14891
-//          [200] 等 49 技。
-//   188（0 参）       "若对手处于异常状态，则威力翻倍并消除对手相应的防御能力提升效果"
-//       —— 极限冰结 13068、天罗龙影闪 15305、魅影极乐爪 15866、万圣夜王斩 16467 等 44 技。
-//   1020（1 参 [n]）  "全属性+{0}，对手不处于能力提升状态时强化效果翻倍"
-//       —— 笑傲光阴 25044 [1]、万峰矗立 25242 [1]、暗黑壁垒 25721 [1] 等 39 技。
-//
-// 动工三查（2026-09-29）：内核 skills.cpp/battle_primitives.cpp/EffectMetaCatalog 无
-// 428/188/1020 硬编码；moves_lib 无既有 SKILL_EFFECT —— 真缺口。
-//
-// 落点：
-// ★ 428 = D6 1158 即时档同款：SKILL_EFFECT 时点 `is_predator`（common.h 助手，固有属性
-//   克制判，非技能系别）成立 → `deal_pink_damage(FIXED)` 附加固伤。"附加"打在攻击技能上，
-//   与 1158 的固伤 rider 同刻同时点（即时档，774 同口径记档）。
-// ★ 188 = 威力翻倍半边走 96 破魂枪同款变威力通道：`skill_power_view.value × 2`（引擎在
-//   resolve 时已按面板 materialize 打底，SKILL_EFFECT 时点 view.value>0 可直接乘；
-//   ATTACK_DAMAGE 按新威力重算覆盖）。条件 = `has_any_active_abnormal_status(对手)`
-//   （1048 同判据）。
-//   06a:49。非暴击只在本击红伤结算之后清对应防御，不触发被消强补偿。
-// ★ 1020 = 1991/1178 同款条件翻倍：`all_stats_up(ctx, owner, n)`，对手任一槽正等级存在
-//   则不翻倍。条件读对手 6 槽能力等级现值（SKILL_EFFECT 时点）。
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 #include "common.h"
 
 #include <algorithm>
 
 namespace {
 
-// 对手是否存在任一能力提升（6 槽正等级；1178 的 count_boost_kinds 判据同源）。
+ 
 bool opponent_has_any_boost(const BattleContext* ctx, int opp) {
     if (!ctx || opp < 0 || opp > 1) {
         return false;
@@ -42,7 +42,7 @@ bool opponent_has_any_boost(const BattleContext* ctx, int opp) {
     return false;
 }
 
-// ── 428 —— 遇到天敌时附加{0}点固定伤害 ────────────────────────────────────────
+ 
 EffectResult effect_428_predator_fixed(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 428, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_count >= 3, 428, args, "需要 [owner,target,n]");
@@ -55,13 +55,13 @@ EffectResult effect_428_predator_fixed(BattleContext* ctx, const EffectArgs& arg
         return EffectResult::kOk;
     }
     if (!is_predator(ctx, owner)) {
-        return EffectResult::kOk;   // 非天敌：不附加
+        return EffectResult::kOk;    
     }
     (void)g_core->deal_pink_damage(ctx, target, n, DamageKind::FIXED, owner);
     return EffectResult::kOk;
 }
 
-// ── 188 —— 异常时威力翻倍；北斗噬月斩、跃动幻刃还要消除物防提升─────────
+ 
 EffectResult effect_188_anomaly_power_double(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 188, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_count >= 2, 188, args, "需要 [owner,target]");
@@ -72,7 +72,7 @@ EffectResult effect_188_anomaly_power_double(BattleContext* ctx, const EffectArg
     if (!ctx->has_any_active_abnormal_status(opp)) {
         return EffectResult::kOk;
     }
-    // 暴击自带破防仍由引擎在重算前处理。非暴击保留本击的防御强化。
+     
     const int defense = ctx->ws.skill_type_view[owner] == int(SkillType::Special) ? 3 : 2;
     if (!ctx->crit_happened[owner] && ctx->ability_level(opp, defense) > 0
         && !ctx->is_immune(opp, ImmunityType::STAT_CLEAR, ctx->currentState)) {
@@ -88,12 +88,12 @@ EffectResult effect_188_anomaly_power_double(BattleContext* ctx, const EffectArg
     }
     auto& view = ctx->ws.skill_power_view[owner];
     if (view.value > 0) {
-        view = view.value * 2;   // 96 破魂枪同款：视图威力 ×2（变威力重算覆盖首次结算）
+        view = view.value * 2;    
     }
     return EffectResult::kOk;
 }
 
-// ── 1020 —— 全属性+{0}，对手不处于能力提升状态时强化效果翻倍 ──────────────────
+ 
 EffectResult effect_1020_all_up_cond_double(BattleContext* ctx, const EffectArgs& args) {
     EFFECT_ARG_GUARD(ctx != nullptr, 1020, args, "需要 ctx");
     EFFECT_ARG_GUARD(args.int_count >= 3, 1020, args, "需要 [owner,target,n]");
@@ -109,7 +109,7 @@ EffectResult effect_1020_all_up_cond_double(BattleContext* ctx, const EffectArgs
     return EffectResult::kOk;
 }
 
-}  // namespace
+}   
 
 SKILL_EFFECT(428, effect_428_predator_fixed);
 SKILL_EFFECT(188, effect_188_anomaly_power_double);
