@@ -1,14 +1,15 @@
 # 小窗与模型专用代码
 
-这里是伊优-3304 和巴鲁斯-3304 两个包共用的源码，供对照和阅读。巴鲁斯-2421-rev2 用的是旧引擎，源码见 [balusi-v1.0.1 标签](https://github.com/twangrbag/DeepSeer/tree/balusi-v1.0.1/assistant)。模型专用引擎和 [DeepSeer-Sim](../sim/README.md) 版本不同，模型启动时会核验源码、编号表和动态库，不能直接互换。
+这里对应 **DeepSeer V1.5-巴鲁斯-3304-thinking-preview-rev2**。预览版的新版小窗包含在 Windows 压缩包中。这里不含小窗和录制器的 C# 源码，也没有完整构建环境或可直接运行的入口。原版伊优与巴鲁斯的源码见 [balusi-v1.5.0](https://github.com/twangrbag/DeepSeer/tree/balusi-v1.5.0/assistant)。
 
-| 目录 | 在发布包里的位置 | 作用 |
-|---|---|---|
-| [app](app/) | app/ | 小窗启动的 Python 进程，接收快照并返回建议 |
-| [engine](engine/) | engine/ | 读取选人和对战快照，整理合法动作，生成窗口提示 |
-| [model/see](model/see/) | 当前模型目录下的 see/ | NumPy 推理、特征编码、版本校验 |
-| [model/engine](model/engine/) | 当前模型目录下的 engine/ | C++ 对战规则、技能和插件源码 |
+| 目录 | 作用 |
+|---|---|
+| [app](app/) | 启动建议进程、开关推演和导出对局 |
+| [engine](engine/) | 接收快照、生成建议、读取本机抗性、管理推演进程，含原生接口源码 |
+| [engine/ponder](engine/ponder/) | 只按公开信息抽取对方阵容，向后模拟并判断是否改推 |
+| [model/see](model/see/) | 特征、推理、模型校验与对战接口 |
+| [model/engine](model/engine/) | 安装包中随存档校验的引擎源码与资源定义 |
 
-发行包用根目录的 active 文件指向各自的模型目录。上表把这个目录统一记作 model，保留了 see 和 engine 的相对位置。模型文件、配招、编号表、配置库、原生库、解释器及小窗和录制器程序均由发行包提供。这里不含小窗和录制器的 C# 源码，也没有完整构建环境或可直接运行的入口。
+模型目录由安装包根目录的 active 文件指定，这里统一写作 model。Windows 运行库另含适配代码。生成推演分支的 forecast.cpp 包含 bridge.cpp，读取规则时使用 readonly.cpp 的只读缓存。不能把这里的模型专用代码直接换成 [DeepSeer-Sim](../sim/README.md)。
 
-从[系列首页](../README.md)选择完整压缩包。不要把一个包里的文件覆盖到另一个包。
+权重、编码器结构、预测参数、配置库、索引、原生库、解释器、小窗和录制器程序请从[完整压缩包](https://github.com/twangrbag/DeepSeer/releases)获取。请解压到新目录，不要覆盖其他版本。

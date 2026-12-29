@@ -5,7 +5,7 @@
 #include <deque>
 #include <windows.h>
 #include <psapi.h>
-#include <ade_7d8d2da6_totem.h>
+#include <add14_totem.h>
 #include <curse_stack.h>
 #include <map>
 #include <optional>
@@ -14,14 +14,14 @@
 #include <unordered_set>
 #include <effects/display_registry.h>
 #include <effects/effect.h>
-#include <effects/ade_c1f66584_anomaly.h>
-#include <effects/ade_c96f4dff_round_start.h>
+#include <effects/add11_anomaly.h>
+#include <effects/add18_round_start.h>
 #include <entities/soul_mark_manager.h>
 #include <entities/suit_manager.h>
-#include <primitives/ade_fa7053b3_skill_heal.h>
+#include <primitives/add02_skill_heal.h>
 #include <tianqi_dijun_runtime.h>
 
- 
+// 数字使用原始单位；在网络内统一缩放。保持来源的两个 16 位字，避免 float32 舍入。
 namespace visible {
 constexpr int clock_col=1488, action=clock_col+90, known=action+50,
               total=known+6*55, rows=total+2, width=14;
@@ -38,12 +38,12 @@ inline Row make(int kind,int owner,int source,int turns,int count,int subtype=0)
     source=std::max(0,source);
     return {kind,owner,source&65535,owner,turns,count,subtype,0,0,0,0,0,source>>16,0};
 }
- 
-constexpr int slotted=512;  
+// 层数未知：对手只知道有这个印记。数值取决于未公开的后备、配招或 PP。
+constexpr int slotted=512; // 观察器内部用：额外值里还带着对手槽位，写出前必须换掉
 constexpr int veil=256;
 inline Row veiled(Row r){ r[4]=r[5]=r[6]=0; r[13]|=veil; return r; }
 
- 
+// 编号集合。每帧要查上百次：小编号一位一个；构建是 -O1，查询要写明内联。
 struct Ids {
     std::array<unsigned long long,1024> low{};
     std::unordered_set<int> high;
@@ -52,14 +52,14 @@ struct Ids {
     void fill(const nlohmann::json& list){ for(int id:list) insert(id); }
 };
 
- 
+// 对局里冒出的词表外编号：落到专门的未知行，累计次数和第一次的出处，由训练日志报警。
 struct Misses {
     std::map<std::string,std::pair<int,std::string>> seen;
     [[gnu::cold,gnu::noinline]] void add(const std::string& what,const std::string& where){
         ++seen.try_emplace(what,0,where).first->second.first;
     }
 };
- 
+// 登记它的代码在哪个插件里。魂印和招式效果各有自己的编号表，同一个号可以是两样东西。
 enum Origin { Unsure=0, SoulMade=1, MoveMade=2 };
 struct Plugins {
     struct Range { const char* name; int origin; uintptr_t first=0,last=0; };
@@ -82,14 +82,14 @@ struct Plugins {
         return Unsure;
     }
 };
- 
+// 引擎存的计数，一条数据一行：存在哪、怎么解、谁看得到。见 public21.json 的 states。
 struct State21 {
     enum Store { Soul, Stage, World, View } store;
-     
-     
+    // Count 层数；Until 到期回合（不含）；Last 最后有效的回合；Bits 位图；Holder 在哪一方；Flat 形态，负数是没有；Value 形态，0 和负数也有意思；
+    // Foe 指着对方哪只的哪一招（1＋槽位×5＋招），写给己方时把槽位换成亮相的次序
     enum Decode { Count, Until, Last, Bits, Holder, Flat, Value, Totem, Spent, Foe } decode;
     int id,side,slot,host,mask; bool self,other,layers,hosts,team;
-     
+    // 仅预解码固定的表项。宿主是否已出场、回执和生效时点仍在每次观察中判断。
     enum Gate : unsigned char { Normal, Star, Qi, Tree, Reserve, Link } gate=Normal;
     bool published=false;
     explicit State21(const nlohmann::json& v){
@@ -98,13 +98,13 @@ struct State21 {
             {"holder",Holder},{"flat",Flat},{"value",Value},{"totem",Totem},{"foe",Foe}};
         id=v.at("id"); store=stores.at(v.at("store")); decode=decodes.at(v.value("decode","count"));
         side=v.value("side",0); slot=v.value("slot",0); host=v.value("host",0);
-        mask=v.value("mask",-1); team=v.value("team",false);  
-        const auto who=v.at("own").get<std::string>();  
+        mask=v.value("mask",-1); team=v.value("team",false); // team：队伍的账，引擎记在首位精灵身上
+        const auto who=v.at("own").get<std::string>(); // 己方是否看得到：坐在这只精灵上的一方、施加它的另一方、都看得到
         if(who!="self"&&who!="other"&&who!="both"&&who!="hosts") throw std::runtime_error("states 的 own 写错："+who);
-        hosts=who=="hosts";  
+        hosts=who=="hosts"; // 双方共用的一份账，队里有宿主的一方看得到
         if(hosts!=(store==World&&!side)||(hosts&&!host)) throw std::runtime_error("全场共用的 states 要写 own=hosts 和 host");
         self=who!="other"; other=who!="self";
-        const auto foe=v.at("foe").get<std::string>();  
+        const auto foe=v.at("foe").get<std::string>(); // none=对手看不到；layers=按 layers 表的口径
         if(foe!="none"&&foe!="layers") throw std::runtime_error("states 的 foe 只能是 none 或 layers");
         layers=foe=="layers";
         switch(id){
@@ -117,14 +117,14 @@ struct State21 {
     }
 };
 
- 
+// schema21.tables() 传来的公开口径和词表。新精灵只改数据，不改这里。
 struct Tables {
     std::map<std::string,int> names;
     Ids souls,effects,felt,masked,pets,moves;
-    std::map<int,int> decided;  
-    std::map<std::array<int,3>,int> origins;  
+    std::map<int,int> decided; // 读代码定下来的归属：另一边从不登记任何票
+    std::map<std::array<int,3>,int> origins; // 同号规则票的归属，collect32 实跑收来
     std::vector<State21> states;
-     
+    // 编号保留完整位宽；最多 300 个表项、四种存储、两席六槽。
     struct Place { int key; unsigned state:16,store:8,side:1,slot:7; };
     std::array<Place,4096> places{};
     int unknown,unknown_move,unknown_pet,moved;
@@ -147,10 +147,10 @@ struct Tables {
             if(p.key==key&&p.store==store+1) return &p;
         }
     }
-    enum { Skip=256, Unmeasured=257 };  
-    std::unordered_map<int,int> touches[4],starts[4];  
+    enum { Skip=256, Unmeasured=257 }; // Skip：实测与先制无关，又没必要或没办法空跑
+    std::unordered_map<int,int> touches[4],starts[4]; // 先手时点、回合开始时点的节点会动什么，preview32 实测
     [[gnu::always_inline]] int touch(int bucket,int id) const {
-        if(!id) return 0;  
+        if(!id) return 0; // 基础先制，引擎自带
         const auto it=touches[bucket].find(id);
         return it==touches[bucket].end()?Unmeasured:it->second;
     }
@@ -159,9 +159,9 @@ struct Tables {
         return it==starts[bucket].end()?Unmeasured:it->second;
     }
     std::map<int,std::vector<int>> first;
-    Ids sources,shown,secret,guarded,carried;  
-    std::vector<std::pair<int,int>> felt_by;  
-    std::vector<std::pair<int,int>> hidden;  
+    Ids sources,shown,secret,guarded,carried; // shown=层数公开的印记；secret=先手时点会读对方未公开信息的节点
+    std::vector<std::pair<int,int>> felt_by; // 先手节点和它借以生效的印记：印记挂在自己在场精灵身上就感觉得到，宿主没露面也算
+    std::vector<std::pair<int,int>> hidden; // 不公开的印记和它的宿主，一个宿主一条
     explicit Tables(const nlohmann::json& j){
         names=j.at("mark_names").get<std::map<std::string,int>>();
         sources.fill(j.at("sources"));
@@ -174,7 +174,7 @@ struct Tables {
         for(const auto& v:open.at("first")) first[v.at("id")]=v.at("hosts").get<std::vector<int>>();
         for(const auto& v:open.at("secret_first")) secret.insert(v.at("node"));
         for(const auto& v:open.at("first_felt")) felt_by.emplace_back(v.at("node"),v.at("mark"));
-        guarded.fill(j.at("guarded")); carried.fill(j.at("carried"));  
+        guarded.fill(j.at("guarded")); carried.fill(j.at("carried")); // carried：名单里的招带的全部效果
         felt.fill(open.at("felt")); masked.fill(open.at("masked"));
         pets.fill(j.at("pets")); moves.fill(j.at("moves")); moves.insert(0);
         for(const auto& v:j.at("first")) touches[v.at(0).get<int>()][v.at(1)]=v.at(2);
@@ -205,7 +205,7 @@ struct Tables {
         if(id&&!has(id)) throw std::runtime_error("来源编号 "+std::to_string(id)+" 不在词表里，出处："+where);
     }
     [[gnu::always_inline]] bool open(int id) const { return shown.contains(id); }
-     
+    // 印记有编号用编号；引擎没给编号、或几种印记共用一个编号（致命印记一到五）时按名字认。
     int named(const std::string& name,int id,Misses& misses) const {
         auto it=names.find(name);
         if(it!=names.end()) return it->second;
@@ -223,7 +223,7 @@ struct Tables {
         misses.add("招式 "+std::to_string(id),"精灵 "+std::to_string(pet)+"，第 "+std::to_string(round)+" 回合");
         return unknown_move;
     }
-     
+    // 一个号只在一张表里时不用查；两张表都有时先看代码在哪个插件，再看实跑收来的归属。
     int origin(int id,const void* code,int kind,int detail,Misses& misses) const {
         const bool soul=souls.contains(id),effect=effects.contains(id);
         if(soul!=effect) return soul?SoulMade:MoveMade;
@@ -240,7 +240,7 @@ struct Tables {
 
 template<class Fn> const void* code(const Fn& f){ return f?static_cast<const void*>(&f.target_type()):nullptr; }
 
- 
+// 规则票的票面特征，和类别一起认归属。
 inline int detail(const RuleTicket& t){
     return t.subtype+100*int(t.soul)+200*int(t.scope==EffectScope::TEAM)+400*int(t.remaining_counts>0)+800*int(t.remaining_rounds>0);
 }
@@ -254,7 +254,7 @@ inline bool live(const BattleContext& c,int side,const ContinuousEffect& e,bool 
 #ifndef PREVIEW_PROBE
 #define PREVIEW_PROBE(...)
 #endif
- 
+// 空跑要借用引擎的私有容器再放回去。显式实例化可以点名私有成员，引擎不用改。
 template<class Tag,auto Member> struct Reach { friend auto reach(Tag){ return Member; } };
 #define REACH(Tag,Class,Member) struct Tag{ friend auto reach(Tag); }; template struct Reach<Tag,&Class::Member>
 REACH(RuleList,RuleCenter,all_); REACH(RuleNext,RuleCenter,next_source_id_); REACH(RuleCount,RuleCenter,round_count_);
@@ -263,25 +263,25 @@ REACH(EventQueue,EventCenter,pending_); REACH(Dice,BattleContext,rng_); REACH(Ro
 REACH(RedList,DamagePipeline,buckets_); REACH(PinkList,PinkDamagePipeline,buckets_);
 #undef REACH
 
-inline auto lists(BattleContext& c){  
+inline auto lists(BattleContext& c){ // 双方零散登记，平时几乎都空
     return std::tie(c.trait_state_[0],c.trait_state_[1],c.attack_boost_grants[0],c.attack_boost_grants[1],c.hp_consume_marks,
         c.anomaly_view_layers,c.extra_spirits[0],c.extra_spirits[1],c.death_interceptors,c.anomaly_conversion,c.prev_on_stage_elem[0],c.prev_on_stage_elem[1]);
 }
 template<class T> struct Kept; template<class... T> struct Kept<std::tuple<T&...>>{ using type=std::tuple<T...>; };
- 
- 
+// 先手时点的节点除了先制，有的还会记次数、发规则票、挂监听。空跑后都要还原。
+// 每个节点会动哪几样由 preview32 实测，见 ids.json 的 first；没量过的不跑，记进词表外报警。
 struct Undo {
     enum { World=1, Stage=2, Soul=4, Rules=8, Listen=16, Bucket=32, Body=64, Choice=128 };
     using Items=std::vector<std::pair<int,std::any>>;
     Items world,stage[2],soul[12];
     std::vector<RuleTicket> rules; int next=0; std::array<int,2> count{};
-     
-     
+    // 双方十二只的体力、面板、印记、盾罩、招式 PP（回合开始节点会动后备，如 2175 让阵亡的后备消逝），
+    // 双方异常、能力等级和零散登记，随机流和待发事件。
     struct Pet {
         std::array<int,6> base,now; std::array<int,2> element; bool locked; int speed;
         std::vector<Mark> marks; std::optional<ShieldBank> shield,hood; std::array<std::array<int,3>,5> skills;
     } pet[12];
-    template<class C> static auto loose(C& c){  
+    template<class C> static auto loose(C& c){ // 直接整块存取的数组
         return std::tie(c.ability_levels,c.abnormal_status_end_round,c.anomaly_duration_cap,c.anomaly_resist_low_penalty,c.skill_use_seq,
             c.crit_happened,c.force_execute_on_pp0,c.ignore_pp,c.pp_reverse,c.cannot_act_round,c.elf_element_view,c.elf_element_view_bound_slot,
             c.pink_reduce_pct,c.heal_mod_pct,c.anomaly_rounds_frozen,c.last_damage_actor,c.forced_expel_pending,c.deferred_switch_slot,
@@ -289,7 +289,7 @@ struct Undo {
             c.event_center_.defeat_effects_suppressed,c.effect_arg_faulted);
     }
     Kept<decltype(lists(std::declval<BattleContext&>()))>::type listed;
-     
+    // 伤害管线只会在末尾添登记（顺手清掉换人作废的）：记下每格还有效的条数，还原时把多出来的弹掉。
     template<class F> static void each_line(BattleContext& c,const F& f){
         const auto all=[&](auto& lines){ for(auto& phase:lines) for(int s:{0,1}) f(phase[s],std::ranges::count_if(phase[s],[&](const auto& e){return e.team||e.valid_id==c.pipeline_valid_id[s];})); };
         all(c.damage_pipeline_.*reach(RedList{})); all(c.pink_damage_pipeline_.*reach(PinkList{}));
@@ -339,7 +339,7 @@ struct Undo {
         }
         now.erase(it,now.end());
     }
-     
+    // 一次观察里头一回要动时才存。
     void before(BattleContext& c,int what){
         what&=World|Stage|Soul|Rules|Body;
         dirty|=what;
@@ -371,7 +371,7 @@ struct Undo {
         if(dirty&Body) put_body(c);
         dirty=0;
     }
-     
+    // 会登记新节点或监听的，运行时把真的容器换成空的，跑完换回。
     struct Shelter {
         BattleContext& c; const int what;
         std::array<TimedBucket,5> buckets;
@@ -385,31 +385,31 @@ struct Undo {
         }
         Shelter(BattleContext& c,int what):c(c),what(what){
             next=c.event_center_.*reach(WatchNext{});
-            for(int i=0;i<5;i++) std::copy_n((*real()[i]).*reach(RoundCount{}),2,buckets[i].*reach(RoundCount{}));  
+            for(int i=0;i<5;i++) std::copy_n((*real()[i]).*reach(RoundCount{}),2,buckets[i].*reach(RoundCount{})); // 有没有回合类效果可消，要照实答
             swap();
         }
         ~Shelter(){ swap(); }
     };
 };
 
- 
- 
+// 先制预告：把当前局面送进引擎自己的先手时点空跑一遍，再原样还原，不另写公式。
+// 含义：如果到比较先手之前局面不变，这一招的先制（level）和必先等级（sure）是多少。
 struct Preview {
     int level[2][5]{},sure[2][5]{};
     struct Step { ContinuousEffect* effect; int host,touch; uint64_t key; int age=0; };
-    std::vector<Step> steps[2][4],opening[2][4];  
+    std::vector<Step> steps[2][4],opening[2][4]; // [哪一方][魂印、套装、技能、被动]，与引擎执行次序相同；opening=回合开始时点
     struct Pick { uint64_t key; Effect* effect; };
     std::vector<Pick> picks;
     Undo undo,early;
-     
+    // 空跑途中才登记的先手节点，和途中被消过回合的一方。opened 是回合开始时点留下的，now 是这一招的。
     struct Late {
         std::vector<Step> at[2][4]; std::vector<std::unique_ptr<ContinuousEffect>> held; bool broken[2]{};
         void clear(){ for(auto& s:at) for(auto& b:s) b.clear(); held.clear(); broken[0]=broken[1]=false; }
     } opened,now;
     std::vector<Step> merged;
-    bool asks=false;  
-    bool real=false;  
-    bool whole=false;  
+    bool asks=false; // 有回合开始节点要看选了哪招（自己的看自己，对方的也会看我）
+    bool real=false; // 只给检查用：选招已登记、随机流照真的走
+    bool whole=false; // 只给检查用：回合开始时点每招都重跑
     const Tables* tables=nullptr;
     Misses* misses=nullptr;
     BattleWorkspace clean;
@@ -418,7 +418,7 @@ struct Preview {
         explicit Guard(BattleContext& c):c(c),ws(c.ws),state(c.currentState),slots{c.active_soul_slot[0],c.active_soul_slot[1]},round(c.roundCount){}
         ~Guard(){ c.ws=ws; c.currentState=state; c.roundCount=round; for(int s:{0,1}) c.active_soul_slot[s]=slots[s]; }
     };
-     
+    // 与引擎回合开始时的重置和同步相同，只写 ws。
     static void prepare(BattleContext& c){
         c.ws.reset();
         for(int s:{0,1}){
@@ -432,7 +432,7 @@ struct Preview {
             c.ws.roundChoice[s][0]=c.ws.roundChoice[s][1]=-1;
         }
     }
-     
+    // 选招时引擎给哪个招式登记先制：有整招替换时是替换后的招。
     static Skills& chosen(BattleContext& c,int s,int k){
         auto& own=c.seerRobot[s].elfPets[c.on_stage[s]].skills[k];
         const auto& r=c.pending_skill_replacement[s];
@@ -444,7 +444,7 @@ struct Preview {
         const int slot=r.party_slot<0?c.on_stage[r.source_owner]:r.party_slot;
         return r.slot>=0&&r.slot<5&&slot<6?c.seerRobot[r.source_owner].elfPets[slot].skills[r.slot]:own;
     }
-     
+    // 没量过的节点不跑：不知道它会改什么，跑了可能弄坏正在打的局。
     static bool runs(int touch,int bucket,int id,Misses& misses){
         if(touch==Tables::Unmeasured) misses.add("先制节点 "+std::to_string(bucket)+" "+std::to_string(id),"preview32 没量过，预告里没算它");
         return touch<Tables::Skip;
@@ -452,9 +452,9 @@ struct Preview {
     static bool alive(const BattleContext& c,int s,const ContinuousEffect& e){
         return (e.scope_==EffectScope::TEAM||e.valid_id_==c.round_effect_valid_id[s])&&!e.isExpired(c.roundCount);
     }
-     
+    // 同一个来源的编号：魂印和套装的节点编号是来源号×100＋序号。
     static int from(int bucket,int id){ return bucket<2?id/100:id; }
-     
+    // viewer 知不知道 owner 的这个节点：场下来源要亮过相；携带就登记的招式节点，要用过含这条效果的招。
     template<class Seen>
     static bool known(const BattleContext& c,const Tables& t,const Seen& seen,int viewer,int owner,int bucket,int host,int id){
         if(owner==viewer) return true;
@@ -463,9 +463,9 @@ struct Preview {
             return std::ranges::any_of(t.felt_by,[&](const auto& v){return v.first==id&&std::ranges::any_of(marks,[&](const Mark& m){return m.id==v.second&&m.count>0;});});
         }
         if(bucket<2) return true;
-         
+        // 招式效果的内部节点：990000000＋效果号×100＋序号，或效果号×10000＋序号。
         const int effect=id>=990000000?(id-990000000)/100:id>=10000000?id/10000:id;
-         
+        // 哪一方用过含它的招都算（我方的招也会挂到对方头上）。没用过时只看名单里有没有招带它，不看对方实际带了什么。
         for(const auto& side:seen) for(const auto& v:side) if(v.used(effect)) return true;
         return !t.carried.contains(effect);
     }
@@ -481,7 +481,7 @@ struct Preview {
                     const int id=e->getEffectId(),touch=t.touch(b,id);
                     if(runs(touch,b,id,m)) list.push_back({e.get(),e->soul_host_slot_,touch,key});
                 }
-                 
+                // 回合开始时点在比较先手之前。只跑实测会左右先制的：自己写先制失效，或给同来源的先手节点做判定。
                 auto& open=opening[s][b]; open.clear();
                 if(begin!=nodes.end()) for(const auto& [key,e]:begin->second[s]) if(alive(c,s,*e)){
                     const int id=e->getEffectId(),touch=t.start(b,id);
@@ -492,7 +492,7 @@ struct Preview {
             }
         }
     }
-     
+    // 跑回合开始时点；写下的判定留着给先手时点读，两席都算完再还原。
     template<class Allowed> void begin(BattleContext& c,int viewer,int k,const Allowed& allowed){
         opened.clear();
         c.ws.roundChoice[viewer][0]=k<0?-1:1; c.ws.roundChoice[viewer][1]=k;
@@ -508,9 +508,9 @@ struct Preview {
             }
         }
         c.currentState=State::BATTLE_FIRST_MOVE_RIGHT;
-        std::fill_n(c.ws.guaranteed_first,2,0);  
+        std::fill_n(c.ws.guaranteed_first,2,0); // 回合开始拿到的先制保留，与 battleFsm 一致
     }
-     
+    // 消回合只作废在场的回合类节点；空跑里不改节点本身，跑到时跳过。
     bool gone(const Step& v,int s) const {
         return v.effect->isRoundEffect()&&v.effect->scope_==EffectScope::ON_STAGE&&((v.age<1&&opened.broken[s])||(v.age<2&&now.broken[s]));
     }
@@ -518,7 +518,7 @@ struct Preview {
         if(touch) undo.before(c,touch);
         std::optional<Undo::Shelter> aside;
         if(touch&(Undo::Listen|Undo::Bucket)) aside.emplace(c,touch);
-         
+        // 真的随机流会把还没掷的结果提前露出来，空跑换一条固定的；没用到就照原样放回。
         auto* dice=static_cast<void*>(&(c.*reach(Dice{})));
         static const SbsRng fixed(1);
         alignas(SbsRng) std::byte kept[sizeof(SbsRng)];
@@ -542,7 +542,7 @@ struct Preview {
             into.held.push_back(std::move(e));
         }
     }
-     
+    // 跑一次先手时点。viewer 选第 k 招；allowed 判断对方的节点能不能让 viewer 知道。
     template<class Allowed>
     std::pair<int,int> play(BattleContext& c,int viewer,int k,const Allowed& allowed,const int* foe=nullptr){
         c.ws=clean; now.clear();
@@ -563,7 +563,7 @@ struct Preview {
             size_t next=0;
             const bool mine=b==2&&!real&&s==viewer;
             if(mine) pick(s,k);
-             
+            // 每个候选都要看途中登记的新节点。完全空的桶不必建立技能自疗作用域。
             if((!mine||picks.empty()) && steps[s][b].empty() &&
                opened.at[s][b].empty() && now.at[s][b].empty()) continue;
             std::optional<skill_heal::Scope> scope;
@@ -580,7 +580,7 @@ struct Preview {
                 }
             };
             const auto* list=&steps[s][b];
-            if(!opened.at[s][b].empty()||!now.at[s][b].empty()){  
+            if(!opened.at[s][b].empty()||!now.at[s][b].empty()){ // 途中登记的按键插进去，同键顶掉旧的
                 merged=*list;
                 for(auto* more:{&opened.at[s][b],&now.at[s][b]}) for(auto& v:*more){
                     if(v.effect->source_id_>0) std::erase_if(merged,[&](const Step& w){return w.key==v.key;});
@@ -593,7 +593,7 @@ struct Preview {
                 if(v.effect->source_id_>0){
                     const size_t before=next;
                     select(key);
-                    if(next>before&&picks[next-1].key==key) continue;  
+                    if(next>before&&picks[next-1].key==key) continue; // 选招登记会顶掉同键的旧节点
                 }
                 if(gone(v,s)||!allowed(s,b,v.host,v.effect->getEffectId())) continue;
                 c.active_soul_slot[s]=v.host;
@@ -603,17 +603,17 @@ struct Preview {
         }
         if(undo.dirty) undo.restore(c);
         int value=c.ws.preemptive_level[viewer];
-        if(ade_c1f66584::anomaly_effect(&c,viewer,int(AbnormalStatusId::Bind))||c.ws.priority_nullified[viewer]) value=0;
-        if(ade_c1f66584::anomaly_effect(&c,viewer,int(AbnormalStatusId::Overclock))) ++value;
+        if(add11::anomaly_effect(&c,viewer,int(AbnormalStatusId::Bind))||c.ws.priority_nullified[viewer]) value=0;
+        if(add11::anomaly_effect(&c,viewer,int(AbnormalStatusId::Overclock))) ++value;
         return {value,c.ws.guaranteed_first[viewer]};
     }
     template<class Seen>
     void observe(BattleContext& c,const Tables& t,const Seen& seen,Misses& m){
 #ifdef PREVIEW_OFF
-        return;  
+        return; // 只给检查用：对照“空跑不改对局”
 #endif
         Guard guard(c);
-        c.roundCount+=c.currentState==State::CHOOSE_AFTER_DEATH;  
+        c.roundCount+=c.currentState==State::CHOOSE_AFTER_DEATH; // 补位后下一次比较在下一回合
         c.currentState=State::BATTLE_FIRST_MOVE_RIGHT;
         prepare(c); const auto blank=c.ws; clean=blank;
         collect(c,t,m);
@@ -627,7 +627,7 @@ struct Preview {
                 if(early.dirty) early.restore(c);
                 c.ws=blank; begin(c,s,k,allowed); clean=c.ws; undo.saved=0;
             };
-             
+            // 对方有没公开的来源时两席看到的不同，各跑一遍；要看自己选哪招的每招跑一遍。
             if(opens&&!asks&&(s==0||hidden)) open(-1);
             for(int k=0;k<5;k++){
                 if(asks) open(k);
@@ -649,7 +649,7 @@ struct Preview {
             y[2]=death; y[3]=!death&&c.forced_expel_pending[s]!=0;
             y[4]=sel==SkillSelectionResult::LOCKED;
             y[5]=sel==SkillSelectionResult::PP_EMPTY;
-            y[6]=x[2];  
+            y[6]=x[2]; // 可选但可能无法行动
             y[7]=h.type!=SkillType::Attribute?blocked:ban;
             y[8]=sure[k];
             y[9]=!mask[k]&&!y[2]&&!y[3]&&!y[4]&&!y[5];
@@ -660,19 +660,19 @@ struct Preview {
 struct Sight {
     std::array<int,45> clock{};
     int shield=0,cover=0,soul=0,rounds=0;
-    List marks,exact;        
-    std::vector<int> moves;  
-    std::vector<int> held;   
+    List marks,exact;       // marks 给对手看；exact 是对手看不到层数的那几条，只给自己。
+    std::vector<int> moves; // 已用过的招式的效果编号
+    std::vector<int> held;  // 已亮相来源带的不公开印记
     int held_soul=-1; size_t held_moves=0;
     std::map<int,int> uses;
     bool used(int id) const { return std::find(moves.begin(),moves.end(),id)!=moves.end(); }
     bool knows(int id) const { return soul==id||used(id); }
-     
+    // from 是登记它的一侧：魂印要宿主已亮相，招式要这只精灵用过；两边都会登记同一种票时要都亮相。
     bool knows(int id,int from) const {
         if(!from) return false;
         return from==SoulMade?soul==id:from==MoveMade?used(id):soul==id||used(id);
     }
-     
+    // 不公开的层数：有宿主登记的按宿主是否亮相给「有」，不看数值；没登记的看得见但不给层数。
     void place(const Tables& t,const Row& r,int id){
         if(t.open(id)){ marks.push_back(r); return; }
         exact.push_back(r);
@@ -682,10 +682,10 @@ struct Sight {
         auto& e=c.seerRobot[s].elfPets[c.on_stage[s]];
         static_assert(kOfficialAbnormalStatusSlotCount==45);
         for(int i=0;i<45;i++) clock[i]=std::max(0,c.abnormal_status_end_round[s][i]-c.roundCount);
-         
+        // 不读取对手刻印或最大血量；最后一次公开血比沿用历史块。
         shield=e.shield_bank_.total(); cover=e.hood_bank_.total(); soul=e.soulMark.id;
         marks.clear(); exact.clear();
-        if(held_soul!=soul||held_moves!=moves.size()){  
+        if(held_soul!=soul||held_moves!=moves.size()){ // 亮相的来源变了才重算
             held.clear(); held_soul=soul; held_moves=moves.size();
             for(const auto& [id,host]:t.hidden)
                 if(knows(host)&&(held.empty()||held.back()!=id)) held.push_back(id);
@@ -714,55 +714,55 @@ struct Sight {
 namespace visible {
 struct Observer {
     Sight seen[2][6];
-     
+    // 仅用于本次观察。通信校准后的内部账可能仍有模拟值，不能把它当成本包已公布。
     struct Receipt {
         bool received=false;
         int qi=0,tree=0,link=0,reserve=-1,role=0;
     } receipt[2];
-     
+    // common 双方都看；private_rows 只给自己；covered 是给对手的「有、层数未知」。
     List common,private_rows[2],covered[2],scratch;
     Preview preview;
     Misses misses;
-    std::vector<std::pair<int,int>> marked;  
+    std::vector<std::pair<int,int>> marked; // 见过带空标记的监听：标记没了就是被断了
     void used(const ElfPet& pet,int s,int slot,int id){
         if(++seen[s][slot].uses[id]>1) return;
         for(auto& r:move_of(pet,id).rawEffectRecords) seen[s][slot].moves.push_back(r.effect_id);
     }
     bool exposed(const BattleContext& c,int s,int id,int from) const {
-         
+        // 这些技能把回合窗留在对手身上。只从已公开的实发历史确认来源，换宠后也可见。
         if(from&MoveMade) switch(id){
             case 54:case 440:case 738:case 1165:case 2355:case 2403:case 2616:case 1370:case 1675:
                 for(const auto& v:seen[1-s]) if(v.used(id)) return true;
         }
         return seen[s][c.on_stage[s]].knows(id,from);
     }
-     
+    // 引擎存的计数。对局和场上的存储各走一遍，查表认键。
     template<State21::Store kind>
     void store(const BattleContext& c,const Tables& t,const Storage& items,int s,int slot){
         if(items.empty())return;
         const int settled=c.roundCount+(c.currentState==State::CHOOSE_AFTER_DEATH);
         const int host=kind==State21::World?0:c.seerRobot[s].elfPets[slot].soulMark.id;
         for(const auto& [key,value]:items){
-            if(!value.has_value()) continue;  
+            if(!value.has_value()) continue; // 空值不必查表
             const auto* p=t.place(key,kind);
             if(!p) continue;
             const auto& d=t.states[p->state];
             const int side=kind==State21::World&&d.side?p->side:s;
-             
+            // 形态、计数只属于宿主；引擎会给别的精灵也建出 0 来。
             if(kind!=State21::World && d.host && host!=d.host) continue;
-             
+            // 星执为全队公开图标，不向观察者提供后备槽位或抗性。
             if(d.gate==State21::Star) continue;
             const auto& packet=receipt[side];
             if(d.gate==State21::Qi){
-                 
-                 
+                // 天机由对方未公开的招式生成。首发及每次重新收集后，双方都要等结算。
+                // 实战 #229 直接从回执发，不允许引擎在空包或换人时提前刷新。
                 if(packet.received || settled<=number(c.plugin_storage,25770700+side)) continue;
             }
             int n=0,turns=0,extra=0;
             if(auto v=std::any_cast<int>(&value)) n=*v;
             else if(auto v=std::any_cast<bool>(&value)) n=*v;
             else if(auto v=std::any_cast<CurseState>(&value)) n=v->stacks;
-            else if(auto v=std::any_cast<ade_7d8d2da6::Totem>(&value)) n=v->until,extra=v->active?v->blessings:-1;
+            else if(auto v=std::any_cast<add14::Totem>(&value)) n=v->until,extra=v->active?v->blessings:-1;
             else if(auto v=std::any_cast<std::pair<int,int>>(&value)) n=v->first,extra=v->second;
             else if(auto* spec=display_reg::DisplayRegistry::instance().find_storage(key);spec&&spec->decode){
                 DecodedValue out{};
@@ -773,7 +773,7 @@ struct Observer {
             }
             switch(d.decode){
             case State21::Until: case State21::Last:
-                 
+                // 这两项的截止轮含当轮。已结算但尚未补位时 FSM 还没有推进轮号。
                 turns=n-((d.id==3311043||d.id==4692400)?settled:c.roundCount)+(d.decode==State21::Last);
                 if(turns<=0) continue;
                 n=0; break;
@@ -783,7 +783,7 @@ struct Observer {
             case State21::Foe: if(n<=0) continue; extra=n; n=1; break;
             case State21::Totem: if(extra<0) continue; turns=n<0?0:std::max(0,n-c.roundCount); n=1; break;
             case State21::Holder: if(n!=1&&n!=2) continue; break;
-             
+            // 两种祝福都存触发的回合号。第 0 轮有效，不能把时间戳当次数。
             case State21::Spent: extra=n==c.roundCount; n=1; break;
             case State21::Count: if(n<=0) continue;
             }
@@ -807,7 +807,7 @@ struct Observer {
                     continue;
                 }
             }
-             
+            // 队伍印记不进入离场记忆；个体印记仍保留在原宿主上。
             if(d.team && d.published){common.push_back(r);continue;}
             if(d.layers&&active&&(!d.host||c.seerRobot[side].elfPets[at].soulMark.id==d.host)){
                 auto& sight=seen[side][at];
@@ -816,7 +816,7 @@ struct Observer {
                 continue;
             }
             if(active&&d.other) private_rows[1-side].push_back(r);
-            if(!active) r[8]=at+1;  
+            if(!active) r[8]=at+1; // 己方后备身上的
             if(d.self) private_rows[side].push_back(r);
         }
     }
@@ -831,7 +831,7 @@ struct Observer {
             if(t.source_owner<0||t.source_owner>1||t.target<0||t.target>1) continue;
             if(t.is_round_type()&&(round<t.register_round-int(t.covers_previous)||c.rule_center_.is_expired(t,round))) continue;
             if(t.source_slot>=0&&t.source_slot!=c.on_stage[t.source_owner]) continue;
-             
+            // 只发布已目击的封技能回血段。定时撤销票不是第二个状态。
             if(t.category==RuleCategory::CARRIER&&(t.source_effect_id==1370||t.source_effect_id==1675)
                &&exposed(c,t.target,t.source_effect_id,MoveMade)){
                 int n=t.register_round+t.remaining_rounds-round;
@@ -840,11 +840,11 @@ struct Observer {
             if(t.category==RuleCategory::CARRIER||t.category==RuleCategory::OFF_FIELD_PROTECT||
                t.category==RuleCategory::LEAVE_CAUSE_RECLASS) continue;
             const int id=t.source_effect_id;
-             
+            // 宁界之律由真实道数公开。四律不是另一个限时免异常状态。
             if(id==2492 && t.category==RuleCategory::IMMUNE &&
                t.subtype==int(ImmunityType::ANOMALY) && t.scope==EffectScope::ON_STAGE &&
                t.anomaly_roll && t.remaining_rounds==0) continue;
-             
+            // 与 BattleContext::grant_immunity 的 caster 定义一致。
             const bool immune=is_immunity_category(t.category);
             const bool reverse=immune&&(t.breakable||t.subtype==int(ImmunityType::HEAL_BLOCK)||
                                        t.subtype==int(ImmunityType::STAT_DROP_LOCK));
@@ -853,8 +853,8 @@ struct Observer {
             const void* made=code(t.condition);
             if(!made) made=code(t.anomaly_condition);
             if(!made) made=code(t.anomaly_roll);
-             
-             
+            // 神耀能量的两个免疫回调定义在共享头中，技能库和魂印库都能实例化。
+            // 回调落在哪个动态库取决于链接顺序。只对这对魂印票按公开表的种类和明细归属。
             if(id==866 && team && t.soul && t.category==RuleCategory::IMMUNE &&
                (t.subtype==int(ImmunityType::ANOMALY)||t.subtype==int(ImmunityType::STAT_DROP)) &&
                t.remaining_counts<=0 && t.remaining_rounds<=0)made=nullptr;
@@ -862,23 +862,23 @@ struct Observer {
             const bool host=id>0 && (from&SoulMade) && seen[actor][c.on_stage[actor]].soul==id;
             bool shown=id<=0 ? !team : exposed(c,actor,id,from);
             if(!shown&&team&&(from&MoveMade)&&!t.anomaly_condition&&!t.condition&&!t.soul){
-                 
+                // 下场不清的主动团队效果，查实际用招者的实发历史。
                 for(const auto& v:seen[actor]) if(v.used(id)){shown=true;break;}
             }
-             
-             
+            // TEAM 无槽条件由背包部署。只有当前宿主已亮相且条件已成立才公开。
+            // 纯条件与掷骰分开；绝不执行可写回调、尝试下一招或掷点。
             if(team && (t.anomaly_condition||t.condition||t.soul)){
                 shown=host && !t.condition;
             }
-             
+            // 普通在场条件可能依赖隐藏 PP；不可通过布尔回调探测。只传已公开用招的条件规则。
             if(!team && t.anomaly_condition && host){
-                 
+                // 星赐、星哲为公开异常。未公开的 PP 门和其余不透明条件不求值。
                 shown=c.has_active_abnormal_status(actor,int(AbnormalStatusId::StarBlessing))||
                       c.has_active_abnormal_status(actor,int(AbnormalStatusId::StarWisdom));
                 shown=shown && t.subtype==int(ImmunityType::ANOMALY);
             }
             if(shown && team && t.anomaly_condition){
-                 
+                // 团队无槽驻场条件按状态掩码的第一个适用项询问，不触发 roll。
                 shown=t.anomaly_condition(&c,t.anomaly_mask?std::countr_zero(t.anomaly_mask):0);
             }
             int left=t.remaining_rounds;
@@ -895,7 +895,7 @@ struct Observer {
                   8*int(bool(t.anomaly_condition)||bool(t.condition))+16*int(bool(t.anomaly_roll))+32*int(t.penetrable);
             if(c.max_rounds>0&&left>c.max_rounds-round){r[4]=0;r[13]|=128;}
             if(t.category==RuleCategory::CHANCE_GATE&&id>0&&words.felt.contains(id)){
-                 
+                // 后备挂上的概率限制：队里有宿主或宿主已亮过相的一方知道是谁；受限的一方（登记方是被保护的一方）感觉得到，但看不到来源。
                 Row blind=r; blind[2]=blind[12]=0; blind[13]|=veil;
                 for(int v:{0,1}){
                     const auto is=[&](const auto& x){return x.soul==id;};
@@ -905,14 +905,14 @@ struct Observer {
                 }
                 continue;
             }
-             
-             
+            // #60 队伍次免。匿名公开有效次数，不能带出未登场的来源。
+            // #58、614 在场的反弹及 #100 次免，图标本身已给出类型。
             if(!team && (immune || t.category==RuleCategory::REFLECT) &&
                (id==191||id==1935||id==48||id==47||id==1440||id==1258||
                 (id==2260&&t.remaining_counts>0)||(id==2500&&t.remaining_counts>0)))
                 shown=true;
             if(id==2272 && shown && immune && t.anomaly_condition && t.subtype==int(ImmunityType::ANOMALY)){
-                 
+                // 仅天启星魂有这组条件免疫。星赐/星哲本身不是通用免控。
                 const bool a=c.has_active_abnormal_status(actor,33),b=c.has_active_abnormal_status(actor,34);
                 uint64_t mask=0;
                 for(int k=0;k<45;++k)
@@ -920,7 +920,7 @@ struct Observer {
                         mask|=uint64_t(1)<<k;
                 for(int j=0;j<3;j++)r[9+j]=(mask>>(16*j))&65535;
             }
-             
+            // #179 的次免虽跨换宠保留，也只能在持有者重新上场时显示。
             if(team && t.category==RuleCategory::IMMUNE && t.subtype==int(ImmunityType::ANOMALY)
                && t.remaining_counts>0 && t.anomaly_condition &&
                ((t.immunity_alias==92204 && id==922) ||
@@ -935,13 +935,13 @@ struct Observer {
                 private_rows[1-actor].push_back(icon);
             }
             if(shown&&immune&&words.masked.contains(id)){
-                 
+                // 免疫哪几种取决于持有方没公开的抗性：对方只知道有这张票。
                 Row blind=r; blind[9]=blind[10]=blind[11]=0; blind[13]|=veil;
                 private_rows[actor].push_back(r); private_rows[1-actor].push_back(blind);
                 continue;
             }
             auto& dest=shown?common:private_rows[actor];
-             
+            // 无次数的反弹是布尔查询，完全相同的有效区间只计一次。
             if(t.category==RuleCategory::REFLECT&&!t.remaining_counts&&
                std::find(dest.begin(),dest.end(),r)!=dest.end()) continue;
             dest.push_back(r);
@@ -949,7 +949,7 @@ struct Observer {
     }
     struct WindowRef { const TimedBucket* bucket; const ContinuousEffect* effect; int side,state; bool paired; };
     std::vector<WindowRef> pending;
-     
+    // 同一次授予会挂一条空的可断标记和真正的监听，只出监听那一行。
     struct Marker { const ContinuousEffect* effect; int side,left; bool used; };
     struct Listener { int owner,id,start,left,once,scope,type; auto operator<=>(const Listener&) const=default; };
     std::vector<Marker> markers;
@@ -970,10 +970,10 @@ struct Observer {
                         continue;
                     }
                     if(!live(c,s,*e)) continue;
-                     
+                    // 先制失效与锁切同时公开，节点挂在受限制方，不能用该方魂印查来源。
                     const int from=t.origin(id,reinterpret_cast<const void*>(e->getEffect()->logic),1000+int(state),0,misses);
                     bool announced=exposed(c,s,id,from);
-                     
+                    // #830 和 #827 都是已经生效的公开窗口，中途接入也能看到。
                     if(id==1994 && bucket==&c.skills_effects && state==State::BATTLE_FIRST_MOVE_RIGHT)
                         announced=true;
                     if(id==990099401 && state==State::BATTLE_FIRST_MOVE_RIGHT){
@@ -991,7 +991,7 @@ struct Observer {
                             }
                     const auto lead=state==State::BATTLE_FIRST_MOVE_RIGHT?t.first.find(id):t.first.end();
                     if(lead!=t.first.end()){
-                         
+                        // 必先是独立的一级，不混进先制预告。
                         const auto& args=e->getEffect()->args.owned_int_args;
                         if(args.size()<3) misses.add("必先 "+std::to_string(id),"没带等级");
                         for(int host:lead->second) announced|=seen[s][c.on_stage[s]].knows(host);
@@ -1041,7 +1041,7 @@ struct Observer {
             r[13]=int(e.scope_==EffectScope::TEAM);
             if(w.state==int(State::BATTLE_FIRST_MOVE_RIGHT)){
                 const auto& a=e.getEffect()->args;
-                 
+                // 只取已公开施放时冻结的参数，不读取选择、招式槽和伤害随机数。
                 if((id==843||id==1119||id==1218||id==1549||id==2098) && a.int_count>=3)
                     r[5]=a.int_args[2];
                 if(id==619 && (a.int_count==3||a.int_count==4)){
@@ -1050,7 +1050,7 @@ struct Observer {
                 }
             }
             if(id==1994 && w.state==int(State::BATTLE_FIRST_MOVE_RIGHT)){
-                 
+                // 1994 施放时已冻结加成。鳞片后来消失也不重算。两参节点作用于对手。
                 const auto& a=e.getEffect()->args;
                 if(a.int_count==3) r[5]=a.int_args[2];
                 if(a.int_count==2){ r[3]=1-s; r[5]=1; }
@@ -1065,7 +1065,7 @@ struct Observer {
                 t.origin(w.source_effect_id,code(w.fn),2000+int(w.type),0,misses))) continue;
             listeners.push_back({w.owner,w.source_effect_id,w.register_round,left,w.once,int(w.scope_),int(w.type)});
         }
-         
+        // 同一次授予按来源、起点和终点认；同类事件的多个监听是各自独立的授予。
         std::sort(listeners.begin(),listeners.end());
         for(const auto& m:markers){
             const std::pair<int,int> grant{m.side,m.effect->getEffectId()};
@@ -1078,13 +1078,13 @@ struct Observer {
             Marker* mark=nullptr;
             for(auto& m:markers) if(m.side==first.owner&&m.effect->getEffectId()==first.id&&m.left==first.left){ mark=&m; m.used=true; }
             const std::pair<int,int> grant{first.owner,first.id};
-             
+            // 真窗口带自己的清理监听时（如 761），窗口那一行已经说明。起点可能差一回合，终点必同。
             if(std::ranges::any_of(pending,[&](const WindowRef& w){
                 const auto& e=*w.effect;
                 return w.side==first.owner&&e.getEffectId()==first.id&&
                        e.getDurationRounds()+e.getRegisteredRound()-c.roundCount==first.left;
             })) continue;
-             
+            // 标记被断后监听只等下次事件注销，已经不起作用。
             if(!mark&&(first.id==2355||first.id==2403||first.id==738||first.id==1165||first.id==2040)) continue;
             if(!mark&&(t.guarded.contains(first.id)||std::ranges::find(marked,grant)!=marked.end())) continue;
             int shown=0;
@@ -1112,10 +1112,10 @@ struct Observer {
         for(int s:{0,1}){
             auto& v=seen[s][c.on_stage[s]];
             v.observe(c,s,t,misses);
-             
+            // 94 只发布生效中的单项转化，95 只发布已解放的能量。
             const auto& current=c.seerRobot[s].elfPets[c.on_stage[s]];
             if(current.soulMark.id==1581 && current.hp*2>current.numericalBase[NumericalPropertyIndex::HP]){
-                 
+                // 神启的半血条件以公开血条为准。
                 common.push_back(make(Layers,s,1581,0,1));
             }
             if(current.soulMark.id==2471){
@@ -1137,7 +1137,7 @@ struct Observer {
                 }
             }else if(current.soulMark.id==2552 && current.hp>0 && !number(current.soulmark_storage,255213)
                 && !current.soulmark_storage.contains(255214) && v.rounds>0){
-                 
+                // 自博弈的本体与副位用同一初始面板，结算后才显示未交换过的副位。
                 common.push_back(make(Layers,s,255214,0,current.numericalBase[NumericalPropertyIndex::HP]));
             }
             if(current.soulMark.id==2553 && number(current.on_stage_storage,572)>c.roundCount)
@@ -1148,7 +1148,7 @@ struct Observer {
                     if(x.source_effect_id==2526 && x.state==ExtraSpiritState::DEAD)++n;
                 if(n)common.push_back(make(Layers,s,2526,0,n));
             }
-             
+            // 死亡、剩余轮次和三色加护失效位是队伍图标。绝不输出宿主所在槽。
             int guard=0;
             for(const auto& host:c.seerRobot[s].elfPets){
                 const auto& m=host.soulmark_storage;
@@ -1158,7 +1158,7 @@ struct Observer {
                 }
                 if(host.id==3425)guard|=number(m,255603)&7;
             }
-             
+            // 三色加护占三个连续键，含缺项时同样只遍历实际存在的值。
             const int first=2556000+4*s;
             for(auto it=c.plugin_storage.lower_bound(first);
                 it!=c.plugin_storage.end()&&it->first<first+3;++it)
@@ -1184,7 +1184,7 @@ struct Observer {
                     common.push_back(make(kind,s,sh.source_id,sh.duration,sh.quantity,sh.priority));
         }
         store<State21::World>(c,t,c.plugin_storage,0,0);
-         
+        // 在场的虚拟异常按来源和受方读，换下的计数仍走宠物自己的持久存储。
         for(const auto& v:c.anomaly_view_layers){
             if(v.layers<=0) continue;
             const auto* entry=t.place(v.effect_id,State21::View);
@@ -1201,7 +1201,7 @@ struct Observer {
         }
         rules(c,t);
         windows(c,t);
-         
+        // 词表外的来源改成未知行。换下的精灵的印记在场时已查过。
         const auto check=[&](Row& r){
             const int id=r[2]+(r[12]<<16);
             if(!id||t.has(id)) return;
@@ -1211,7 +1211,7 @@ struct Observer {
         };
         for(auto list:{&common,&private_rows[0],&private_rows[1],&covered[0],&covered[1]}) for(auto& r:*list) check(r);
         for(int s:{0,1}) for(auto& r:seen[s][c.on_stage[s]].marks) check(r);
-        preview.observe(const_cast<BattleContext&>(c),t,seen,misses);  
+        preview.observe(const_cast<BattleContext&>(c),t,seen,misses); // 只借用 ws，用完还原
     }
     void write(const BattleContext& c,int me,const Tables& t,const PublicMemory& memory,
                const std::vector<int> (&used)[2][6],const unsigned char* mask,float* x,int limit) {
@@ -1234,7 +1234,7 @@ struct Observer {
             std::copy(v.clock.begin(),v.clock.end(),y+4);
             int j=0;
             for(int id:used[foe][item.slot]){
-                 
+                // 固定列放先亮出的五招；替换、变形带来的更多招式各出一行。
                 if(j<5) y[49+j++]=v.uses.at(id);
                 else{
                     auto r=make(Moved,foe,t.moved+t.move(id,misses,c.seerRobot[foe].elfPets[item.slot].id,round),0,v.uses.at(id));
@@ -1248,9 +1248,9 @@ struct Observer {
             }
         }
         Preview::write(c,me,preview.level[me],preview.sure[me],mask,x);
-         
+        // 先保留在场效果，再按类别、剩余时间和完整行稳定排序。无散列表次序依赖。
         for(auto& r:effects){
-            if(r[13]&slotted){  
+            if(r[13]&slotted){ // 对手的槽位不公开，换成它是第几只亮相的
                 const int at=(r[6]-1)/5,skill=(r[6]-1)%5; r[13]&=~slotted; r[6]=0;
                 for(int i=0;i<int(memory.known[foe].size());i++) if(memory.known[foe][i].slot==at) r[6]=1+i*5+skill;
             }

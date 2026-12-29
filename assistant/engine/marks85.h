@@ -1,12 +1,12 @@
- 
- 
+// Table is local, never supplied by the feed. Negative/unknown native marks
+// remain distinct even if their number collides with a client icon.
 #include <plugin/core_api.h>
-#include <ade_75ea143e_yue.h>
+#include <add16_yue.h>
 #include <hamo_wing_runtime.h>
 #include <meiheweite_bao_runtime.h>
 #include <bit>
 #include <tianqi_runtime.h>
-#include <moves_lib/sv_fa59785b_flower.cpp>
+#include <moves_lib/swarm180_flower.cpp>
 #include <kongyuan_runtime.h>
 #include <monika_runtime.h>
 #include <curse_stack.h>
@@ -14,7 +14,7 @@
 namespace {
 namespace restore_moon {
 const auto* const g_core=&core_api();
-#include <ade_de5f7911_moon.h>
+#include <add06_moon.h>
 }
 struct Binding {
     int code, key, owner;
@@ -54,14 +54,14 @@ template<class C> auto& storage(const Binding& r,C& c,int s){
     if(r.store=="stage"||r.store=="expiry")return e.on_stage_storage;
     return c.plugin_storage;
 }
- 
+// #60 只接收全队、全异常、按次数的票。不能冲掉技能弹控或个体免疫。
 bool team_guard(const RuleTicket& t,int s){
     return t.target==s && t.category==RuleCategory::IMMUNE &&
         t.subtype==int(ImmunityType::ANOMALY) && !t.anomaly_mask &&
         t.scope==EffectScope::TEAM && t.remaining_counts>0 && !t.anomaly_condition && !t.anomaly_roll;
 }
 bool single_guard(const RuleTicket& t,int s,int pid){
-     
+    // 3311 的在场次数与复活给的本体次数独立。奥菲利娅免秒杀后也会给在场次数。
     const int src=t.source_effect_id;
     const bool applies=src==100||src==2344||src==2291||
         (pid==4661&&src==2260)||(pid==4354&&src==2500);
@@ -74,14 +74,14 @@ template<class C> auto host_pet(C& c,int s,int pid){
     return std::ranges::find(pets,pid,&ElfPet::id);
 }
 int oscar_key(int s,int code){
-     
+    // 只存公开图标，未露面的奥斯卡不建假精灵。宿主出现后使用原来的位掩码。
     return 2556000+4*s+(code-209);
 }
- 
+// 2552 的副位空缺键来自 add20_rong.h。只读，不替换主副位。
 bool paired108(const ElfPet& e){
     return e.soulMark.id==2552 && !visible::number(e.soulmark_storage,255213);
 }
- 
+// 443993479 T13–T19。己方后备的帝皇仍使之赐不能指定别的精灵，和 add20_rong.h 同一条件。
 bool bench108(BattleContext* c,int s){
     for(int i=0;i<6;++i){
         auto& p=c->seerRobot[s].elfPets[i];
@@ -89,7 +89,7 @@ bool bench108(BattleContext* c,int s){
     }
     return false;
 }
- 
+// 名词407。只有已公开的之赐生效，宿主已露面时仍交给原903，不能重复回血。
 EffectResult gift108(BattleContext* c,const EffectArgs& a){
     const int s=a.int_args[0];
     auto& actor=c->getPet(s);
@@ -97,8 +97,8 @@ EffectResult gift108(BattleContext* c,const EffectArgs& a){
     if(!visible::number(m,1086100+s)||c->find_mark_in_roster(s,903)>=0||actor.hp<=0||
        (m.contains(1086110+s)&&visible::number(m,1086110+s)==c->roundCount))return EffectResult::kOk;
     m[1086110+s]=c->roundCount;
-     
-     
+    // 424097164 T25、29。2584 召出的星皇在额外席，不在六槽里。
+    // 帝戎使用攻击技时 add20_rong 已结算同一份之赐。属性技仍走公开图标。
     if(actor.soulMark.id==2552 && c->skill_use_seq[s]>c->ws.skill_use_seq_round_start[s] &&
        c->ws.skill_type_view[s]!=int(SkillType::Attribute)){
         for(const auto& star:c->extra_spirits[s])
@@ -118,13 +118,13 @@ void bind_gift108(BattleContext& c,int s){
     for(auto st:{State::BATTLE_FIRST_AFTER_ACTION_END,State::BATTLE_SECOND_AFTER_ACTION_END,State::BATTLE_ROUND_END}){
         Effect fx(903,0,s,-1,EffectArgs(std::vector<int>{s}),gift108);
         auto node=std::make_unique<ContinuousEffect>(fx,st,s,-1,c.roundCount);
-         
+        // 公开的星皇之赐属于全队。换人不能注销，真宿主公开后由 gift108 让回原生结算。
         node->scope_=EffectScope::TEAM;
         node->source_id_=903;
         c.register_soulmark_effect(st,s,std::move(node));
     }
 }
- 
+// 2215 原本由茉蕊儿的战败事件给在场者挂两个监听。中途接入时不能补发盾和体力。
 EffectResult flower108(BattleContext* c,const EffectArgs& a){
     int s=a.int_args[0],slot=a.int_args[1];
     if(c->on_stage[s]!=slot)return EffectResult::kOk;
@@ -154,11 +154,11 @@ void bind_flower108(BattleContext& c,int s){
     }
 }
 bool star_level(int n){
-     
+    // 印记表94只列出这些状态。不能把未知值当成全异常。
     return (n>=1&&n<=3)||(n>=5&&n<=12)||(n>=14&&n<=17)||
            n==20||n==21||n==23||n==24||(n>=28&&n<=33);
 }
- 
+// 换人会清空 anomaly_conversion。94 跟队，2407 之后、同轮攻击之前必须恢复。
 void restore_star(BattleContext& c,int s){
     auto& conv=c.anomaly_conversion[s];
     const int lv=visible::number(c.plugin_storage,1089400+s);
@@ -195,7 +195,7 @@ void sync_star(BattleContext& c,int s,int n,int energy=0){
             [s](BattleContext* b,const BattleEvent& ev){
                 if(ev.actor==s)restore_star(*b,s);
             },WatcherScope::TEAM,0,2234,BattleCallbackCopy::Audited);
-     
+    // 中途接入缺开局宿主时，复用内核转化事件。免疫和抗性均先判。
     if(h==c.seerRobot[s].elfPets.end()&&mem.try_emplace(1089410+s,true).second)
         c.event_center_.register_watcher(EventType::EVENT_ANOMALY_CONVERTED,s,c.roundCount,0,false,
             [s,key](BattleContext* b,const BattleEvent& ev){
@@ -203,12 +203,18 @@ void sync_star(BattleContext& c,int s,int n,int energy=0){
                     core_api().set_anomaly_rounds(b,s,33,3);
             },WatcherScope::TEAM,0,2234);
 }
- 
+// 同一客户端图标对应多个原生 Mark，按官方词条编号和名称双重匹配。
 constexpr const char* caseNames[]={"谋死A","谋死B","谋死C","谋死D","起","承","转","合","无人生还"};
 int caseIndex(const Mark& m){
     int i=m.id-582;
     return i>=0&&i<9&&m.name==caseNames[i]?i:-1;
 }
+// 119 记录的是最后有效轮。正常阵亡补位时尚未推进，迟报死亡则已推进。
+extern thread_local bool late;
+int first_remaining_round(const BattleContext& c){
+    return c.roundCount + int(!late && c.currentState==State::CHOOSE_AFTER_DEATH);
+}
+
 json signs(const BattleContext& c,int s){
     json out=json::array();
     auto& e=c.seerRobot[s].elfPets[c.on_stage[s]];
@@ -219,7 +225,7 @@ json signs(const BattleContext& c,int s){
         }
         auto r=match(m);
         if(r&&r->code==234){
-             
+            // 只保留最后公开的来源预告，不用未公开的对手技能推测。
             int announced=visible::number(e.on_stage_storage,2579034);
             out.push_back({{"id",234},{"lv",0},{"sp",announced*10+m.count},{"engine_mark",false}});
             continue;
@@ -236,7 +242,12 @@ json signs(const BattleContext& c,int s){
         int k=key(r,c,s),n=0;
         if(r.store=="awake"||r.store=="silk"){
             int slot=r.code==119?k:1081500;
-            if(store.contains(slot))n=visible::number(store,slot)-c.roundCount;
+            if(store.contains(slot)){
+                const int end=visible::number(store,slot);
+                if(r.code==119 && e.id==4946){
+                    if(end!=0)n=std::max(0,end)-first_remaining_round(c)+1;
+                }else n=end-c.roundCount;
+            }
         }else if(r.store=="dragons"){
             int i=0;
             for(auto& x:c.extra_spirits[s])if(x.source_effect_id==2447&&i++==r.code-139)
@@ -257,7 +268,7 @@ json signs(const BattleContext& c,int s){
         }else if(r.store=="mode"){
             if(int mode=visible::number(store,k))n=mode+1;
         }else if(r.store=="murder"){
-            continue;  
+            continue; // 原生 Mark 已逐个输出
         }else if(r.store=="records"){
             if(store.contains(k))if(auto mask=std::any_cast<uint64_t>(&store.at(k)))
                 for(int i=0;i<=kOfficialAbnormalStatusMaxId;++i)if(*mask&(uint64_t(1)<<i))
@@ -364,17 +375,17 @@ json signs(const BattleContext& c,int s){
     }
     return out;
 }
-void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>& fresh){
-     
-     
+void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>& fresh,bool sparse){
+    // A sparse entry receipt predates effects granted by the switch itself.
+    // Explicit icons (including zeroes) still take precedence.
     auto preserve=[&](int id){
         return fresh.contains(id)&&std::ranges::none_of(incoming,[&](const json& m){
             return !m.value("engine_mark",false)&&m.at("id")==id;
         });
     };
     auto& e=c.getPet(s);
-     
-     
+    // Only reconcile observable slots. Private counters and marks sharing ID 0
+    // must survive a public list containing an unrelated or unknown icon.
     std::erase_if(e.marks,[&](const Mark& m){
         const auto* r=match(m);
         return r&&!preserve(r->code);
@@ -412,22 +423,25 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
         }
         auto& store=storage(r,c,s);
         int k=key(r,c,s);
-         
+        // 分层说明中的枚举与标志不共用默认 int 写法。无倒计时的图标不重开窗口。
         if(seen&&(r.store=="element"||r.store=="until"||r.code==31||r.code==53||
                   r.code==84||r.code==153||r.code==217)&&it->value("turns",0)>0)
             n=it->value("turns",0);
-         
+        // 2504 先于首发登场魂印的加层，未出现不代表2532给出的层数已消耗。
         if(!seen&&(r.code==194||r.code==195)&&c.roundCount==0)continue;
-         
+        // 不武、胜之道没有公开倒计时，省略图标不能取消原生2547的隐藏账。
         if(!seen&&(r.code==203||r.code==204))continue;
         if(r.store=="awake"){
             if(!seen)continue;
             if(n>=1&&n<=3){
-                store[k]=c.roundCount+n;
+                const int end=e.id==4946 ? first_remaining_round(c)+n-1 : c.roundCount+n;
+                // Private expiry only. -1 means round zero, never a model value.
+                store[k]=(e.id==4946 && end==0)?-1:end;
+                const int duration=end-c.roundCount+1;
                 c.ignore_pp[s]=true;
-                c.grant_immunity(s,ImmunityType::ANOMALY,coverage_all(),0,n+1,23761,true,EffectScope::ON_STAGE,0,2376,ImmunityTier::Ancient);
-                c.grant_immunity(s,ImmunityType::STAT_DROP,coverage_all(),0,n+1,23762,true,EffectScope::ON_STAGE,0,2376);
-            }else if(n==0&&visible::number(store,k)>0){
+                c.grant_immunity(s,ImmunityType::ANOMALY,coverage_all(),0,duration,23761,true,EffectScope::ON_STAGE,0,2376,ImmunityTier::Ancient);
+                c.grant_immunity(s,ImmunityType::STAT_DROP,coverage_all(),0,duration,23762,true,EffectScope::ON_STAGE,0,2376);
+            }else if(n==0&&visible::number(store,k)!=0){
                 store[k]=0;c.ignore_pp[s]=false;c.revoke_immunity(s,23761);c.revoke_immunity(s,23762);
             }
         }else if(r.store=="silk"){
@@ -444,7 +458,7 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
             int i=0;
             for(auto& x:c.extra_spirits[s])if(x.source_effect_id==2447&&i++==r.code-139){
                 if(n)x.state=n==1?ExtraSpiritState::ALIVE:ExtraSpiritState::DEAD;
-                 
+                // 0表示该龙不在本方提供能力，不能仅凭图标制造或复活额外精灵。
                 else if(x.state==ExtraSpiritState::ALIVE)x.state=ExtraSpiritState::DEAD;
             }
         }else if(r.store=="pair"){
@@ -471,7 +485,7 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
             if(seen)store[k]=c.roundCount;
             else if(store.contains(k)&&visible::number(store,k)==c.roundCount)store.erase(k);
         }else if(r.store=="poems"){
-             
+            // 2175 私有存储只能经命令补足，发布槽只读，不反写假篇数。
             if(n>kongyuan::kongyuan_pub_poems(store,s)&&n<=kongyuan::kMaxPoems)
                 kongyuan::kongyuan_cmd_poems_target(store,s,n);
         }else if(r.store=="choice"){
@@ -558,7 +572,7 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
             if(!seen || (n!=1&&n!=3&&n!=7&&n!=15))continue;
             auto& pets=c.seerRobot[s].elfPets;
             auto h=host_pet(c,s,13311);
-             
+            // 未露面只记公开位图，不给占位精灵免疫，也不推定场下存活。
             if(h==pets.end()||h->soulMark.id!=2567){
                 c.plugin_storage[25676000+s]=n;
                 continue;
@@ -567,7 +581,7 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
             h->soulmark_storage[k]=int(std::bit_width(unsigned(n)));
             const int mask=((n&8)?0:kPierceFixed)|((n&4)?0:kPiercePercent)|
                 ((n&2)?0:kPierceStatDrop)|((n&1)?0:kPierceAnomaly);
-             
+            // 与 swarm66C_vessel 的原票同源覆盖。形态仍由真实变身事件决定。
             const int slot=int(h-pets.begin());
             c.rule_center_.grant_attach_pierce(s,2567,mask,[s,slot](BattleContext* b,int,int,bool){
                 return b->on_stage[s]!=slot && b->seerRobot[s].elfPets[slot].hp>0 &&
@@ -602,14 +616,14 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
                                  coverage_all(),0,0,k,true,EffectScope::ON_STAGE,0,k);
             }
         }else if(r.store=="yue"){
-             
+            // 盾值已经由 hp() 按2595校准。只在漏掉开启动作时补监听，不能再加300。
             if(seen&&n>0&&!e.on_stage_storage.contains(k)){
                 auto& bank=r.code==45?e.shield_bank_:e.hood_bank_;
                 auto actual=bank;
                 yue16::open(&c,s,k-2107000);
                 bank=actual;
             }
-             
+            // 原文：开启后直到下场，不因破盾或中途省略图标失效。
         }else if(r.store=="light"){
             auto& m=e.soulmark_storage;
             if(seen&&n/100<=1&&n/10%10<=7&&n%10<=n/10%10){
@@ -624,14 +638,14 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
                 m[3311041]=0;
             }
         }else if(r.code==62){
-             
+            // 刷新 903 的原句柄，避免双份；只清这个来源。换人由 ON_STAGE 清除。
             auto& m=e.on_stage_storage;
             if(seen&&n>0&&n<=3){
-                 
+                // 佑从3降到更小的正数时，2552已不能冻结剩余轮次。
                 if(e.soulMark.id==2552){
                     auto& h=e.soulmark_storage;
-                     
-                     
+                    // 若模拟误判接管，下一帧仍为3即否定这次阵亡。反过来，首降说明发生了接管。
+                    // 只更正主副位身份，不用模拟的上一条血覆盖本帧的真实血量和PP。
                     bool lost=visible::number(h,255213)!=0;
                     if(lost!=(n<3)){
                         int role=visible::number(h,255200);
@@ -663,11 +677,11 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
                 if(energy>0)sync_star(c,s,0,energy);
             }else if(star_level(n)||!n)sync_star(c,s,n);
         }else if(r.code==95){
-            continue;  
+            continue; // 和 94 原子切换
         }else if(r.code==195){
             if(n>=0&&n<=3)core_api().set_anomaly_view_layers(&c,k,s,n);
         }else if(r.code==217 && n>0 && !store.contains(2555742+s)){
-             
+            // 只写倒计时不会装回合开始与扣除的两个钩子。
             store.erase(k);
             restore_moon::moon06::give(&c,s,n);
         }else if(r.code==51){
@@ -678,7 +692,7 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
                 return v.at("id")==215&&!v.value("engine_mark",false);
             })))continue;
             if(seen)e.on_stage_storage[1082150]=r.code;
-             
+            // lv=1 只代表图标亮，不能推定还剩两回合。只清来源 572 的免疫。
             if(!seen){
                 store.erase(k);
                 std::vector<int> handles;
@@ -696,8 +710,8 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
             if(!seen)gaia_pet_set(&c,s,kGaiaActiveKey,0);
             else if(n==1||n==2||n==4){
                 gaia_pet_set(&c,s,kGaiaActiveKey,1);
-                 
-                 
+                // #120 正转血、邪、天。下次衍化读轨迹位置，须与公开道位一起校正。
+                // 完整轮回的 PP 步数另计，不能用当前道位代替。
                 const int way=n==4?2:n-1;
                 gaia_pet_set(&c,s,kGaiaStanceKey,0);
                 gaia_pet_set(&c,s,kGaiaWayKey,way);
@@ -730,8 +744,11 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
         }else if(r.store=="support"){
             auto h=host_pet(c,s,4706);
             int limit=r.code==113?5:4;
-            if(h!=c.seerRobot[s].elfPets.end()&&h->id!=e.id&&h->hp>0&&h->soulMark.id==(r.code==113?2344:2291)&&seen&&n>=1&&n<=limit)
-                h->soulmark_storage[k]=limit-n;
+            if(h!=c.seerRobot[s].elfPets.end()&&h->id!=e.id&&h->hp>0&&h->soulMark.id==(r.code==113?2344:2291)){
+                if(seen&&n>=1&&n<=limit)h->soulmark_storage[k]=limit-n;
+                // 奥菲利娅活着待在后备时图标消失＝支援用完，515808282 T20。换人的稀疏回执不全，不作数。
+                else if(r.code==113&&!seen&&!sparse)h->soulmark_storage[k]=limit;
+            }
         }else if(r.store=="xin"){
             auto h=host_pet(c,s,3788);
             if(h!=c.seerRobot[s].elfPets.end()){
@@ -756,7 +773,7 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
                 store[k]=sp;
                 auto& team=c.seerRobot[s].elfPets;
                 auto host=host_pet(c,s,3739);
-                 
+                // 已见 143 只证明该侧的树海。只能绑定真实的玛洛迪斯席位。
                 if(host!=team.end()&&!store.contains(21901120+s))
                     if(auto attach=EffectFactory::getInstance().find_carry_effect(2190))
                         attach(&c,s,int(host-team.begin()),2190);
@@ -780,7 +797,7 @@ void apply_signs(BattleContext& c,int s,const json& incoming,const std::set<int>
             if(seen||store.contains(k))curse_state_of_slot(&c,s,c.on_stage[s]).stacks=n;
         }else if(!seen && r.code>=48 && r.code<=50 && e.soulMark.id==2115 && c.roundCount==0 &&
                  !c.skill_use_seq[s]){
-             
+            // 2504 早于首发魂印。保留引擎已授予的龙鳞，不凭空补层。
             continue;
         }else if(seen)store[k]=r.store=="expiry"?c.roundCount+n:n;
         else store.erase(k);

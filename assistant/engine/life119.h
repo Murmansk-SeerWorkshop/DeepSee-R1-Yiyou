@@ -1,9 +1,9 @@
- 
+// 只在 2505 已结算后应用，不能用模拟的死亡事件推断真服次数。
 
-#include <ade_b37e2c67_light.h>
+#include <add04_light.h>
 
 namespace {
-void correct_life119(BattleContext& c,int side,ElfPet& e,const json& p,int played){
+void correct_life119(BattleContext& c,int side,ElfPet& e,const json& p,int /*played*/){
     if(!p.contains("life119")||e.hp<=0)return;
     auto& in=p.at("life119");
     if(!in.is_object()||!in.contains("spent")||!in["spent"].is_boolean())return;
@@ -16,7 +16,7 @@ void correct_life119(BattleContext& c,int side,ElfPet& e,const json& p,int playe
     case 2552:{
         int hp=in.value("reserve",-1),role=in.value("role",0);
         if(hp<0||hp>=100000||spent!=(hp==0)||(role!=1&&role!=2))return;
-         
+        // 公开余血和主位身份分开校，不交换已校准的本体 HP 和 PP。
         if(!spent&&visible::number(m,255213))
             for(int i=0;i<5;++i)m.erase(255215+i);
         m[255200]=role;
@@ -25,15 +25,10 @@ void correct_life119(BattleContext& c,int side,ElfPet& e,const json& p,int playe
         if(spent)e.on_stage_storage.erase(255203);
         break;
     }
-     
+    // 真服 turn 从 1 数，回放由 0 开始且可跳轮。已完成轮次不能给下一轮续保。
     case 1171:once(117101,c.roundCount-1);break;
-     
-     
-    case 1164:
-        if(!spent&&visible::number(m,990116402)==c.roundCount-1&&m.contains(990116402)
-           &&played==e.hp&&e.hp<resolve_pet_max_hp(e))m[119000002]=true;
-        if(!m.contains(119000002))once(990116402,c.roundCount-1);
-        break;
+    // 1164 只接受实况次数。未知时上面的布尔检查直接返回，不擦已触发记录。
+    case 1164:once(990116402,c.roundCount-1);break;
     case 922:
         once(light04::revived,1);
         if(!spent)m.erase(light04::boostUntil);
@@ -48,7 +43,7 @@ void correct_life119(BattleContext& c,int side,ElfPet& e,const json& p,int playe
         std::erase_if(e.marks,[](const Mark& v){return v.name=="渐烬·耗尽";});
         if(spent)e.marks.emplace_back(2519,"渐烬·耗尽",1);
         break;
-     
+    // 这些插件的私有结构不能跨动态库 any_cast。见 integration/119-life.patch。
     case 2175:case 1038:case 1067:m[119000001]=spent;break;
     }
 }

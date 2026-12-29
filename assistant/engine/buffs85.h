@@ -3,13 +3,13 @@
 #include <moves_lib/foe_bound.h>
 #include <primitives/battle_primitives.h>
 #include <damage_amp.h>
-#include <ade_b37e2c67_light.h>
+#include <add04_light.h>
 #include <drone4258.h>
 #include <monika_runtime.h>
 #include <gelaorui_runtime.h>
 
- 
- 
+// 只在选招快照上覆盖。先对齐两边出战位，避免第二个入场把刚校正的状态冲掉。
+// 图标不是词条号。只处理已核的类别、归属、来源组合，保留隐藏和常驻机制。
 namespace live85 {
 namespace lightning {
 const auto* const g_core=&core_api();
@@ -34,15 +34,20 @@ struct List {
     int amount(int id)const{return pet.at("buffs").at(std::to_string(id)).at(1);}
 };
 
- 
- 
- 
+// 只移除这一族已映射的条目。反弹没有单独的 revoke 句柄，用发布观察器的同一容器访问器。
+// 2505 结算与 2595 选招校正共用。只撤明确由公开图标承载的本方在场效果。
+// 缺表、残表、同号未知来源均保留，不能靠效果类型猜测隐藏状态。
 inline void remove_missing(BattleContext& c,int s,const json& p){
     auto ids=p.find("visible_buff_ids");
     if(ids==p.end()||!ids->is_array())return;
     auto absent=[&](int code){return std::find(ids->begin(),ids->end(),code)==ids->end();};
-     
-     
+    // The 1240 rider is armed by the native move, but an authoritative
+    // receipt without its charge icon supersedes that prediction.
+    if(c.getPet(s).id==5000 && absent(406))
+        c.plugin_storage.erase(990124010+s); // d5_D29.cpp k1240ChargesKeyBase
+
+    // 多维一心的接力监听跟受术席跨换人。阵亡结算已没有 #847 时，
+    // 不能把模拟多续出的束缚传给补位者。仍有图标时保留原生接力。
     if(c.getPet(1-s).id==4865 && p.contains("hp") && p.at("hp")==0 && absent(847)){
         auto& center=c.event_center_;
         for(const auto& [id,w]:center.watchers()){
@@ -64,8 +69,8 @@ inline void remove_missing(BattleContext& c,int s,const json& p){
             }
         });
     }
-     
-     
+    // 964434856 T19 天地尽灭清掉魂劫骇咒的 645，双方先后手都不能再吸取。
+    // 只有完整的公开图标列表才允许撤销，保留其它来源和一次性事件。
     if(absent(645)){
         for(auto& [st,both]:c.skills_effects.all()){
             if(st!=State::BATTLE_FIRST_SKILL_EFFECT&&st!=State::BATTLE_SECOND_SKILL_EFFECT)continue;
@@ -120,7 +125,7 @@ inline EffectResult tick(BattleContext* c,const EffectArgs& args){
     const int k=w.roundChoice[s][1];
     const bool attack=w.roundChoice[s][0]==1&&k>=0&&k<5&&c->getPet(s).skills[k].type!=SkillType::Attribute;
     switch(id){
-     
+    // 与 165 的两次能力变化和 920 的通用增伤一致。只恢复下一轮回调，不重跑原技能。
     case 50:
         core_api().stat_change(c,s,2,v);
         core_api().stat_change(c,s,3,v);
@@ -142,7 +147,7 @@ inline EffectResult tick(BattleContext* c,const EffectArgs& args){
             heal_amount(c,s,c->getPet(s).numericalBase[NumericalPropertyIndex::HP]/v);
         break;
     }
-    case 123:w.instant_kill_permille_bonus[s]=v*10;break;  
+    case 123:w.instant_kill_permille_bonus[s]=v*10;break; // 百分点转千分点，由原生伤害结算独立掷点
     case 13:w.must_crit[s]=true;break;
     case 87:case 238:case 830:w.preemptive_level[s]+=v;break;
     case 774:w.preemptive_level[s]-=v;break;
@@ -210,16 +215,16 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
             if(id==2479&&c.getPet(s).id==3711)code=879;
         }
         if(st==State::BATTLE_FIRST_MOVE_RIGHT && id==1726)code=774;
-         
-         
+        // #650 是 2098 本身，动态先制取决于当次选招，不用固定档覆盖原生效果。
+        // 完整清单明确没有时才撤。仍在、未识别和缺表都保留原生时长及阈值。
         if(st==State::BATTLE_FIRST_MOVE_RIGHT && id==2098 && list.known(650) && !list.left(650))
             e->force_expire(now);
-         
-         
+        // 927816979 T11 阶段 204 已失去告命诗途吸血。撤掉先后手两份
+        // 续航窗口；图标尚在、来源未识别或没有完整列表时沿用原生结算。
         if(id==2093 && (st==State::BATTLE_FIRST_AFTER_ACTION || st==State::BATTLE_SECOND_AFTER_ACTION)
            && list.known(646) && !list.left(646))
             e->force_expire(now);
-         
+        // 2595 的完整列表已不含 289 才撤销。已识别的 289 由 round_drains 单独传递。
         if(id==2528&&c.getPet(s).id==4930&&list.known(884)&&list.pet.contains("visible_buff_ids"))code=884;
         if(id==971 && !list.pet.contains("round_drain") && list.known(289))
             e->force_expire(now);
@@ -247,8 +252,8 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         int n=list.left(code);
         if(!n)return;
         Effect e(id,0,s,n,EffectArgs(std::vector<int>{s,code,value}),tick);
-         
-        const int begin=now+int((code==879||code==50||code==267||code==238||(code==108&&id==1044)||code==123||code==353||code==12||code==68||code==390||code==868||code==4623) && pending && c.getPet(s).hp>0);
+        // #169 和 #238 都从下一轮起算。真补位后才推进回合，不能在补位时扣掉一轮。
+        const int begin=now+int((code==879||code==50||code==267||code==169||code==238||(code==108&&id==1044)||code==123||code==353||code==12||code==68||code==390||code==868||code==4623) && pending && c.getPet(s).hp>0);
         auto node=std::make_unique<ContinuousEffect>(std::move(e),st,s,n,begin);
         node->source_id_=id;
         c.register_skill_effect(st,s,std::move(node));
@@ -268,10 +273,10 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         for(int key:remove)center.remove_watcher(key);
     };
     auto& self=c.getPet(s);
-     
-     
+    // 1786 监听挂在施放者，2355 的监听和回合标记均在受术者。
+    // 两者只装断回合监听，不重新执行施放技能的其他分支。
     if(self.id==4354 && list.pet.contains("visible_buff_ids") && list.known(723)){
-        const int key=1017860101+2*s;  
+        const int key=1017860101+2*s; // k1786WatchBase
         if(auto it=c.plugin_storage.find(key);it!=c.plugin_storage.end()){
             if(auto id=std::any_cast<int>(&it->second))c.event_center_.remove_watcher(*id);
             c.plugin_storage.erase(it);
@@ -298,11 +303,11 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
             if(list.left(4592)){
                 gla_pub_set(c.plugin_storage,kGlaPubIdleUntil+1-s,now+int(pending));
                 c.plugin_storage.erase(kGlaPubTrapIdle+1-s);
-            }  
+            } // 只在匹配的轮首读取，无需删除下一轮尚未显示的触发记录。
         }
         if(list.left(4530))moni_pub_set(c.plugin_storage,kMoniBiPrioUntilBase+s,now+int(pending));
         if(self.id==3711&&list.known(879)){
-             
+            // 原插件挂在施放者，实况显示受方在 3407 换下后仍受限。撤原回调再按受方余量绑定。
             if(c.getPet(1-s).id==3407){
                 for(auto& [k,e]:bucket.at(right,1-s))if(e->getEffectId()==2479&&e->scope_==stage)e->force_expire(now);
                 bucket.cleanup(now,c.round_effect_valid_id);
@@ -313,22 +318,22 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
     if(self.soulMark.id==lightning::thunder151::soul&&list.pet.contains("visible_buff_ids")){
         using namespace lightning::thunder151;
         auto& m=self.on_stage_storage;
-         
-         
+        // 魂印入场即有次数，首个图标可能迟到。只校准有回执的次数，
+        // 没显示不等于已经消耗。出招扣次、转移及离场清理仍由原生程序处理。
         if(int n=list.left(4654))m[Charges]=n;
         if(list.left(915))m[Extra]=fromBolt;
     }
     if(self.soulMark.id==922 && self.id==3311 && list.pet.contains("visible_buff_ids") && list.known(2690)){
-         
+        // 重生后剩余轮次只写已有魂印记忆，原生 power 统一结算，不能另开倍伤。
         auto& m=self.soulmark_storage;
         if(int n=list.left(2690)){
             m[light04::revived]=1;
             m[light04::boostUntil]=now+int(pending)+n-1;
         }else m.erase(light04::boostUntil);
     }
-     
-     
-     
+    // 803 只取未触发后的封顶，免疫判定和回血不得再执行。
+    // 741 / 766 原生管线没有外部句柄。只校准实况有效区间，挡伤与封顶均幂等；
+    // 绝不能再执行 766 的消强。记在各自受方，离场随在场存储清除。
     if(list.pet.contains("visible_buff_ids")){
         for(auto [code,host,id]:{std::tuple{193,4911,741},{203,4706,766},{225,4762,803}}){
             if(self.id!=host||!list.known(code))continue;
@@ -386,7 +391,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         }
     }
     if(int n=list.left(745); n && self.hp>0){
-         
+        // 原生 2228 在受方留下可断凭据，在施放方的桶乘减一次。凭据仍在时绝不再乘。
         if(!c.rule_center_.has_carrier(s,2228,now+int(pending))){
             EffectArgs args(std::vector<int>{1-s,s,n+int(pending),list.amount(745)});
             auto fx=c.getPet(1-s).skills[0].clone_effect(2228,args);
@@ -397,12 +402,12 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         }
     }
     if(self.soulMark.id==2547&&list.known(4626)&&list.pet.contains("visible_buff_ids")){
-         
-         
+        // 回执是上手两边红伤之和向下取半。奇偶不可逆，不补总伤。
+        // 总伤不足 200 等价于半额不足 100。只覆盖本轮的两个消费者，下一轮仍用原生记录。
         remove_listener(4626,2547,EventType::EVENT_ATTACK_RESOLVED);
         remove_listener(4626,2547,EventType::EVENT_SKILL_USED);
         if(int n=list.left(4626);n && self.hp>0){
-            constexpr int recordRound=2547104;  
+            constexpr int recordRound=2547104; // k449_bumie_2547
             const int begin=now+int(pending),value=list.amount(4626);
             if(gaia_pet_int(&c,s,recordRound)==begin+1)self.on_stage_storage.erase(recordRound);
             if(value<100)c.event_center_.register_watcher(EventType::EVENT_SKILL_USED,s,begin,n,false,
@@ -430,7 +435,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         if(id==2576&&list.known(code)&&!list.left(code)&&list.pet.contains("visible_buff_ids"))
             c.plugin_storage.erase(1025761000+s);
         if(id==2039&&list.known(code)&&!list.left(code)&&list.pet.contains("visible_buff_ids")){
-             
+            // k492 的过期回调按登记句柄撤掉。原生重开窗也会自行撤销旧句柄。
             auto it=c.plugin_storage.find(1020390101+2*s);
             if(it!=c.plugin_storage.end()){
                 c.event_center_.remove_watcher(any_int_or(it->second));
@@ -438,7 +443,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
             }
         }
         if(id==1226&&list.known(code)&&!list.left(code)&&list.pet.contains("visible_buff_ids")){
-             
+            // j_hit_window.cpp 的截止轮。保留已安装的减伤回调，重施时由原生逻辑刷新。
             constexpr int end=990167200;
             if(self.on_stage_storage.contains(end))self.on_stage_storage[end]=now;
         }
@@ -448,13 +453,13 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         if(id==2040)remove_listener(code,id,EventType::EVENT_SWAP);
         if(id==1311)remove_listener(code,id,EventType::EVENT_SKILL_USED);
         if(id==1300&&list.known(code)&&!list.left(code)&&list.pet.contains("visible_buff_ids")){
-             
+            // 1300 安装回调一次，清窗保留安装标志，避免重施叠加。
             auto it=self.on_stage_storage.find(1300000+s);
             if(it!=self.on_stage_storage.end())it->second=std::pair{now,now};
         }
         if(id==1818)remove_listener(code,id,EventType::EVENT_DAMAGE_IMMUNED);
         if(id==1984 && list.known(code)&&!list.left(code)&&list.pet.contains("visible_buff_ids")){
-            constexpr int end=990000000+1984*100+22;  
+            constexpr int end=990000000+1984*100+22; // round_guard.h，保留安装标志
             if(self.on_stage_storage.contains(end))self.on_stage_storage[end]=now;
         }
         if(id==944)remove_listener(code,id,EventType::EVENT_SKILL_USED);
@@ -463,7 +468,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         if(!n)continue;
         const auto& tail=list.pet.at("buffs").at(std::to_string(code)).at(1);
         if(!tail.is_array()||tail.at(0)!=id)continue;
-         
+        // 玲的 57 与 1993 共窗，不能用这轮新选招替代原施放技能来查时点。
         if(code==12){
             for(State st:{State::BATTLE_FIRST_ATTACK_DAMAGE,State::BATTLE_SECOND_ATTACK_DAMAGE,
                           State::BATTLE_FIRST_AFTER_ACTION,State::BATTLE_SECOND_AFTER_ACTION})
@@ -471,20 +476,20 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
             continue;
         }
         if(code==68||code==50||code==267){put(code,id,phase,tail.at(1));continue;}
-         
+        // 1798 只有延时触发，没有施放时的即时结算。原生回调会再判出招类型和异常免疫。
         std::vector<int> v{s,1-s};
         if(id!=1798)v.push_back(n+int(pending));
         for(size_t j=1;j<tail.size();++j)v.push_back(tail.at(j));
         EffectArgs args(std::move(v));
         auto effect=self.skills[0].clone_effect(id,args);
-         
+        // 剩余量已经扣过后手顺延。补位后才推进回合，不能用上轮先手权再挪一次。
         auto old=std::exchange(c.ws.preemptive_right,PreemptiveRight::NONE);
-         
+        // 1695 施放时会立刻检查本轮是否已用技。选招校准不是用技，旧轮序号不可触发。
         auto prev=c.ws.skill_use_seq_round_start[s];
         c.ws.skill_use_seq_round_start[s]=c.skill_use_seq[s];
-         
+        // 1154 的首跳在施放时已经结算。用原生同轮防重标志只安装后续的命中前回调。
         auto& memory=self.on_stage_storage;
-         
+        // 1336 也会在施放时先打一次。登记时临时占用原生同轮标记，选招后再由出手门判定。
         const int once=id==1154?115400:id==1336?133600:0;
         auto saved=once?memory.extract(once):decltype(memory.extract(once)){};
         if(once)memory[once]=now;
@@ -507,7 +512,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
             c.register_skill_effect(phase,s,std::move(node));
         }
         if(id==1299 || id==1303 || id==1304 || id==924){
-             
+            // 1299 施放时给整窗，1304 从下轮算。回执已是待选技能时的余额。
             std::array<State,2> stages{State::BATTLE_FIRST_AFTER_ACTION,State::BATTLE_SECOND_AFTER_ACTION};
             if(id==1304)stages={State::BATTLE_FIRST_BEFORE_SKILL_HIT,State::BATTLE_SECOND_BEFORE_SKILL_HIT};
             if(id==1299){
@@ -529,7 +534,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
                 });
                 if(it==effects.end())throw std::runtime_error("missing drain");
                 auto effect=*it->second->getEffect();
-                 
+                // 924 原生回调拒绝施放当轮吸取，快照中此轮已过。
                 if(id==924)effect.args.owned_int_args.at(4)=now+int(pending)-1;
                 effect.left_round=n;
                 auto node=std::make_unique<ContinuousEffect>(std::move(effect),st,s,n,now+int(pending));
@@ -539,14 +544,14 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         }
     }
     if(self.soulMark.id==2377&&list.known(812)&&list.pet.contains("visible_buff_ids")){
-         
+        // 仅校准下一次衍化的次数。不能重新复原武道或重设轨迹。
         if(int n=list.left(812))gaia_pet_set(&c,s,kGaiaEvolveKey,n);
         else self.on_stage_storage.erase(kGaiaEvolveKey);
     }
     if(self.soulMark.id==1716&&list.left(3121)&&list.amount(3121)==self.soulMark.args.owned_int_args.at(1))
-        self.on_stage_storage[1716]=now+int(pending);  
+        self.on_stage_storage[1716]=now+int(pending); // 原生魂印读取，绝不再给优先级
     if(self.soulMark.id==2548&&list.known(592)&&list.pet.contains("visible_buff_ids")){
-         
+        // k466_cap_reflect_and_purge_amp.cpp 的剩余次数。重收到公开图标，由 1834 自己废弃前代。
         if(int n=list.left(592)){
             const auto& cap=list.pet.at("buffs").at("592").at(1);
             EffectArgs a(std::vector<int>{s,1-s,n,cap.at(1),cap.at(2)});
@@ -560,7 +565,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
     if(self.soulMark.id==2533&&list.pet.contains("visible_buff_ids")){
         if(int n=list.left(884)){
             const auto& a=list.pet.at("buffs").at("884").at(1);
-             
+            // 击败已经发生。只接管下一次轮首回复，后续粉伤基于实际回量。
             Effect e(2528,0,s,n,EffectArgs(std::vector<int>{s,1-s,a.at(1),a.at(2)}),
                 [](BattleContext* b,const EffectArgs& p){
                     const auto* x=p.int_args;
@@ -576,7 +581,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         }
     }
     if((self.id==4706||self.id==4995)&&list.known(803)&&list.pet.contains("visible_buff_ids")){
-         
+        // 与 add_shared_2271 的异常监听分开，必暴只在下一次攻击命中前扣一次。
         remove_listener(803,2271,EventType::EVENT_BEFORE_SKILL_HIT);
         self.on_stage_storage.erase(227100);
         if(int n=list.left(803)){
@@ -598,7 +603,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         else self.on_stage_storage.erase(252801);
     }
     if(self.id==3788&&list.known(410)&&list.pet.contains("visible_buff_ids")){
-         
+        // heal_drain.cpp 的 1256 已经判定低伤和异常，不能重新施加焚烬。
         constexpr int key=990000000+1256*100+7;
         using Pair=std::pair<int,int>;
         auto& data=self.on_stage_storage;
@@ -617,7 +622,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         }else if(data.contains(key))std::any_cast<Pair&>(data.at(key)).first=0;
     }
     if(self.id==4361&&list.known(538)&&list.pet.contains("visible_buff_ids")){
-         
+        // k461 的同一在场版本只接一次减伤。保留对手再次使用属性招的原生监听。
         int slot=1016450000+16*s;
         if(int n=list.left(538)){
             c.plugin_storage[slot]=n;c.plugin_storage[slot+4]=list.amount(538);
@@ -636,7 +641,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
         }else if(c.plugin_storage.contains(slot))c.plugin_storage[slot]=0;
     }
     if(self.id==4697&&list.known(791)&&list.pet.contains("visible_buff_ids")){
-         
+        // 重生已武装。按 add02_wing.cpp 恢复死亡拦截器，不再次判先手。
         if(int n=list.left(791)){
             self.on_stage_storage[224300]=n;
             if(!std::ranges::any_of(c.death_interceptors,[s](const DeathInterceptor& a){
@@ -661,7 +666,7 @@ inline void windows(BattleContext& c,int s,List list,bool pending){
             auto e=self.skills[0].clone_effect(1121,a);
             if(!e.logic||e.logic(&c,a)!=EffectResult::kOk)throw std::runtime_error("live pink reduction");
         }else{
-             
+            // counted_damage::key(1121)。消耗旧次数但不重复安装在场回调。
             constexpr int key=990000000+1121*100+7;
             auto it=self.on_stage_storage.find(key);
             if(it!=self.on_stage_storage.end())std::any_cast<std::pair<int,int>&>(it->second).first=0;
@@ -689,11 +694,11 @@ inline void correct(Game& game,const json& state,bool pending){
                 if(host.id!=4258||host.soulMark.id!=2545)continue;
                 auto& slot=host.soulmark_storage;
                 if(&host!=&c.getPet(s)||!host.hp){
-                     
+                    // 本体倒下后只剩队伍援护，不能给接替者加面板。
                     if(!host.hp)slot[2545001]=n;
                 }else if(auto it=slot.find(4258001);it!=slot.end()){
-                     
-                     
+                    // 同 add06_4258.cpp 的 adjust。hp 和上限已由真包给出，
+                    // 五维只补上一次已加架数到公开架数的差，不重置补架冷却。
                     auto& d=std::any_cast<ring4258::Drone&>(it->second);
                     for(int j=0;j<5;++j){
                         const int delta=8*(n-d.added);
@@ -706,8 +711,8 @@ inline void correct(Game& game,const json& state,bool pending){
         }
         if(!list.pet.contains("buffs"))continue;
         auto& entries=rules.*reach(visible::RuleList{});
-         
-         
+        // 只在收到完整的银翼骑士实况后给小窗装攻击时点。与 suit.h 一样按套装和
+        // 节点覆盖，双方独立，不给训练套装表添加槽位，也不重发永久面板。
         if(list.pet.at("buffs").contains("2286")){
             const auto& data=list.pet.at("buffs").at("2286").at(1);
             const int suit=data.at(0);
@@ -726,7 +731,7 @@ inline void correct(Game& game,const json& state,bool pending){
                 c.register_suit_effect(st,s,std::move(node));
             }
         }
-         
+        // 788 在攻击者一侧显示，1786 由防御者持有。只校准这一来源的次数。
         if(list.pet.contains("visible_buff_ids")&&list.known(788)){
             if(int n=list.left(788)){
                 rules.grant_hit_invalid(1-s,-1,list.amount(788),int(HitInvalidMode::kEffectsOnly),
@@ -736,8 +741,8 @@ inline void correct(Game& game,const json& state,bool pending){
                        t.source_effect_id==1786&&t.scope==EffectScope::TEAM;
             });
         }
-         
-         
+        // 651315610 首次免攻在命中前已消耗。常驻图标在场且次数图标确已消失才撤。
+        // 开局 2000 阶段先于首发魂印，尚没有可核销的回执。
         const bool spent = now>0 && c.getPet(s).soulMark.id==1133 && list.pet.at("buffs").contains("2966")
                            && list.known(2965) && !list.left(2965);
         std::erase_if(entries,[&](const RuleTicket& t){
@@ -753,7 +758,7 @@ inline void correct(Game& game,const json& state,bool pending){
                 if(t.source_effect_id==1165&&t.subtype==int(Kind::SEAL_ATTRIBUTE_HIT))return list.known(784);
                 if(t.source_effect_id==2320&&t.subtype==int(Kind::SEAL_ATTACK))return list.known(820);
             }
-             
+            // 2527 也有同号的其他词条。只同步天堂极龙兽实际施加的在场封技。
             if(t.category==Cat::SEAL && t.scope==stage && t.source_effect_id==2527 &&
                t.target==s && t.source_owner==1-s && c.getPet(1-s).soulMark.id==2527){
                 if(t.subtype==int(Kind::SEAL_ATTRIBUTE))return list.known(4585);
@@ -765,7 +770,7 @@ inline void correct(Game& game,const json& state,bool pending){
         rules.cleanup(now);
         windows(c,s,list,pending);
         if(c.getPet(s).id==3941&&list.known(183)&&list.pet.contains("visible_buff_ids")){
-             
+            // #183 在施放者显示，723 挂到对手先制桶。
             auto st=State::BATTLE_FIRST_MOVE_RIGHT;
             for(auto& [key,e]:c.skills_effects.at(st,1-s))
                 if(e->getEffectId()==723&&e->isRoundEffect()&&e->scope_==stage)e->force_expire(now);
@@ -777,7 +782,7 @@ inline void correct(Game& game,const json& state,bool pending){
                 c.register_skill_effect(st,1-s,std::move(node));
             }
         }
-         
+        // SEAL 按挂载方、来源、种类覆盖。只改收到的那一份，次数盔不靠当前回合续杯。
         for(int code:{900,899,2965,4639}){
             const int n=list.left(code);
             if(!n)continue;
@@ -789,7 +794,7 @@ inline void correct(Game& game,const json& state,bool pending){
                 once?n:0,once?0:n,code!=2965,stage,nullptr,
                 c.round_effect_valid_id[s],false,now+int(pending&&!once));
         }
-         
+        // 事象观测下一轮先制，复用魂印消费的同一个槽，原生已挂时不会再加一档。
         if(c.getPet(s).soulMark.id==2520 && list.known(4576) && list.pet.contains("visible_buff_ids")){
             auto& store=c.plugin_storage;
             const int key=992520800+s;
@@ -797,14 +802,14 @@ inline void correct(Game& game,const json& state,bool pending){
             else store.erase(key);
         }
         const int begin=now+int(pending);
-         
+        // 死后停留的崩坏图标只复核原宿主，不能封住替补。已存在的两种原生票保留原时点。
         if(int n=list.left(4613);n&&c.getPet(s).hp>0&&c.getPet(1-s).soulMark.id==2545&&
            !std::ranges::any_of(entries,[s](const RuleTicket& t){
                return t.category==Cat::SEAL&&t.target==s&&t.source_owner==1-s&&
                       (t.source_effect_id==557||t.source_effect_id==2545)&&t.subtype==int(Kind::SEAL_ATTACK);
            }))foe_bound::seal(&c,1-s,557,Kind::SEAL_ATTACK,n,false,begin);
         if(int n=list.left(482)){
-             
+            // add02_skill_heal 的受方载体，分母与封疗同寿；施放方退场不清。
             c.getPet(s).on_stage_storage[1449]=list.amount(482);
             int h=rules.grant_carrier(s,1449,n,begin,stage,c.round_effect_valid_id[s]);
             auto st=State::BATTLE_ROUND_COMPLETION;
@@ -833,7 +838,7 @@ inline void correct(Game& game,const json& state,bool pending){
                 if(int n=list.left(2797))rules.grant_seal(s,-1,1011,1-s,Kind::SEAL_ATTRIBUTE,n,0,true,
                     stage,nullptr,c.round_effect_valid_id[s],false,begin);
             }
-             
+            // 35788 的虚弱票跟当前受方。受方阵亡或离场后不得传给下一只。
             if(list.known(352)&&(!list.left(352)||list.pet.at("buffs").at("352").at(1)==1110)){
                 std::erase_if(entries,[s](const RuleTicket& t){
                     return t.target==s&&t.source_effect_id==1110&&t.category==Cat::SEAL&&t.subtype==int(Kind::SEAL_ATTRIBUTE);
@@ -843,7 +848,7 @@ inline void correct(Game& game,const json& state,bool pending){
                         stage,nullptr,c.round_effect_valid_id[s],false,begin);
             }
         }
-         
+        // 按实际施放者恢复同一张封技票。253 的持有者换下清，受方补位不清。
         if(list.pet.contains("visible_buff_ids")){
             if(c.getPet(s).id==4915&&list.known(253)){
                 std::erase_if(entries,[s](const RuleTicket& t){
@@ -908,15 +913,15 @@ inline void correct(Game& game,const json& state,bool pending){
                 }
             }else m.erase(262801);
         }
-         
+        // 绑受方的 2616 用现成的双层窗口，其余按插件自身授予方覆盖。
         for(int code:{332,649,867,908,4649,4650}){
             const int n=list.left(code);
             if(!n)continue;
             const auto& ref=list.pet.at("buffs").at(std::to_string(code)).at(1);
-            if(ref.is_null())continue;  
+            if(ref.is_null())continue; // 已有 4865 的 332 走旧路径。
             const int source=ref;
             const int target=(code==332)?1-s:s;
-             
+            // 受限者实际持有 2577 的图标，换下时不能把封属和 2626 改系传给替补。
             const int owner=source==2577?target:1-target;
             if(source==2577)std::erase_if(entries,[&](const RuleTicket& t){
                 return t.category==Cat::SEAL&&t.source_effect_id==source&&t.target==target&&
@@ -945,7 +950,7 @@ inline void correct(Game& game,const json& state,bool pending){
             c.grant_immunity(s,ImmunityType::ANOMALY,coverage_all(),0,0,92204,false,EffectScope::TEAM,
                 n,list.amount(4564),ImmunityTier::Modern,[s,slot](const BattleContext* b,int){return b->on_stage[s]==slot;});
         }
-         
+        // 只接收同一轮、同寿的两个公开图标，不回填出战历史。
         if(c.getPet(s).soulMark.id==2509 && list.known(published_book::attack) && list.known(published_book::cap)){
             auto& slots=c.getPet(s).on_stage_storage;
             const int n=list.left(published_book::attack);
@@ -953,8 +958,8 @@ inline void correct(Game& game,const json& state,bool pending){
                 slots[published_book::attack]=now+n;
             else if(!n)slots.erase(published_book::attack);
         }
-         
-         
+        // 2107 双盾解放。实战倒下但模拟未倒时，死亡事件漏掉三项队伍效果。
+        // 三个公开图标齐全同寿且原生封疗票不存在时补一次，避免重复增伤。
         if(int n=list.left(4605); n && n==list.left(4604) && n==list.left(4058) &&
            !std::ranges::any_of(entries,[&](const RuleTicket& t){
                return t.category==Cat::IMMUNE && t.subtype==int(ImmunityType::HEAL_BLOCK)
@@ -1007,8 +1012,8 @@ inline void correct(Game& game,const json& state,bool pending){
             if(int n=list.left(code))
                 rules.grant_seal(1-s,c.on_stage[1-s],2527,s,kind,0,n,true,stage,nullptr,
                                  c.round_effect_valid_id[1-s],false,now);
-         
-         
+        // 王·圣语空心的 #860 属于受限方场地，换入后仍有效。
+        // 只用实报剩余轮数重设 2426 的两项限制。小窗没算出上轮击败时也能补回。
         if(int n=list.left(860)){
             const int begin=now+int(pending);
             rules.grant_attack_nullify(s,2426,s,n,begin,EffectScope::TEAM);
@@ -1021,7 +1026,7 @@ inline void correct(Game& game,const json& state,bool pending){
             else rules.grant_switch_lock(s,list.amount(829),s,n,now+int(pending));
         }
         for(auto [i,id]:{std::pair{163,679},{810,2291}})
-            if(int n=list.left(i))rules.grant_carrier(s,id,n,now,stage,epoch);
+            if(int n=list.left(i))rules.grant_carrier(s,id,n,now+int(pending),stage,epoch);
         for(auto [i,id]:{std::pair{5,47},{6,48},{58,191},{218,794},{347,1440},{398,1258}}){
             int n=list.left(i);
             if(!n)continue;
@@ -1051,7 +1056,7 @@ inline void correct(Game& game,const json& state,bool pending){
             }
             }
         }
-         
+        // 1164 的封属和必暴在插件中是跨回合标记，不能当成自身的技能封禁。
         if(c.getPet(s).id==3577){
             auto& m=c.plugin_storage;
             int key=990116421+s*2+(now&1);
@@ -1067,7 +1072,7 @@ inline void correct(Game& game,const json& state,bool pending){
             }
         }
     }
-     
+    // 827 随施放者，829 随受术者。两边同时出现只需要一条限制。
     for(int s:{0,1}){
         List src{state.at(s?"enemy":"player")},dst{state.at(s?"player":"enemy")};
         if(int n=src.left(827);n&&!dst.left(829))
@@ -1075,8 +1080,8 @@ inline void correct(Game& game,const json& state,bool pending){
     }
 }
 
- 
- 
+// 训练观察器会把未目击施放的部分条目折叠到施放方私有行，或略过挂在
+// 受方的窗口。2595 已公开这些状态，只补对应行，不揭示其余私有信息。
 inline void publish(Game& g,const json& buffs){
     auto& o=g.observer;
     auto add=[&](visible::Row row){
@@ -1097,8 +1102,8 @@ inline void publish(Game& g,const json& buffs){
             int phase=int(code==820?State::BATTLE_FIRST_BEFORE_SKILL_HIT:State::BATTLE_ROUND_START);
             add(visible::make(visible::Window,s,id,b.at(key).at(0),0,phase));
         }
-         
-         
+        // 2595 是选招时的公开信息。不能把补位时迟到的一整帧再当成技能执行一次。
+        // 只校准这一帧给模型的行，不改训练词表，不发事件。后续结算仍由原生技能消费。
         auto expose=[&](visible::Row row){
             if(!g.cat.tables.has(row[2]))return;
             auto same=[&](const visible::Row& old){
@@ -1131,7 +1136,12 @@ inline void publish(Game& g,const json& buffs){
                ((code==68||code==269||code==542||code==433||code==434)&&it->at(1).is_array()))continue;
             int n=it->at(0),v=0;
             if(!n)continue;
-            int owner=(code==712||code==749||code==390||code==9||code==74)?1-s:s;
+            // 712 的图标跟被监视方。复用原生 MOVE_RIGHT 行，和 784 封属分开。
+            if(code==712){
+                expose(visible::make(visible::Window,s,id,n,0,int(State::BATTLE_FIRST_MOVE_RIGHT)));
+                continue;
+            }
+            int owner=(code==749||code==390||code==9||code==74)?1-s:s;
             State phase=State::BATTLE_ROUND_START;
             switch(code){
                 case 342:case 390:case 4508:case 4513:case 3121:case 4298:case 650:case 4630:
@@ -1253,7 +1263,7 @@ inline void publish(Game& g,const json& buffs){
         }
         if(b.contains("108")&&b.at("108").at(1)==1044)
             expose(visible::make(visible::Window,s,1044,b.at("108").at(0),100,int(State::BATTLE_ROUND_START)));
-         
+        // 985 已由引擎在轮首发票。这里只同步给建议及筛招，重复发票会改变断回合判定。
         if(b.contains("295")){
             auto row=visible::make(visible::Seal,s,b.at("295").at(1),b.at("295").at(0),0,int(Kind::SEAL_ATTRIBUTE));
             row[3]=1-s;row[7]=int(Cat::SEAL);row[13]=32;
@@ -1296,7 +1306,7 @@ inline void publish(Game& g,const json& buffs){
             if(it==b.end() || it->at(1).is_null())continue;
             const int n=it->at(0),v=it->at(1);
             if(code==123 || code==4576){
-                 
+                // 584 的训练 Window 仅有时长，秒杀率交独立掷点，不能误写到先制值。
                 expose(visible::make(visible::Window,s,code==123?584:2520,n,
                                      code==123?0:v,int(State::BATTLE_FIRST_MOVE_RIGHT)));
                 continue;
@@ -1315,7 +1325,7 @@ inline void publish(Game& g,const json& buffs){
             row[3]=1-owner;
             row[6]=int(code==4585?Kind::SEAL_ATTRIBUTE:Kind::SEAL_ATTACK);
             row[7]=int(Cat::SEAL);
-            row[13]=32;  
+            row[13]=32; // 和原生 2226、2527 一致，免攻可被穿透。
             expose(row);
         }
         if(b.contains("4464"))expose(visible::make(visible::Layers,s,2427,0,b.at("4464").at(1)));
@@ -1330,7 +1340,7 @@ inline void publish(Game& g,const json& buffs){
             int n=it->at(0),owner=code==352||code==4297||code==4340||code==4341?1-s:s;
             if(code==352&&!it->at(1).is_null()){id=1110;owner=s;}
             auto row=visible::make(immune?visible::Immunity:visible::Seal,owner,id,counted?0:n,counted?n:0);
-             
+            // 352 不论由哪种技能施放，封属对象都是收到这条状态的一方。
             row[3]=immune||code==750||code==2534||code==352?s:1-owner;
             row[7]=int(immune?Cat::IMMUNE:code==750?Cat::ATTACK_NULLIFY:code==4297?Cat::SKILL_BAN:
                     code==4340||code==4341?Cat::ATTACH_BAN:Cat::SEAL);
@@ -1344,7 +1354,7 @@ inline void publish(Game& g,const json& buffs){
             expose(row);
         }
 
-         
+        // #4206 是常驻图标。2217 的条件票由原生观察器按当前烧伤状态决定是否公开。
         if(b.contains("425")){
             auto row=visible::make(visible::Seal,s,1284,b.at("425").at(0),0,int(Kind::SEAL_ATTRIBUTE));
             row[3]=1-s;row[7]=int(Cat::SEAL);row[13]=32;

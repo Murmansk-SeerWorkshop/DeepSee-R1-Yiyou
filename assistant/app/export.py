@@ -12,7 +12,7 @@ FORMAT = 1
 LIMIT = 20_000_000
 MAX_GAME = 100_000_000
 LOG_TAIL = 200_000
-ISSUE = 'https://github.com/twangrbag/DeepSee-R/issues/new'
+ISSUE = 'https://github.com/twangrbag/DeepSeer/issues/new'
 
 def F(n='', s='', e='', **sub):
     return {**dict.fromkeys(n.split(), 'N'), **dict.fromkeys(s.split(), 'S'), **dict.fromkeys(e.split(), 'E'), **sub}
@@ -557,8 +557,11 @@ def pack(logs, out, limit=LIMIT, words=None, stop=None):
         found = inspect(tmp, words, ids)
         if found: raise Refuse(f'自查发现还有{found[0]}，没有生成', f'自查没过：{found[0]}，在 {found[1]}')
         if tmp.stat().st_size > limit: raise Refuse('压缩包超过大小上限，没有生成')
-        model = re.sub(r'[^\w]', '', re.split(r'[-\s]', meta['model_name'])[-1])
-        dest = out / f'DeepSee-R-对局-{model}-{len(info["对局"])}局-{code}.zip'
+        suffix = re.search(r'(?:^|-)([0-9]+-thinking-preview-rev[0-9]+)$', meta['model_name'])
+        if not suffix:
+            raise Refuse('模型名缺少发布版本')
+        model = suffix.group(1)
+        dest = out / f'DeepSeer-对局-{model}-{len(info["对局"])}局-{code}.zip'
         tmp.rename(dest)
     finally:
         tmp.unlink(missing_ok=True)
