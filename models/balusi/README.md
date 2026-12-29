@@ -35,11 +35,11 @@ V1.5 是训练底座的代号，3304 是训练局数，单位万局。下文简�
 怎么看这些数：
 
 - 对伊优-3304 两组合计 1,000 局，得分率 51.95%，95% 区间 49.04%–54.86%，两者接近。伊优更小更快，可以先试伊优。
-- **对旧版的成绩可能偏高**。巴鲁斯-2421-rev2 是在旧引擎上练的，换到新引擎可能吃亏。它对 R6 在旧引擎上是 73.55%，在新引擎上是 69.40%。
+- **对旧版的成绩可能偏高**。巴鲁斯-2421-rev2 是在 V1 底座的旧引擎上练的，换到新引擎可能吃亏。它对 R6 在旧引擎上是 73.55%，在新引擎上是 69.40%。
 - 巴鲁斯训练时见过 R6 这位陪练，对它的成绩不能用来预测对陌生对手的胜率。模拟对战的成绩也不等于游戏里的胜率。
 
 ## 速度
 
 Windows 11、Ryzen 9 9950X3D，包内 NumPy，只用 CPU。回放一局，计发出请求到收回建议，不计启动。3 次选人中位 205.22 ms、最慢 269.15 ms，11 次对战中位 49.17 ms、最慢 507.21 ms。双击到可用约 11 秒，内存约 410 MiB。测的时候机器上还有别的任务，不同局面和电脑的耗时会有差异。
 
-旧模型[巴鲁斯-2421-rev2](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.0.1) 仍可下载，它的说明见[当时的模型页](https://github.com/twangrbag/DeepSeer/blob/balusi-v1.0.1/models/balusi/README.md)。
+V1 底座上的旧模型[巴鲁斯-2421-rev2](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.0.1) 仍可下载，它的说明见[当时的模型页](https://github.com/twangrbag/DeepSeer/blob/balusi-v1.0.1/models/balusi/README.md)。
