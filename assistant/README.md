@@ -1,6 +1,6 @@
 # 小窗与模型专用代码
 
-这里是伊优 v1.5.0 和巴鲁斯 v1.5.0 两个包共用的源码，供对照和阅读。巴鲁斯 v1.0.1 用的是旧引擎，源码见 [balusi-v1.0.1 标签](https://github.com/twangrbag/DeepSeer/tree/balusi-v1.0.1/assistant)。模型专用引擎和 [DeepSeer-Sim](../sim/README.md) 版本不同，模型启动时会核验源码、编号表和动态库，不能直接互换。
+这里是伊优-3304 和巴鲁斯-3304 两个包共用的源码，供对照和阅读。巴鲁斯-2421-rev2 用的是旧引擎，源码见 [balusi-v1.0.1 标签](https://github.com/twangrbag/DeepSeer/tree/balusi-v1.0.1/assistant)。模型专用引擎和 [DeepSeer-Sim](../sim/README.md) 版本不同，模型启动时会核验源码、编号表和动态库，不能直接互换。
 
 | 目录 | 在发布包里的位置 | 作用 |
 |---|---|---|
