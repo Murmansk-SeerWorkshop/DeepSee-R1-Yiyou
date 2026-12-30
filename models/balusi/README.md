@@ -6,7 +6,7 @@
 
 [打开下载页](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.5.0-4484-thinking-rev3)，选择 `DeepSeer-V1.5-Balusi-4484-thinking-rev3-windows-x64.zip`。使用方法、导出对局和隐私说明与下面的 3304 版相同。没学过的精灵处理不同：对方名单里有没学过的精灵时，4484 这一版多半不推演。
 
-推演只用 CPU。在一台 Windows 电脑上回放一局，11 次推演用了 1.98 到 3.87 秒。
+推演只用 CPU。快慢看电脑：一台 Windows 电脑上回放一局，11 次推演用了 1.98 到 3.87 秒；另一台同时开着别的任务，前 3 手都超过 5 秒，按原建议出手，第 4 手才算完。
 
 已知不足：
 
