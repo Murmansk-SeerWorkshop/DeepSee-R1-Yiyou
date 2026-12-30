@@ -12,9 +12,10 @@ V1、V1.5 是训练底座的代号，后面的数字是训练了多少万局。�
 |---|---:|---:|---:|---:|---|---|
 | [V1.5-伊优-3304](models/yiyou/README.md) | 425.5 万 | 8.18 MiB | 74.35% | 44.27 / 14.42 ms | 更小更快，建议先试这个 | [下载](https://github.com/twangrbag/DeepSeer/releases/tag/yiyou-v1.5.0) |
 | [V1.5-巴鲁斯-3304](models/balusi/README.md) | 2,070.0 万 | 39.55 MiB | 75.00% | 205.22 / 49.17 ms | 想用最大的模型，电脑较好 | [下载](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.5.0) |
+| [V1.5-巴鲁斯-4484-thinking-rev3](models/balusi/README.md) | 2,070.0 万，另含推演组件 | FP32 | 未单测 | 见模型页 | 练得最久，出招带推演 | [下载](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.5.0-4484-thinking-rev3) |
 | [DeepSeer V1.5-巴鲁斯-3304-thinking-preview-rev2](models/balusi/README.md) | 巴鲁斯同档 | FP32，另含推演组件 | 未单测 | 见模型页 | 想试推演和新版文字小窗 | [下载](https://github.com/twangrbag/DeepSeer/releases/tag/balusi-v1.5.0-thinking-preview-rev2) |
 
-预览版第一次公开推演，默认开启，可关闭。先看小窗的原建议，最多等 5 秒。双方都要穿已支持的成套装备才能推演。表中原版的模拟成绩和耗时不代表预览版。
+两款 thinking 版默认开启推演，可关闭。先看小窗的原建议，最多等 5 秒。双方都要穿已支持的成套装备才能推演。表中原版的模拟成绩和耗时不代表 thinking 版。
 
 两款原版都认识 236 只精灵，用同一套对战引擎。耗时在同一台 Windows 11、Ryzen 9 9950X3D 电脑上回放一局测得，从发出请求到收到建议，测的时候机器上还有别的任务。伊优的教师就是表里这一版巴鲁斯，它在训练后期用 Fight Lab V7 R6 竞技档陪练，约占一成对局，陪练动作不进参数更新。表中各测 1,000 局，平局计半分，不能当作对陌生对手的胜率。
 
